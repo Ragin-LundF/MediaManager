@@ -1,0 +1,158 @@
+use gpui_kit::base::{Button, Selectable};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, px,
+};
+
+use super::{KeyHint, focus_ring, icon, shape_background};
+use crate::ui::theme::{Theme, theme};
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Normal,
+    /// The one main action of a page, in the label shape of the theme.
+    Primary,
+    /// Without a frame.
+    Quiet,
+    /// Quiet, square, without its label.
+    Icon,
+}
+
+/// The push button of the app: 32 high, 40 when large.
+#[derive(IntoElement)]
+pub struct PushButton {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<&'static str>,
+    key: Option<SharedString>,
+    kind: Kind,
+    large: bool,
+    disabled: bool,
+    selected: bool,
+    on_click: Option<OnClick>,
+}
+
+impl PushButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            key: None,
+            kind: Kind::Normal,
+            large: false,
+            disabled: false,
+            selected: false,
+            on_click: None,
+        }
+    }
+
+    /// A quiet square button; the label becomes its tooltip.
+    pub fn icon(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>) -> Self {
+        Self { icon: Some(icon), kind: Kind::Icon, ..Self::new(id, label) }
+    }
+
+    pub fn with_icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Shows the shortcut that does the same.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn primary(mut self) -> Self {
+        self.kind = Kind::Primary;
+        self
+    }
+
+    pub fn quiet(mut self) -> Self {
+        self.kind = Kind::Quiet;
+        self
+    }
+
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(on_click));
+        self
+    }
+}
+
+/// Lets it open a popover.
+impl Selectable for PushButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+}
+
+impl RenderOnce for PushButton {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let icon_only = self.kind == Kind::Icon;
+        let colors = &theme.colors;
+        let height = px(if self.large { 40. } else { 32. });
+        let padding = match (self.kind, self.large) {
+            (_, true) => 20.,
+            (Kind::Normal, _) => 13.,
+            (Kind::Primary, _) => 16.,
+            (Kind::Quiet | Kind::Icon, _) => 9.,
+        };
+        let shape = (self.kind == Kind::Primary).then(|| {
+            shape_background(colors.accent, Theme::hovered(colors.accent, colors.on_accent), cx).into_any_element()
+        });
+        Button::new(self.id)
+            .accessibility_label(self.label.clone())
+            .disabled(self.disabled)
+            .relative()
+            .flex_none()
+            .h(height)
+            .gap(px(7.))
+            .rounded(theme.radius_control)
+            .text_size(if self.large { theme.text.lead } else { theme.text.body })
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(icon_only, |button| button.w(height))
+            .when(!icon_only, |button| button.px(px(padding)))
+            .map(|button| match self.kind {
+                Kind::Normal => button
+                    .border_1()
+                    .border_color(colors.line_strong)
+                    .bg(colors.surface_raised)
+                    .hover(|style| style.bg(Theme::hovered(colors.surface_raised, colors.text))),
+                Kind::Primary => button.text_color(colors.on_accent).hover(|style| style.text_color(colors.on_accent)),
+                Kind::Quiet | Kind::Icon => button.hover(|style| style.bg(colors.hover)),
+            })
+            .when(self.selected, |button| button.bg(colors.selected))
+            .when(self.disabled, |button| button.opacity(0.5))
+            .when(!self.disabled, |button| button.active(|style| style.top(px(1.))))
+            .focus_visible(|style| style.shadow(focus_ring(&theme)))
+            .when(icon_only, |button| {
+                let label = self.label.clone();
+                button.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            })
+            .children(shape)
+            .children(self.icon.map(|name| icon(name, px(16.))))
+            .when(!icon_only, |button| button.child(self.label))
+            .children(self.key.map(KeyHint))
+            .when_some(self.on_click, |button, on_click| button.on_click(on_click))
+    }
+}

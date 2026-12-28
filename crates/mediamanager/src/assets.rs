@@ -6,7 +6,13 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 /// Asset path and bytes; the files live in `crates/mediamanager/assets/`.
-const OWN: &[(&str, &[u8])] = &[("icon/app.svg", include_bytes!("../assets/icon/app.svg"))];
+const OWN: &[(&str, &[u8])] = &[
+    ("icon/app.svg", include_bytes!("../assets/icon/app.svg")),
+    ("icons/box-set.svg", include_bytes!("../assets/icons/box-set.svg")),
+    ("icons/case.svg", include_bytes!("../assets/icons/case.svg")),
+    ("icons/gap.svg", include_bytes!("../assets/icons/gap.svg")),
+    ("icons/sleeve.svg", include_bytes!("../assets/icons/sleeve.svg")),
+];
 
 pub struct Assets;
 
@@ -24,3 +30,18 @@ impl AssetSource for Assets {
         Ok(names)
     }
 }
+
+/// Every font the app ships, for GPUI and for the SVG renderer.
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/MonaSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/MonaSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/MonaSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/MonaSans-Bold.ttf"),
+    include_bytes!("../assets/fonts/MonaSansCondensed-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/MonaSansSemiCondensed-ExtraBold.ttf"),
+    include_bytes!("../assets/fonts/B612-Regular.ttf"),
+    include_bytes!("../assets/fonts/B612-Bold.ttf"),
+    include_bytes!("../assets/fonts/BowlbyOne-Regular.ttf"),
+    include_bytes!("../assets/fonts/Federo-Regular.ttf"),
+    include_bytes!("../assets/fonts/LondrinaSolid-Black.ttf"),
+];

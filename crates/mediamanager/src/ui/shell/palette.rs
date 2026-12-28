@@ -1,0 +1,178 @@
+//! ⌘K: finds titles in all libraries and runs commands.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::{Sizable as _, WindowExt as _};
+use gpui_kit::{
+    Action, App, AppContext as _, Entity, FontWeight, Hsla, ParentElement as _, Pixels, SharedString, Styled as _,
+    Window, div, px,
+};
+use mm_domain::ids::ItemRef;
+
+use super::Workspace;
+use crate::app::actions::{Go, OpenSettings, SetTheme, ShowMatch, ShowRename, SwitchMode, theme_name};
+use crate::app::arrange;
+use crate::app::i18n::{number, t, tr};
+use crate::app::library_data::LibraryData;
+use crate::app::route::{Route, Show};
+use crate::app::title::{Gap, Title};
+use crate::ui::theme::{THEMES, theme};
+use crate::ui::widgets::controls::icon;
+use crate::ui::widgets::shelf::poster_or_sleeve;
+
+const WIDTH: f32 = 640.;
+/// With the padding of the list this makes rows of 42.
+const ROW: f32 = 32.;
+/// Titles shown before "Show all".
+const TITLES: usize = 6;
+
+type Actions = Vec<Vec<Box<dyn Action>>>;
+
+pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let state = cx.new(|cx| CommandState::new(window, cx));
+    let first = Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if first.replace(false) {
+            state.update(cx, |state, cx| state.focus(window, cx));
+        }
+        let (state, workspace) = (state.clone(), workspace.clone());
+        let theme = theme(cx);
+        dialog
+            .close_button(false)
+            .p_0()
+            .w(px(WIDTH))
+            .margin_top(window.viewport_size().height * 0.12)
+            .rounded(theme.radius_panel)
+            .border_1()
+            .border_color(theme.colors.line_strong)
+            .bg(theme.colors.surface_raised)
+            .shadow(theme.shadow_pop.clone())
+            .content(move |content, _, cx| content.child(palette(&state, &workspace, cx)))
+    });
+}
+
+fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App) -> Command {
+    let query = state.read(cx).query(cx).trim().to_owned();
+    let mut actions: Actions = Vec::new();
+    let mut command = Command::new(state)
+        .bordered(false)
+        .large()
+        .filterable(false)
+        .max_h(px(420.))
+        .placeholder(t("shell.search"))
+        .aria_label(t("palette.title"));
+
+    let library = workspace.read(cx).library;
+    if let Some(library) = library.filter(|_| !query.is_empty()) {
+        let (items, targets) = title_items(&query, library, cx);
+        if !targets.is_empty() {
+            command = command.group(CommandGroup::new().label(t("palette.titles")).items(items));
+            actions.push(targets);
+        }
+    }
+    let (items, targets): (Vec<_>, Vec<_>) = commands(library)
+        .into_iter()
+        .filter(|(_, label, _)| label.to_lowercase().contains(&query.to_lowercase()))
+        .map(|(name, label, action)| (command_item(name, label.into()), action))
+        .unzip();
+    if !targets.is_empty() {
+        command = command.group(CommandGroup::new().label(t("palette.actions")).items(items));
+        actions.push(targets);
+    }
+
+    let nothing = SharedString::from(tr("palette.nothing", &[("q", &query)]));
+    let (actions, workspace) = (Rc::new(actions), workspace.clone());
+    command.empty(move |_, _, _| div().p(px(18.)).child(nothing.clone())).on_confirm(move |index, window, cx| {
+        let Some(action) = actions.get(index.section).and_then(|section| section.get(index.row)) else { return };
+        let action = action.boxed_clone();
+        window.close_dialog(cx);
+        // The action starts at the page, not at the dialog that is closing.
+        workspace.update(cx, |workspace, cx| workspace.focus_page(window, cx));
+        window.dispatch_action(action, cx);
+    })
+}
+
+fn title_items(query: &str, library: mm_domain::ids::LibraryId, cx: &App) -> (Vec<CommandItem>, Vec<Box<dyn Action>>) {
+    let data = LibraryData::global(cx);
+    // The current library first.
+    let mut libraries: Vec<_> = data.libraries().iter().collect();
+    libraries.sort_by_key(|other| other.id != library);
+    let titles = libraries.iter().filter_map(|library| data.shelf(library.id)).flat_map(|shelf| shelf.titles.iter());
+    let (found, count) = arrange::search(titles, query, TITLES);
+
+    let mut items = Vec::new();
+    let mut actions: Vec<Box<dyn Action>> = Vec::new();
+    let in_library = data.shelf(library).map_or(0, |shelf| arrange::search(shelf.titles.iter(), query, 0).1);
+    if count > TITLES && in_library > 0 {
+        let label = tr("palette.show_all", &[("n", &number(in_library)), ("q", &query)]);
+        items.push(command_item("library", label.into()));
+        let show = Show { gap: None, text: query.to_owned() };
+        actions.push(Box::new(Go(Route::Library { id: library, show: Some(show) })));
+    }
+    for title in found {
+        let Some(route) = route_of(title) else { continue };
+        let Some(home) = data.find(title.item()).and_then(|(id, _)| data.library(id)) else { continue };
+        items.push(title_item(title.clone(), home.name.clone().into(), theme(cx).library_color(&home.color)));
+        actions.push(Box::new(Go(route)));
+    }
+    (items, actions)
+}
+
+fn route_of(title: &Title) -> Option<Route> {
+    match title.item() {
+        ItemRef::Movie(id) => Some(Route::Movie(id)),
+        ItemRef::Show(id) => Some(Route::Show(id)),
+        _ => None,
+    }
+}
+
+fn title_item(title: Title, library: SharedString, color: Hsla) -> CommandItem {
+    CommandItem::new().label(title.name().to_owned()).child(move |window, cx| {
+        let theme = theme(cx);
+        let muted = theme.colors.text_muted;
+        row()
+            .child(poster_or_sleeve(&title, color, px(22.), window, cx))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title.name().to_owned()))
+            .children(title.year().map(|year| div().text_color(muted).child(year.to_string())))
+            .child(div().text_color(muted).child(library.clone()))
+    })
+}
+
+fn command_item(name: &'static str, label: SharedString) -> CommandItem {
+    CommandItem::new().label(label.clone()).child(move |_, _| {
+        row().child(icon(name, ICON)).child(div().flex_1().min_w_0().truncate().child(label.clone()))
+    })
+}
+
+const ICON: Pixels = px(16.);
+
+fn row() -> gpui_kit::Div {
+    div().flex().w_full().items_center().gap(px(12.)).h(px(ROW)).px(px(4.))
+}
+
+/// Icon, label and what it does.
+fn commands(library: Option<mm_domain::ids::LibraryId>) -> Vec<(&'static str, String, Box<dyn Action>)> {
+    let mut commands: Vec<(&'static str, String, Box<dyn Action>)> = Vec::new();
+    if let Some(id) = library {
+        let show = Show { gap: Some(Gap::Poster), text: String::new() };
+        commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
+        commands.push(("text-cursor-input", t("palette.rename").to_owned(), Box::new(ShowRename)));
+        commands.push((
+            "image",
+            t("palette.posters").to_owned(),
+            Box::new(Go(Route::Library { id, show: Some(show) })),
+        ));
+    }
+    commands.push(("settings", t("shell.settings").to_owned(), Box::new(OpenSettings)));
+    commands.push(("palette", t("palette.mode").to_owned(), Box::new(SwitchMode)));
+    commands.extend(THEMES.into_iter().map(|name| {
+        let action: Box<dyn Action> = Box::new(SetTheme(name));
+        ("palette", tr("palette.theme", &[("name", &theme_name(name))]), action)
+    }));
+    commands
+}

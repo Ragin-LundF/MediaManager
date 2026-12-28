@@ -1,0 +1,99 @@
+//! Short news at the bottom left, and questions before something serious.
+
+use std::rc::Rc;
+
+use gpui_kit::base::Button;
+use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::dialog::DialogButtonProps;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
+use gpui_kit::{
+    App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
+};
+
+use crate::app::i18n::t;
+use crate::ui::theme::theme;
+
+/// One at a time: a newer one replaces the last.
+struct Toast;
+
+type OnUndo = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    show(text.into(), None, window, cx);
+}
+
+/// Offers to take the action back for as long as the message is shown.
+pub fn toast_with_undo(
+    text: impl Into<SharedString>,
+    on_undo: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show(text.into(), Some(Rc::new(on_undo)), window, cx);
+}
+
+fn show(text: SharedString, on_undo: Option<OnUndo>, window: &mut Window, cx: &mut App) {
+    let theme = theme(cx);
+    let note = Notification::new()
+        .id::<Toast>()
+        .closable(false)
+        .w_auto()
+        .bg(theme.colors.text)
+        .text_color(theme.colors.bg)
+        .border_color(theme.colors.text)
+        .rounded(theme.radius_panel)
+        .shadow(theme.shadow_pop.clone())
+        .content(move |_, _, cx| {
+            let undo = on_undo.clone().map(|on_undo| {
+                Button::new("undo-toast")
+                    .p(px(6.))
+                    .font_weight(FontWeight::BOLD)
+                    .underline()
+                    .focus_visible(|style| style.bg(cx.theme().accent))
+                    .child(t("common.undo"))
+                    .on_click(cx.listener(move |note, _, window, cx| {
+                        on_undo(window, cx);
+                        note.dismiss(window, cx);
+                    }))
+            });
+            div()
+                .debug_selector(|| "toast".into())
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(text.clone())
+                .children(undo)
+                .into_any_element()
+        });
+    window.push_notification(note, cx);
+}
+
+/// Asks before `on_confirm`. `button` says what happens, never "OK"; `danger` marks what cannot be undone.
+pub fn confirm(
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    button: impl Into<SharedString>,
+    danger: bool,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (title, text, button) = (title.into(), text.into(), button.into());
+    let on_confirm = Rc::new(on_confirm);
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let on_confirm = Rc::clone(&on_confirm);
+        let variant = if danger { ButtonVariant::Danger } else { ButtonVariant::Primary };
+        let buttons = DialogButtonProps::default()
+            .ok_text(button.clone())
+            .cancel_text(t("common.cancel"))
+            .show_cancel(true)
+            .ok_variant(variant);
+        dialog.title(title.clone()).description(text.clone()).button_props(buttons).on_ok(move |_, window, cx| {
+            on_confirm(window, cx);
+            true
+        })
+    });
+}

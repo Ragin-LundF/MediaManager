@@ -1,12 +1,14 @@
-//! UI texts in English and German: one table per language with the same keys.
+//! UI texts in English and German. Every feature has its own file in `texts/`; one line holds both languages.
 
-mod de;
-mod en;
+mod texts;
 
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Key, English, German.
+type Text = (&'static str, &'static str, &'static str);
 
 static GERMAN: AtomicBool = AtomicBool::new(false);
 
@@ -17,19 +19,40 @@ pub fn use_german(german: bool) {
 
 /// The text of `key` in the current language. An unknown key shows itself; a test finds those.
 pub fn t(key: &'static str) -> &'static str {
-    static TABLES: OnceLock<[HashMap<&str, &str>; 2]> = OnceLock::new();
-    let [english, german] =
-        TABLES.get_or_init(|| [en::TEXTS.iter().copied().collect(), de::TEXTS.iter().copied().collect()]);
-    let table = if GERMAN.load(Ordering::Relaxed) { german } else { english };
-    table.get(key).copied().unwrap_or(key)
+    static TABLE: LazyLock<HashMap<&str, [&'static str; 2]>> =
+        LazyLock::new(|| all().map(|(key, english, german)| (*key, [*english, *german])).collect());
+    TABLE.get(key).map_or(key, |texts| texts[usize::from(GERMAN.load(Ordering::Relaxed))])
 }
 
 /// [`t`] with `{name}` placeholders filled in.
-#[allow(dead_code, reason = "the first text with a placeholder comes with the features")]
 pub fn tr(key: &'static str, values: &[(&str, &dyn Display)]) -> String {
     values
         .iter()
         .fold(t(key).to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), &value.to_string()))
+}
+
+/// A whole number with the separators of the current language: 5,214 or 5.214.
+pub fn number(value: usize) -> String {
+    let separator = if GERMAN.load(Ordering::Relaxed) { '.' } else { ',' };
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() * 4 / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// One decimal place: 8.0 or 8,0.
+pub fn decimal(value: f32) -> String {
+    let text = format!("{value:.1}");
+    if GERMAN.load(Ordering::Relaxed) { text.replace('.', ",") } else { text }
+}
+
+fn all() -> impl Iterator<Item = &'static Text> {
+    texts::ALL.iter().copied().flatten()
 }
 
 #[cfg(test)]
@@ -39,15 +62,13 @@ mod tests {
 
     use super::*;
 
-    fn keys(texts: &[(&'static str, &str)]) -> BTreeSet<&'static str> {
-        texts.iter().map(|(key, _)| *key).collect()
-    }
-
     #[test]
-    fn both_languages_have_the_same_keys_once() {
-        assert_eq!(keys(en::TEXTS), keys(de::TEXTS));
-        assert_eq!(keys(en::TEXTS).len(), en::TEXTS.len(), "duplicate English key");
-        assert_eq!(keys(de::TEXTS).len(), de::TEXTS.len(), "duplicate German key");
+    fn both_languages_have_every_key_once() {
+        let mut keys = BTreeSet::new();
+        for (key, english, german) in all() {
+            assert!(keys.insert(key), "duplicate key {key}");
+            assert!(!english.is_empty() && !german.is_empty(), "{key} lacks a language");
+        }
     }
 
     #[test]
@@ -55,38 +76,38 @@ mod tests {
         fn placeholders(text: &str) -> BTreeSet<&str> {
             text.split('{').skip(1).filter_map(|part| Some(part.split_once('}')?.0)).collect()
         }
-        let german: HashMap<_, _> = de::TEXTS.iter().copied().collect();
-        for (key, english) in en::TEXTS {
-            assert_eq!(placeholders(english), placeholders(german[key]), "{key}");
+        for (key, english, german) in all() {
+            assert_eq!(placeholders(english), placeholders(german), "{key}");
         }
     }
 
-    /// Every `t("…")` and `tr("…")` in the sources names an existing key.
+    /// Every string in the sources that looks like the argument of `t` or `tr`, or like a key of a known group, exists.
     #[test]
     fn every_used_key_exists() {
         let mut used = BTreeSet::new();
-        collect_used_keys(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut used);
+        let known: BTreeSet<_> = all().map(|(key, ..)| *key).collect();
+        let groups: BTreeSet<_> = known.iter().filter_map(|key| Some(key.split_once('.')?.0)).collect();
+        collect_used_keys(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &groups, &mut used);
         assert!(used.contains("menu.quit"), "the search finds keys");
-        let known = keys(en::TEXTS);
         let unknown: Vec<_> = used.iter().filter(|key| !known.contains(key.as_str())).collect();
         assert!(unknown.is_empty(), "unknown keys: {unknown:?}");
     }
 
-    fn collect_used_keys(folder: &Path, used: &mut BTreeSet<String>) {
+    fn collect_used_keys(folder: &Path, groups: &BTreeSet<&str>, used: &mut BTreeSet<String>) {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                collect_used_keys(&path, used);
-            } else if !path.ends_with("i18n/mod.rs") {
-                let source = std::fs::read_to_string(&path).unwrap();
-                for call in ["t(\"", "tr(\""] {
-                    for (start, _) in source.match_indices(call) {
-                        let inside_a_name =
-                            source[..start].ends_with(|before: char| before.is_alphanumeric() || before == '_');
-                        if !inside_a_name && let Some(key) = source[start + call.len()..].split('"').next() {
-                            used.insert(key.to_owned());
-                        }
-                    }
+                if !path.ends_with("i18n") {
+                    collect_used_keys(&path, groups, used);
+                }
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for literal in source.split('"').skip(1) {
+                let Some((group, rest)) = literal.split_once('.') else { continue };
+                let is_key = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if groups.contains(group) && rest.split('.').all(is_key) {
+                    used.insert(literal.to_owned());
                 }
             }
         }

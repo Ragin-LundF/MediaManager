@@ -1,0 +1,57 @@
+//! Buttons, labels and fields.
+
+mod button;
+mod field;
+mod gap_label;
+mod icon;
+mod segments;
+mod shape;
+
+pub use button::PushButton;
+pub use field::{field, input};
+pub use gap_label::gap_label;
+pub use icon::icon;
+pub use segments::{Segment, segments};
+pub use shape::{paint_polygon, shape_background};
+
+use gpui_kit::{
+    App, BoxShadow, Div, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
+    point, px,
+};
+
+use crate::ui::theme::{Theme, theme};
+
+/// A key as it is printed on the keyboard, in the colour of the text around it.
+#[derive(IntoElement)]
+pub struct KeyHint(pub SharedString);
+
+impl RenderOnce for KeyHint {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(px(19.))
+            .h(px(19.))
+            .px(px(5.))
+            .border_1()
+            .border_color(window.text_style().color)
+            .rounded(theme.radius_control.min(px(4.)))
+            .opacity(0.78)
+            .text_size(theme.text.micro)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .child(self.0)
+    }
+}
+
+/// A ring of this width around something.
+pub fn ring(color: Hsla, width: f32) -> BoxShadow {
+    BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(width), inset: false }
+}
+
+/// The focus ring around a control: 2 pt wide, 2 pt away.
+pub fn focus_ring(theme: &Theme) -> Vec<BoxShadow> {
+    vec![ring(theme.colors.focus, 4.), ring(theme.colors.surface, 2.)]
+}

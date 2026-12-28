@@ -1,0 +1,144 @@
+//! The start page and look that demo mode takes from its environment variable.
+
+use gpui_kit::Keystroke;
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, ShowId};
+use mm_domain::settings::{AppearanceSettings, ColorMode, UiLanguage};
+
+use super::{DOCUMENTARIES, KIDS, MOVIES, SERIES, titles};
+use crate::app::arrange::Sort;
+use crate::app::library_look::Layout;
+use crate::app::route::{Route, Show};
+use crate::app::title::Gap;
+
+const VARIABLE: &str = "MEDIAMANAGER_DEMO";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub route: Route,
+    pub appearance: AppearanceSettings,
+    pub layout: Layout,
+    pub sort: Sort,
+    pub cover_width: Option<f32>,
+    pub window: Option<(f32, f32)>,
+    /// What to open on top: `palette`, `activity` or `settings`.
+    pub overlay: Option<String>,
+    /// Keys to press at the start, separated by commas: `down,right,x`.
+    pub keys: Vec<Keystroke>,
+    /// Draws a few frames even if macOS asks for none, as while the screen is locked.
+    pub draws_unasked: bool,
+}
+
+impl Link {
+    /// `None` outside demo mode.
+    pub fn from_env() -> Option<Self> {
+        std::env::var(VARIABLE).ok().map(|link| Self::parse(&link))
+    }
+
+    /// Unknown parts are ignored: this is a tool for screenshots, not a public interface.
+    pub fn parse(link: &str) -> Self {
+        let (path, query) = link.trim_start_matches(['#', '/']).split_once('?').unwrap_or((link, ""));
+        let query: Vec<(&str, &str)> = query.split('&').filter_map(|pair| pair.split_once('=')).collect();
+        let value = |key: &str| query.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
+        let show = Show { gap: value("gap").and_then(gap), text: value("q").unwrap_or_default().replace('+', " ") };
+        let size = |key| value(key).and_then(|value| value.parse().ok());
+        Self {
+            route: route(path, show),
+            appearance: AppearanceSettings {
+                theme: value("theme").unwrap_or_default().to_owned(),
+                color_mode: match value("mode") {
+                    Some("dark") => ColorMode::Dark,
+                    Some("system") => ColorMode::System,
+                    _ => ColorMode::Light,
+                },
+                language: if value("lang") == Some("de") { UiLanguage::German } else { UiLanguage::English },
+                text_scale: value("text").and_then(|value| value.parse().ok()).unwrap_or(100),
+                spines_read_up: value("dir") == Some("up"),
+                ..Default::default()
+            },
+            layout: match value("layout") {
+                Some("shelf") => Layout::Shelf,
+                Some("table") => Layout::Table,
+                _ => Layout::Posters,
+            },
+            sort: match value("sort") {
+                Some("title") => Sort::Title,
+                Some("year") => Sort::Year,
+                Some("rating") => Sort::Rating,
+                Some("runtime") => Sort::Runtime,
+                _ => Sort::Added,
+            },
+            cover_width: size("size"),
+            window: size("width").zip(size("height")),
+            overlay: value("open").map(str::to_owned),
+            keys: value("keys")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|key| Keystroke::parse(key.to_owned().leak()).ok())
+                .collect(),
+            draws_unasked: value("draw").is_some(),
+        }
+    }
+}
+
+fn gap(name: &str) -> Option<Gap> {
+    Some(match name {
+        "match" => Gap::Match,
+        "poster" => Gap::Poster,
+        "nfo" => Gap::Nfo,
+        "name" => Gap::Name,
+        "fanart" => Gap::Backdrop,
+        "ep" => Gap::Episodes,
+        _ => return None,
+    })
+}
+
+fn route(path: &str, show: Show) -> Route {
+    let (page, argument) = path.split_once('/').unwrap_or((path, ""));
+    // `movies-9` is the tenth title of the movies.
+    let (library, index) = argument.split_once('-').unwrap_or((argument, "0"));
+    let index = index.split('/').next().and_then(|index| index.parse().ok()).unwrap_or(0);
+    let library = library_id(library);
+    let id = titles::item_id(library, index);
+    let item = if [SERIES, KIDS].contains(&library) { ItemRef::Show(ShowId(id)) } else { ItemRef::Movie(MovieId(id)) };
+    match page {
+        "movie" => Route::Movie(MovieId(id)),
+        "show" => Route::Show(ShowId(id)),
+        "sets" => Route::Sets(library),
+        "match" => Route::Match(library),
+        "edit" => Route::Edit(item),
+        "artwork" => Route::Artwork(item, ArtworkKind::Poster),
+        "rename" => Route::Rename(library),
+        "history" => Route::RenameHistory,
+        "welcome" => Route::FirstRun,
+        _ => Route::Library { id: library, show: Some(show) },
+    }
+}
+
+fn library_id(name: &str) -> LibraryId {
+    match name {
+        "series" => SERIES,
+        "kids" => KIDS,
+        "docs" => DOCUMENTARIES,
+        _ => MOVIES,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_picks_page_and_look() {
+        let link =
+            Link::parse("#/lib/series?theme=vorspann&mode=dark&lang=de&layout=shelf&gap=ep&width=1000&height=700");
+        assert_eq!(
+            link.route,
+            Route::Library { id: SERIES, show: Some(Show { gap: Some(Gap::Episodes), text: String::new() }) }
+        );
+        assert_eq!((link.appearance.theme.as_str(), link.appearance.color_mode), ("vorspann", ColorMode::Dark));
+        assert_eq!((link.layout, link.window), (Layout::Shelf, Some((1000., 700.))));
+        assert_eq!(Link::parse("movie/movies-9").route, Route::Movie(MovieId(titles::item_id(MOVIES, 9))));
+        assert!(matches!(Link::parse("").route, Route::Library { id: MOVIES, .. }));
+    }
+}

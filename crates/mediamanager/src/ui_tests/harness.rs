@@ -1,19 +1,22 @@
 //! Shared helpers: starts the app as `main` does, in a test window.
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use mm_domain::settings::{AppearanceSettings, Settings, UiLanguage};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
 
-use crate::app;
+use crate::app::demo::link::Link;
 use crate::ui::shell::{Workspace, window};
 
-/// Opens the main window with English texts, whatever the language of this computer.
-pub fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    let appearance = AppearanceSettings { language: UiLanguage::English, ..Default::default() };
+/// Opens the main window in demo mode with English texts. `link` as for `MEDIAMANAGER_DEMO`.
+pub fn start<'a>(link: &str, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let link = Link::parse(link);
     let opened = cx.update(|cx| {
         gpui_kit::init(cx);
-        app::settings_model::init(Settings { appearance, ..Default::default() }, cx);
-        app::actions::init(cx);
-        window::open_main_window(cx)
+        let settings = mm_domain::settings::Settings {
+            appearance: link.appearance.clone(),
+            ..mm_domain::settings::Settings::default()
+        };
+        crate::start(settings, Some(&link), cx);
+        let (width, height) = link.window.unwrap_or((1440., 920.));
+        window::open_main_window(link.route.clone(), size(px(width), px(height)), cx)
     });
     cx.disable_accessibility();
     let (handle, workspace) = cx.foreground_executor.block_test(opened).expect("open the main window");

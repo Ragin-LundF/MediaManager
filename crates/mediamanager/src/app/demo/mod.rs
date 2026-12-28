@@ -1,0 +1,99 @@
+//! Demo mode: `MEDIAMANAGER_DEMO=<link>` runs the app on invented titles and painted posters. Nothing is read from or
+//! written to the disk. The link picks page and look, as in the design prototype:
+//! `lib/movies?theme=videothek&mode=dark&lang=de&layout=shelf&gap=poster`, see [`link::Link`].
+
+mod art;
+pub mod link;
+mod titles;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::App;
+use mm_domain::ids::{JobId, LibraryId, RootId};
+use mm_domain::jobs::{JobKind, JobProgress, JobState};
+use mm_domain::library::{Library, LibraryKind, LibraryRoot};
+
+use super::library_data::{ImageBytes, Job, LibraryData, LoadImage};
+use titles::DemoTitle;
+
+pub const MOVIES: LibraryId = LibraryId(1);
+pub const SERIES: LibraryId = LibraryId(2);
+const KIDS: LibraryId = LibraryId(3);
+const DOCUMENTARIES: LibraryId = LibraryId(4);
+
+/// Fills the app with demo data. `german` picks the names of the libraries, which are user data otherwise.
+pub fn install(german: bool, cx: &mut App) {
+    let shelves = [
+        (MOVIES, titles::movies(MOVIES, 5214, titles::MOVIES)),
+        (SERIES, titles::shows(SERIES, 412, titles::SERIES)),
+        (KIDS, titles::shows(KIDS, 86, titles::KIDS)),
+        (DOCUMENTARIES, titles::movies(DOCUMENTARIES, 640, &[])),
+    ];
+    let mut art = HashMap::new();
+    let mut titles = Vec::new();
+    for (library, shelf) in shelves {
+        let mut rows = Vec::with_capacity(shelf.len());
+        for DemoTitle { title, art: poster } in shelf {
+            if let Some(image) = title.poster() {
+                art.insert(image, poster);
+            }
+            rows.push(title);
+        }
+        titles.push((library, rows));
+    }
+    let load: LoadImage = Arc::new(move |image, _| art.get(&image).map(|poster| ImageBytes::Svg(poster.svg())));
+    let mut data = LibraryData::new(load);
+    data.set_libraries(libraries(german));
+    for (library, rows) in titles {
+        data.set_titles(library, rows);
+    }
+    data.set_jobs(jobs());
+    cx.set_global(data);
+}
+
+#[cfg(test)]
+pub fn movies() -> Vec<super::title::Title> {
+    titles::movies(MOVIES, 5214, titles::MOVIES).into_iter().map(|movie| movie.title).collect()
+}
+
+fn libraries(german: bool) -> Vec<Library> {
+    let library = |id: LibraryId, names: [&str; 2], kind, color: &str, icon: &str, path: &str| Library {
+        id,
+        name: names[usize::from(german)].to_owned(),
+        kind,
+        color: color.to_owned(),
+        icon: icon.to_owned(),
+        roots: vec![LibraryRoot { id: RootId(id.0), path: PathBuf::from(path) }],
+        metadata_language: "de".to_owned(),
+        set_info_folder: None,
+        profile: None,
+    };
+    vec![
+        library(MOVIES, ["Movies", "Filme"], LibraryKind::Movies, "red", "film", "/Volumes/Archive/Movies"),
+        library(SERIES, ["Series", "Serien"], LibraryKind::Tv, "teal", "tv", "/Volumes/Archive/Series"),
+        library(KIDS, ["Kids series", "Kinderserien"], LibraryKind::Tv, "orange", "baby", "/Volumes/Family/Kids"),
+        library(
+            DOCUMENTARIES,
+            ["Documentaries", "Dokus"],
+            LibraryKind::Movies,
+            "graphite",
+            "globe",
+            "/Volumes/Archive/Docs",
+        ),
+    ]
+}
+
+fn jobs() -> Vec<Job> {
+    let job = |id, kind, state, done, total, error_count, library| Job {
+        progress: JobProgress { id: JobId(id), kind, state, done, total: Some(total), current: None, error_count },
+        library: Some(library),
+    };
+    vec![
+        job(1, JobKind::Scan, JobState::Running, 255, 412, 0, SERIES),
+        job(2, JobKind::Artwork, JobState::Queued, 0, 112, 0, MOVIES),
+        job(3, JobKind::Scrape, JobState::Failed, 12, 86, 3, KIDS),
+        job(4, JobKind::Rename, JobState::Done, 41, 41, 0, MOVIES),
+    ]
+}
