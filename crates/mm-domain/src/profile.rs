@@ -44,7 +44,8 @@ pub struct Profile {
     pub servers: BTreeSet<MediaServer>,
     pub write_nfo: bool,
     pub artwork: BTreeSet<ArtworkKind>,
-    /// File names without extension that replace the ones `mm-naming` picks for the servers.
+    /// File names without extension that replace the ones `mm-naming` picks for the servers. `<base>` stands for the
+    /// name of the video.
     pub artwork_names: BTreeMap<ArtworkKind, Vec<String>>,
     pub templates: RenameTemplates,
 }

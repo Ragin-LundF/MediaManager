@@ -7,12 +7,10 @@ description = "File names per media server, rename templates and rename plans. P
 
 [dependencies]
 mm-domain.workspace = true
-regex.workspace = true
+mm-parser.workspace = true
 thiserror.workspace = true
+time.workspace = true
 unicode-normalization.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

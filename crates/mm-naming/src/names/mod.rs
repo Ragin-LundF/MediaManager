@@ -1,0 +1,85 @@
+//! Names of NFO, artwork, trailer and subtitle files. Each function returns the names for all servers of the profile,
+//! without duplicates. Paths use `/` and are relative to the folder of the movie, set or show.
+//!
+//! The functions answer for any artwork kind; whether a kind is wanted at all is up to `Profile::artwork`.
+
+mod movies;
+mod pattern;
+mod recognize;
+mod sets;
+mod tv;
+
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
+use mm_parser::find_stacks;
+
+use crate::paths::{file_name, stem};
+
+pub use movies::{MoviePlace, movie_artwork, movie_nfo, movie_trailer};
+pub use recognize::{ImageOwner, ShowImage, recognize_movie_image, recognize_show_image};
+pub use sets::{set_artwork, set_folder, set_nfo};
+pub use tv::{episode_artwork, episode_nfo, season_artwork, season_nfo, show_artwork, show_nfo, show_trailer};
+
+/// The image to be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Image<'a> {
+    pub kind: ArtworkKind,
+    pub extension: &'a str,
+    /// Counts extra backgrounds from 1; other kinds ignore it.
+    pub number: u32,
+}
+
+/// `<base>.<language>[.forced|.sdh].<extension>`
+#[must_use]
+pub fn subtitle_name(base: &str, tags: &SubtitleTags, extension: &str) -> String {
+    let language = tags.language.iter().map(|language| format!(".{language}"));
+    let flags = [(tags.forced, ".forced"), (tags.sdh, ".sdh")];
+    let flags = flags.iter().filter(|(is_set, _)| *is_set).map(|(_, flag)| (*flag).to_owned());
+    let tags: String = language.chain(flags).collect();
+    format!("{base}{tags}.{}", clean_extension(extension))
+}
+
+/// The names other files of a movie or episode start with: the video names without extension and without the marker of
+/// a part (`cd1`). One for each version.
+#[must_use]
+pub fn video_bases(files: &[MediaFile]) -> Vec<String> {
+    let videos: Vec<&MediaFile> = files.iter().filter(|file| file.role == FileRole::Video && !file.missing).collect();
+    versions(&videos).iter().map(|parts| base_of(parts)).collect()
+}
+
+/// Groups videos so that the parts of a split video are together.
+pub(crate) fn versions<'a>(videos: &[&'a MediaFile]) -> Vec<Vec<&'a MediaFile>> {
+    let mut versions: Vec<Vec<&MediaFile>> = Vec::new();
+    for video in videos {
+        let same = versions.iter_mut().find(|parts| {
+            video.part.is_some()
+                && parts[0].part.is_some()
+                && parts[0].version == video.version
+                && parts.iter().all(|part| part.part != video.part)
+        });
+        match same {
+            Some(parts) => parts.push(video),
+            None => versions.push(vec![video]),
+        }
+    }
+    for parts in &mut versions {
+        parts.sort_by_key(|part| part.part);
+    }
+    versions
+}
+
+pub(crate) fn base_of(parts: &[&MediaFile]) -> String {
+    let names: Vec<String> = parts.iter().map(|part| file_name(&part.path)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    match find_stacks(&names).as_slice() {
+        [stack] if stack.members.len() == names.len() => stack.name.clone(),
+        _ => stem(names[0]).to_owned(),
+    }
+}
+
+/// Extensions come from URLs, so they are not trusted.
+fn clean_extension(extension: &str) -> String {
+    let extension: String = extension.chars().filter(char::is_ascii_alphanumeric).collect();
+    let extension = extension.to_ascii_lowercase();
+    if extension == "jpeg" { "jpg".to_owned() } else { extension }
+}

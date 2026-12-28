@@ -32,11 +32,24 @@ pub struct AppearanceSettings {
     pub color_mode: ColorMode,
     /// Name of a UI theme; the UI falls back to its default for an unknown one.
     pub theme: String,
+    /// Text size in percent of the normal one.
+    pub text_scale: u8,
+    /// Off shows every movement at its end, whatever the system setting is.
+    pub animations: bool,
+    /// Text on spines reads from bottom to top, as on German books.
+    pub spines_read_up: bool,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
-        Self { language: UiLanguage::default(), color_mode: ColorMode::default(), theme: "default".to_owned() }
+        Self {
+            language: UiLanguage::default(),
+            color_mode: ColorMode::default(),
+            theme: "default".to_owned(),
+            text_scale: 100,
+            animations: true,
+            spines_read_up: false,
+        }
     }
 }
 

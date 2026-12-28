@@ -10,8 +10,12 @@ use crate::ids::{ItemRef, RenameOperationId, RenameRunId, RootId, Timestamp};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum RenameOperation {
+    /// Fine when the folder is already there.
     CreateFolder { path: PathBuf },
+    /// Moves a file, or a folder with everything in it. `from` is the path at that point of the plan, after the
+    /// operations before it. Both paths can differ in case only.
     Move { from: PathBuf, to: PathBuf },
+    /// Skipped when something the library does not know is left in the folder.
     RemoveEmptyFolder { path: PathBuf },
 }
 
@@ -37,17 +41,20 @@ pub struct RenameConflict {
     pub reason: ConflictReason,
 }
 
-/// The rename of one movie, show or episode. An item with conflicts is skipped as a whole.
+/// The rename of one movie, show or episode; a show includes its seasons. An item with conflicts is skipped as a whole.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemRename {
     pub item: ItemRef,
+    /// Other items in the same rename: they share a file, or take over each other's names.
+    pub also: Vec<ItemRef>,
     pub root_id: RootId,
-    /// In the order they must run.
+    /// In the order they must run; with conflicts just the wanted moves, to show them.
     pub operations: Vec<RenameOperation>,
     pub conflicts: Vec<RenameConflict>,
 }
 
-/// Items that already have the right names are left out.
+/// Items that already have the right names are left out. The items must run in this order: an episode counts on the
+/// rename of its show, and an item can take a name another one gave up.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RenamePlan {
     pub items: Vec<ItemRename>,
