@@ -41,6 +41,14 @@ actions!(
         MoveRight,
         MoveUp,
         MoveDown,
+        ExtendLeft,
+        ExtendRight,
+        ExtendUp,
+        ExtendDown,
+        OpenFilter,
+        AddLibrary,
+        /// Reads the folders of the current library again.
+        ScanLibrary,
     ]
 );
 
@@ -90,6 +98,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("right", MoveRight, PAGE),
         KeyBinding::new("up", MoveUp, PAGE),
         KeyBinding::new("down", MoveDown, PAGE),
+        KeyBinding::new("shift-left", ExtendLeft, PAGE),
+        KeyBinding::new("shift-right", ExtendRight, PAGE),
+        KeyBinding::new("shift-up", ExtendUp, PAGE),
+        KeyBinding::new("shift-down", ExtendDown, PAGE),
+        KeyBinding::new("f", OpenFilter, PAGE),
+        KeyBinding::new("cmd-r", ScanLibrary, Some("Workspace")),
     ]);
     let libraries = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
     let libraries = libraries.into_iter().enumerate();
@@ -166,6 +180,9 @@ pub fn set_menus(cx: &mut App) {
         .map(|(place, library)| MenuItem::action(library.name.clone(), OpenLibrary(place)))
         .collect();
     go.extend([
+        MenuItem::separator(),
+        MenuItem::action(t("menu.scan"), ScanLibrary),
+        MenuItem::action(t("menu.add_library"), AddLibrary),
         MenuItem::separator(),
         MenuItem::action(t("menu.sets"), ShowSets),
         MenuItem::action(t("menu.match"), ShowMatch),

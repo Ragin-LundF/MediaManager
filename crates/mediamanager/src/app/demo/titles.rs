@@ -1,13 +1,15 @@
 //! Invented titles, the same on every start.
 
-use gpui_kit::{Rgba, rgb};
+use gpui_kit::rgb;
 use mm_domain::ids::{LibraryId, MediaFileId, MovieId, ShowId, Timestamp};
-use mm_domain::release::Resolution;
+use mm_domain::release::{MediaSource, Resolution};
 use mm_domain::rows::{AttentionFlag, ImageRef, MovieRow, ShowRow};
+use mm_domain::streams::HdrFormat;
 use mm_domain::tv::ShowStatus;
 
 use super::art::{self, PALETTES, PosterArt, Random, SCENE_COUNT};
-use crate::app::title::{Gap, SpineColors, Title, TitleRow};
+use crate::app::spine::{SpineColors, luminance, readable};
+use crate::app::title::{Gap, Title, TitleRow};
 
 pub struct DemoTitle {
     pub title: Title,
@@ -135,17 +137,24 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                 sort_title: None,
                 year: identified.then_some(fact.year),
                 poster: fact.poster(id),
-                genres: Vec::new(),
-                tags: Vec::new(),
+                genres: fact.genres(),
+                tags: fact.tags(),
                 certification: None,
                 rating: identified.then_some(fact.rating),
                 runtime_minutes: Some(fact.runtime),
                 edition: None,
-                source: None,
+                source: Some([MediaSource::Bluray, MediaSource::WebDl, MediaSource::Dvd][fact.index % 3]),
                 resolution: Some(fact.resolution),
-                hdr: Vec::new(),
-                video_codec: None,
-                audio_languages: Vec::new(),
+                hdr: match fact.index % 4 {
+                    0 if fact.resolution == Resolution::P2160 => vec![HdrFormat::DolbyVision, HdrFormat::Hdr10],
+                    1 | 2 if fact.resolution == Resolution::P2160 => vec![HdrFormat::Hdr10],
+                    _ => Vec::new(),
+                },
+                video_codec: Some(if fact.resolution == Resolution::P2160 { "hevc" } else { "h264" }.to_owned()),
+                audio_languages: [&["de", "en"][..], &["en"], &["de"]][fact.index % 3]
+                    .iter()
+                    .map(|code| (*code).to_owned())
+                    .collect(),
                 size: fact.size,
                 watched: fact.index % 3 == 0,
                 added: fact.added(),
@@ -170,14 +179,14 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 sort_title: None,
                 year: identified.then_some(fact.year),
                 poster: fact.poster(id),
-                genres: Vec::new(),
-                tags: Vec::new(),
+                genres: fact.genres(),
+                tags: fact.tags(),
                 certification: None,
                 rating: identified.then_some(fact.rating),
                 status: Some(if fact.index % 4 == 0 { ShowStatus::Continuing } else { ShowStatus::Ended }),
                 season_count: fact.seasons,
                 episode_count: fact.seasons * 10 - fact.missing_episodes,
-                watched_count: 0,
+                watched_count: (fact.seasons * 10 - fact.missing_episodes) * u32::from(fact.index % 5 == 0),
                 missing_count: fact.missing_episodes,
                 added: fact.added(),
                 attention: fact.attention(),
@@ -210,6 +219,32 @@ impl Facts {
 
     fn added(&self) -> Timestamp {
         Timestamp(NEWEST - i64::try_from(self.index).unwrap_or_default() * 3600)
+    }
+
+    fn genres(&self) -> Vec<String> {
+        const GENRES: [&str; 9] = [
+            "Drama",
+            "Comedy",
+            "Crime",
+            "Thriller",
+            "Science Fiction",
+            "Adventure",
+            "Documentary",
+            "Romance",
+            "Horror",
+        ];
+        let first = self.index * 7 % GENRES.len();
+        let second = (first + 1 + self.index % 3) % GENRES.len();
+        [first, second].into_iter().take(1 + self.index % 2).map(|genre| GENRES[genre].to_owned()).collect()
+    }
+
+    fn tags(&self) -> Vec<String> {
+        let tag = match self.index % 40 {
+            7 => "Film night",
+            19 => "Lent out",
+            _ => return Vec::new(),
+        };
+        vec![tag.to_owned()]
     }
 
     fn attention(&self) -> Vec<AttentionFlag> {
@@ -322,21 +357,4 @@ fn spine_colors(art: &PosterArt) -> SpineColors {
         _ => (art::mix(sky, deep, 0.5), light),
     };
     SpineColors { background, band: spot, ink: readable(ink, background) }
-}
-
-/// `ink`, or black or white where it would miss 4.5:1.
-fn readable(ink: Rgba, background: Rgba) -> Rgba {
-    let (a, b) = (luminance(ink), luminance(background));
-    if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5 {
-        ink
-    } else if b > 0.18 {
-        rgb(0x0010_1010)
-    } else {
-        rgb(0x00ff_ffff)
-    }
-}
-
-fn luminance(color: Rgba) -> f32 {
-    let linear = |value: f32| if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }

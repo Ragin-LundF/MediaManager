@@ -1,5 +1,7 @@
 //! Every page of the main window. Settings are a window of their own.
 
+use std::sync::Arc;
+
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, ShowId};
 
@@ -15,11 +17,12 @@ pub enum Route {
     Movie(MovieId),
     Show(ShowId),
     Sets(LibraryId),
-    /// The files of a library that have no title yet.
-    Match(LibraryId),
+    /// The files of a library that have no title yet, or the given titles.
+    Match(LibraryId, Option<Arc<[ItemRef]>>),
     Edit(ItemRef),
     Artwork(ItemRef, ArtworkKind),
-    Rename(LibraryId),
+    /// The files of a library whose names differ, or the given titles.
+    Rename(LibraryId, Option<Arc<[ItemRef]>>),
     RenameHistory,
     FirstRun,
 }

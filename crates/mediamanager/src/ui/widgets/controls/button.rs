@@ -33,6 +33,7 @@ pub struct PushButton {
     large: bool,
     disabled: bool,
     selected: bool,
+    hint: Option<&'static str>,
     on_click: Option<OnClick>,
 }
 
@@ -47,6 +48,7 @@ impl PushButton {
             large: false,
             disabled: false,
             selected: false,
+            hint: None,
             on_click: None,
         }
     }
@@ -87,6 +89,13 @@ impl PushButton {
         self
     }
 
+    /// Says why the button cannot be used, and disables it. `None` changes nothing.
+    pub fn hint(mut self, reason: Option<&'static str>) -> Self {
+        self.disabled |= reason.is_some();
+        self.hint = reason;
+        self
+    }
+
     pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(on_click));
         self
@@ -121,7 +130,10 @@ impl RenderOnce for PushButton {
             shape_background(colors.accent, Theme::hovered(colors.accent, colors.on_accent), cx).into_any_element()
         });
         Button::new(self.id)
-            .accessibility_label(self.label.clone())
+            .accessibility_label(match self.hint {
+                Some(reason) => format!("{}, {reason}", self.label).into(),
+                None => self.label.clone(),
+            })
             .disabled(self.disabled)
             .relative()
             .flex_none()
@@ -145,10 +157,10 @@ impl RenderOnce for PushButton {
             .when(self.disabled, |button| button.opacity(0.5))
             .when(!self.disabled, |button| button.active(|style| style.top(px(1.))))
             .focus_visible(|style| style.shadow(focus_ring(&theme)))
-            .when(icon_only, |button| {
-                let label = self.label.clone();
-                button.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            })
+            .when_some(
+                self.hint.map(SharedString::from).or_else(|| icon_only.then(|| self.label.clone())),
+                |button, tip| button.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+            )
             .children(shape)
             .children(self.icon.map(|name| icon(name, px(16.))))
             .when(!icon_only, |button| button.child(self.label))

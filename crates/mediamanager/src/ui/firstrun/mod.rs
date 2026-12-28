@@ -5,7 +5,7 @@ use gpui_kit::{
     Render, Styled as _, Window, div,
 };
 
-use crate::app::actions::OpenSettings;
+use crate::app::actions::AddLibrary;
 use crate::app::i18n::t;
 use crate::ui::shell::Page;
 use crate::ui::widgets::controls::PushButton;
@@ -32,7 +32,7 @@ impl Render for FirstRun {
         let start = PushButton::new("start", t("firstrun.start"))
             .primary()
             .large()
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(AddLibrary), cx))
             .into_any_element();
         div().debug_selector(|| "first-run".into()).track_focus(&self.focus).size_full().flex().child(empty(
             t("firstrun.title"),

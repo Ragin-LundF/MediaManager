@@ -1,60 +1,81 @@
 //! A library: its titles as posters, spines or table, filtered by what they lack.
 
 mod bar;
+mod facts;
+mod filters;
+mod letters;
+mod menu;
+mod navigation;
 mod rows;
+mod selection;
+mod states;
 mod strip;
 mod table;
 mod titles;
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Render, ScrollStrategy, Styled as _,
-    Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
-use crate::app::actions::{Back, Go, MoveDown, MoveLeft, MoveRight, MoveUp, Open, Primary, SelectAll, ToggleSelected};
-use crate::app::arrange::{Filter, arrange};
-use crate::app::i18n::{t, tr};
+use crate::app::actions::{
+    Back, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, MoveDown, MoveLeft, MoveRight, MoveUp, Open, OpenFilter,
+    Primary, SelectAll, ToggleSelected,
+};
+use crate::app::arrange::{Arranged, Filter, arrange};
 use crate::app::library_data::LibraryData;
-use crate::app::library_look::{Layout, LibraryLook};
-use crate::app::route::{Route, Show};
-use crate::app::title::{Gap, Title};
+use crate::app::library_look::{Layout, Looks, Order};
+use crate::app::route::Show;
+use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::shelf::board;
-use crate::ui::widgets::{empty, toast};
 use rows::Rows;
+use selection::Selection;
 
 /// Space around the titles, and on the right for the scroll bar and the letters.
 const SIDE: f32 = 20.;
 const RIGHT: f32 = 22.;
 
+#[expect(clippy::struct_excessive_bools, reason = "each stands for itself")]
 pub struct LibraryView {
     library: LibraryId,
     filter: Filter,
+    filter_open: bool,
+    /// `arranged` belongs to these titles; both change together.
     titles: Arc<[Title]>,
-    /// Indices into `titles`, as filtered and sorted.
-    shown: Vec<usize>,
-    selected: HashSet<ItemRef>,
-    /// Position in `shown` that the arrow keys start from.
+    arranged: Arranged,
+    /// `false` until the titles are sorted for the first time.
+    is_arranged: bool,
+    order: Order,
+    /// Sorts and filters on a worker. A newer one replaces it.
+    arranging: Option<Task<()>>,
+    /// Show the first title once the titles are arranged.
+    starts_at_top: bool,
+    selection: Selection,
+    /// Position in the shown titles that the arrow keys start from.
     cursor: usize,
     rows: Option<Rc<Rows>>,
     scroll: VirtualListScrollHandle,
+    /// Of a table that is wider than the window.
+    table_scroll: ScrollHandle,
     size_slider: Entity<SliderState>,
     /// The page has the focus until the arrow keys move to the titles.
     focus: FocusHandle,
     titles_focus: FocusHandle,
+    /// The arrow keys are in use.
+    shows_cursor: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -62,83 +83,127 @@ impl LibraryView {
     pub fn new(library: LibraryId, filter: Filter, cx: &mut Context<Self>) -> Self {
         let size_slider = cx.new(|cx| {
             SliderState::new()
-                .min(LibraryLook::MIN_COVER)
-                .max(LibraryLook::MAX_COVER)
+                .min(Looks::MIN_COVER)
+                .max(Looks::MAX_COVER)
                 .step(1.)
-                .default_value(cx.global::<LibraryLook>().cover_width)
+                .default_value(cx.global::<Looks>().cover_width)
         });
         let subscriptions = [
-            cx.observe_global::<LibraryData>(Self::load),
-            cx.observe_global::<LibraryLook>(|_, cx| cx.notify()),
+            cx.observe_global::<LibraryData>(Self::data_changed),
+            cx.observe_global::<Looks>(Self::look_changed),
             cx.subscribe(&size_slider, |_, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(width) = event {
-                    cx.update_global::<LibraryLook, _>(|look, _| look.cover_width = width.end());
+                    cx.update_global::<Looks, _>(|looks, _| looks.cover_width = width.end());
                 }
             }),
         ];
         let mut view = Self {
             library,
             filter,
+            filter_open: false,
             titles: Arc::new([]),
-            shown: Vec::new(),
-            selected: HashSet::new(),
+            arranged: Arranged::default(),
+            is_arranged: false,
+            order: Looks::of(library, cx).order,
+            arranging: None,
+            starts_at_top: false,
+            selection: Selection::default(),
             cursor: 0,
             rows: None,
             scroll: VirtualListScrollHandle::new(),
+            table_scroll: ScrollHandle::new(),
             size_slider,
             focus: cx.focus_handle(),
             titles_focus: cx.focus_handle(),
+            shows_cursor: false,
             _subscriptions: subscriptions,
         };
-        view.load(cx);
+        view.arrange(cx);
         view
+    }
+
+    /// How many titles are shown and how many of them are selected.
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize) {
+        (self.arranged.shown.len(), self.selection.len())
     }
 
     /// Replaces what the library is filtered by.
     pub fn show(&mut self, show: Show, cx: &mut Context<Self>) {
-        self.set_filter(Filter { gap: show.gap, text: show.text, ..self.filter.clone() }, cx);
+        self.set_filter(Filter { gap: show.gap, text: show.text, criteria: Vec::new() }, cx);
     }
 
     fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         if self.filter != filter {
             self.filter = filter;
+            self.starts_at_top = true;
             self.arrange(cx);
-            self.cursor = 0;
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.titles = LibraryData::global(cx)
-            .shelf(self.library)
-            .map_or_else(|| Arc::from([]), |shelf| Arc::clone(&shelf.titles));
-        let known: HashSet<ItemRef> = self.titles.iter().map(Title::item).collect();
-        self.selected.retain(|item| known.contains(item));
-        self.arrange(cx);
+    fn data_changed(&mut self, cx: &mut Context<Self>) {
+        let current = LibraryData::global(cx).shelf(self.library).map(|shelf| &shelf.titles);
+        // Other libraries and jobs report here as well.
+        if current.is_some_and(|titles| !self.is_arranged || !Arc::ptr_eq(titles, &self.titles)) {
+            self.arrange(cx);
+        }
+        cx.notify();
     }
 
-    /// shortcut: runs on the UI thread, 5,000 titles take about 3 ms; move it to a worker for libraries above 50,000.
+    fn look_changed(&mut self, cx: &mut Context<Self>) {
+        let order = Looks::of(self.library, cx).order;
+        if self.order != order {
+            self.order = order;
+            self.starts_at_top = true;
+            self.arrange(cx);
+        }
+        cx.notify();
+    }
+
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        self.shown = arrange(&self.titles, &self.filter);
-        self.cursor = self.cursor.min(self.shown.len().saturating_sub(1));
+        cx.notify();
+        let Some(titles) = LibraryData::global(cx).shelf(self.library).map(|shelf| Arc::clone(&shelf.titles)) else {
+            return;
+        };
+        let (filter, order) = (self.filter.clone(), self.order);
+        self.arranging = Some(cx.spawn(async move |view, cx| {
+            let arranged = cx.background_spawn(async move { (arrange(&titles, &filter, order), titles) }).await;
+            // The view is gone when its library was removed.
+            let _ = view.update(cx, |view, cx| view.arranged(arranged, cx));
+        }));
+    }
+
+    fn arranged(&mut self, (arranged, titles): (Arranged, Arc<[Title]>), cx: &mut Context<Self>) {
+        (self.arranged, self.titles) = (arranged, titles);
+        self.is_arranged = true;
         self.rows = None;
+        if std::mem::take(&mut self.starts_at_top) {
+            self.cursor = 0;
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        self.cursor = self.cursor.min(self.arranged.shown.len().saturating_sub(1));
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.keep(self.shown_titles().map(Title::item));
+        self.selection = selection;
         cx.notify();
     }
 
     fn title(&self, position: usize) -> Option<&Title> {
-        self.shown.get(position).map(|index| &self.titles[*index])
+        self.arranged.shown.get(position).map(|index| &self.titles[*index])
+    }
+
+    fn shown_titles(&self) -> impl ExactSizeIterator<Item = &Title> {
+        self.arranged.shown.iter().map(|index| &self.titles[*index])
     }
 
     /// Lays the rows out anew after a change of width, look or titles, and keeps the top title in place.
     fn lay_out(&mut self, window: &Window, cx: &App) -> Rc<Rows> {
-        let look = *cx.global::<LibraryLook>();
+        let (layout, cover_width) = (Looks::of(self.library, cx).layout, cx.global::<Looks>().cover_width);
         let width = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE - RIGHT;
-        #[expect(clippy::float_cmp, reason = "any change counts")]
-        if let Some(rows) = self.rows.as_ref().filter(|rows| rows.look == look && rows.width == width) {
+        if let Some(rows) = self.rows.as_ref().filter(|rows| rows.fit(layout, width, cover_width)) {
             return Rc::clone(rows);
         }
-        let titles = self.shown.iter().map(|index| &self.titles[*index]);
-        let rows = Rc::new(Rows::new(titles, width, look));
+        let rows = Rc::new(Rows::new(self.shown_titles(), layout, width, cover_width));
         let top = self.rows.as_ref().and_then(|old| old.title_at(-self.scroll.base_handle().offset().y));
         if let Some(top) = top.filter(|top| *top > 0) {
             self.scroll.scroll_to_item(rows.row_of(top), ScrollStrategy::Top);
@@ -147,122 +212,71 @@ impl LibraryView {
         rows
     }
 
-    fn move_cursor(&mut self, step: impl FnOnce(&Rows, usize) -> usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rows) = self.rows.clone().filter(|rows| !rows.ranges.is_empty()) else { return };
-        // The first key press shows where the cursor is.
-        if self.titles_focus.is_focused(window) {
-            self.cursor = step(&rows, self.cursor).min(self.shown.len() - 1);
-        }
-        self.titles_focus.focus(window, cx);
-        self.scroll.scroll_to_item(rows.row_of(self.cursor), ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-    fn click(&mut self, position: usize, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
-        if modifiers.shift {
-            let range = self.cursor.min(position)..=self.cursor.max(position);
-            let items: Vec<ItemRef> = range.filter_map(|position| Some(self.title(position)?.item())).collect();
-            self.selected.extend(items);
-        } else if modifiers.platform || !self.selected.is_empty() {
-            self.toggle(position);
-        } else {
-            self.cursor = position;
-            self.open(window, cx);
-            return;
-        }
-        self.cursor = position;
-        cx.notify();
-    }
-
-    fn toggle(&mut self, position: usize) {
-        let Some(item) = self.title(position).map(Title::item) else { return };
-        if !self.selected.remove(&item) {
-            self.selected.insert(item);
-        }
-    }
-
-    fn open(&self, window: &mut Window, cx: &mut App) {
-        let Some(title) = self.title(self.cursor) else { return };
-        let route = match title.item() {
-            _ if title.has(Gap::Match) => Route::Match(self.library),
-            ItemRef::Movie(id) => Route::Movie(id),
-            ItemRef::Show(id) => Route::Show(id),
-            _ => return,
-        };
-        window.dispatch_action(Box::new(Go(route)), cx);
-    }
-
-    fn back(&mut self, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
-            self.selected.clear();
-            cx.notify();
-        } else if self.filter.gap.is_some() || !self.filter.text.is_empty() {
-            self.show(Show::default(), cx);
-        } else {
-            cx.propagate();
-        }
-    }
-
-    fn primary(&self, window: &mut Window, cx: &mut App) {
-        if !self.selected.is_empty() {
-            window.dispatch_action(Box::new(Go(Route::Match(self.library))), cx);
-            return;
-        }
-        let Some(gap) = self.filter.gap.filter(|_| !self.shown.is_empty()) else { return };
-        match gap {
-            Gap::Match => window.dispatch_action(Box::new(Go(Route::Match(self.library))), cx),
-            Gap::Name => window.dispatch_action(Box::new(Go(Route::Rename(self.library))), cx),
-            // B14: start the job.
-            _ => toast(tr("fix.started", &[("what", &bar::fix_button(gap, self.shown.len()))]), window, cx),
-        }
-    }
-
     fn content(&mut self, library: &Library, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.shown.is_empty() {
+        if self.arranged.shown.is_empty() || LibraryData::global(cx).shelf(self.library).is_none() {
             return self.nothing(library, cx);
         }
         let rows = self.lay_out(window, cx);
-        let layout = rows.look.layout;
+        let layout = rows.layout;
         let sizes = Rc::clone(&rows.sizes);
         let color = theme(cx).library_color(&library.color);
-        let list = v_virtual_list(cx.entity(), "titles", sizes, move |view, range, window, cx| {
-            range
-                .map(|row| match layout {
-                    Layout::Posters => view.poster_row(&rows, row, color, window, cx),
-                    Layout::Shelf => view.shelf_row(&rows, row, color, window, cx),
-                    Layout::Table => view.table_row(row, cx),
-                })
-                .collect::<Vec<AnyElement>>()
+        let columns = Rc::new(Looks::of(self.library, cx).columns(library.kind));
+        let list = v_virtual_list(cx.entity(), "titles", sizes, {
+            let columns = Rc::clone(&columns);
+            move |view, range, window, cx| {
+                range
+                    .map(|row| match layout {
+                        Layout::Posters => view.poster_row(&rows, row, color, window, cx),
+                        Layout::Shelf => view.shelf_row(&rows, row, color, window, cx),
+                        Layout::Table => view.table_row(row, &columns, cx),
+                    })
+                    .collect::<Vec<AnyElement>>()
+            }
         })
         .track_scroll(&self.scroll);
-        div()
+        let body = if layout == Layout::Table {
+            div()
+                .id("table")
+                .flex_1()
+                .min_h_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.table_scroll)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h_full()
+                        .w_full()
+                        .min_w(px(table::min_width(&columns)))
+                        .child(self.table_header(library, &columns, cx))
+                        .child(div().flex_1().min_h_0().child(list)),
+                )
+                .into_any_element()
+        } else {
+            div().flex_1().min_h_0().child(list).into_any_element()
+        };
+        let page = div()
+            .id("titles")
             .debug_selector(|| "titles".into())
             .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
             .key_context("Titles")
             .track_focus(&self.titles_focus)
-            .child(list)
-            .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)))
-            .into_any_element()
-    }
-
-    fn nothing(&self, library: &Library, cx: &mut Context<Self>) -> AnyElement {
-        let show_all = PushButton::new("show-all", t("library.show_all"))
-            .on_click(cx.listener(|view, _, _, cx| view.show(Show::default(), cx)))
-            .into_any_element();
-        let name: &str = &library.name;
-        if LibraryData::global(cx).shelf(self.library).is_none() {
-            empty(t("library.loading"), "", true, Vec::new(), cx).into_any_element()
-        } else if self.titles.is_empty() {
-            empty(t("library.empty"), t("library.empty_text"), true, Vec::new(), cx).into_any_element()
-        } else if self.filter.text.is_empty() {
-            let text = tr("library.no_gaps_text", &[("name", &name)]);
-            empty(t("library.no_gaps"), &text, false, vec![show_all], cx).into_any_element()
-        } else {
-            let text = tr("library.none_fits_text", &[("name", &name), ("q", &self.filter.text)]);
-            empty(t("library.none_fits"), &text, false, vec![show_all], cx).into_any_element()
-        }
+            .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(layout == Layout::Table, |bar| bar.top(px(crate::ui::widgets::ROW_HEIGHT)))
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
+            .children(self.letters(cx));
+        let view = cx.entity();
+        page.context_menu(move |menu, _, cx| menu::fill(menu, &view, cx)).into_any_element()
     }
 }
 
@@ -277,41 +291,33 @@ impl Render for LibraryView {
         let Some(library) = LibraryData::global(cx).library(self.library).cloned() else {
             return div().size_full();
         };
-        let is_table = cx.global::<LibraryLook>().layout == Layout::Table;
+        self.shows_cursor = self.titles_focus.is_focused(window);
+        let is_table = Looks::of(self.library, cx).layout == Layout::Table;
         div()
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|view, _: &MoveLeft, window, cx| {
-                view.move_cursor(|_, position| position.saturating_sub(1), window, cx);
-            }))
-            .on_action(cx.listener(|view, _: &MoveRight, window, cx| {
-                view.move_cursor(|_, position| position + 1, window, cx);
-            }))
-            .on_action(cx.listener(|view, _: &MoveUp, window, cx| {
-                view.move_cursor(|rows, position| rows.step(position, -1), window, cx);
-            }))
-            .on_action(cx.listener(|view, _: &MoveDown, window, cx| {
-                view.move_cursor(|rows, position| rows.step(position, 1), window, cx);
-            }))
+            .on_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step(-1, 0, false, window, cx)))
+            .on_action(cx.listener(|view, _: &MoveRight, window, cx| view.step(1, 0, false, window, cx)))
+            .on_action(cx.listener(|view, _: &MoveUp, window, cx| view.step(0, -1, false, window, cx)))
+            .on_action(cx.listener(|view, _: &MoveDown, window, cx| view.step(0, 1, false, window, cx)))
+            .on_action(cx.listener(|view, _: &ExtendLeft, window, cx| view.step(-1, 0, true, window, cx)))
+            .on_action(cx.listener(|view, _: &ExtendRight, window, cx| view.step(1, 0, true, window, cx)))
+            .on_action(cx.listener(|view, _: &ExtendUp, window, cx| view.step(0, -1, true, window, cx)))
+            .on_action(cx.listener(|view, _: &ExtendDown, window, cx| view.step(0, 1, true, window, cx)))
             .on_action(cx.listener(|view, _: &Open, window, cx| view.open(window, cx)))
-            .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| {
-                view.toggle(view.cursor);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|view, _: &SelectAll, _, cx| {
-                view.selected = view.shown.iter().map(|index| view.titles[*index].item()).collect();
-                cx.notify();
-            }))
+            .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| view.toggle(view.cursor, cx)))
+            .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
+            .on_action(cx.listener(|view, _: &OpenFilter, window, cx| view.open_filter(true, window, cx)))
             .on_action(cx.listener(|view, _: &Primary, window, cx| view.primary(window, cx)))
             .on_action(cx.listener(|view, _: &Back, _, cx| view.back(cx)))
+            .children(self.notice(cx))
             .child(self.strip(&library, window, cx))
-            .when(is_table && !self.shown.is_empty(), |page| {
-                page.child(board(cx)).child(self.table_header(&library, cx))
-            })
+            .children(self.chosen_filters(cx))
+            .when(is_table && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))
             .child(self.content(&library, window, cx))
-            .children(self.bar(cx))
+            .children(self.bar(window, cx))
     }
 }
 

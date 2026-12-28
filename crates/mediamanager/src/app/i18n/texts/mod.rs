@@ -4,6 +4,7 @@ use super::Text;
 
 mod artwork;
 mod common;
+mod errors;
 mod firstrun;
 mod jobs;
 mod library;
@@ -18,6 +19,7 @@ mod tv;
 pub const ALL: &[&[Text]] = &[
     artwork::TEXTS,
     common::TEXTS,
+    errors::TEXTS,
     firstrun::TEXTS,
     jobs::TEXTS,
     library::TEXTS,

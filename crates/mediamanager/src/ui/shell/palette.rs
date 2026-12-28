@@ -12,7 +12,9 @@ use gpui_kit::{
 use mm_domain::ids::ItemRef;
 
 use super::Workspace;
-use crate::app::actions::{Go, OpenSettings, SetTheme, ShowMatch, ShowRename, SwitchMode, theme_name};
+use crate::app::actions::{
+    AddLibrary, Go, OpenSettings, ScanLibrary, SetTheme, ShowMatch, ShowRename, SwitchMode, theme_name,
+};
 use crate::app::arrange;
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
@@ -161,6 +163,7 @@ fn commands(library: Option<mm_domain::ids::LibraryId>) -> Vec<(&'static str, St
     if let Some(id) = library {
         let show = Show { gap: Some(Gap::Poster), text: String::new() };
         commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
+        commands.push(("refresh-cw", t("palette.scan").to_owned(), Box::new(ScanLibrary)));
         commands.push(("text-cursor-input", t("palette.rename").to_owned(), Box::new(ShowRename)));
         commands.push((
             "image",
@@ -168,6 +171,7 @@ fn commands(library: Option<mm_domain::ids::LibraryId>) -> Vec<(&'static str, St
             Box::new(Go(Route::Library { id, show: Some(show) })),
         ));
     }
+    commands.push(("plus", t("shell.add_library").to_owned(), Box::new(AddLibrary)));
     commands.push(("settings", t("shell.settings").to_owned(), Box::new(OpenSettings)));
     commands.push(("palette", t("palette.mode").to_owned(), Box::new(SwitchMode)));
     commands.extend(THEMES.into_iter().map(|name| {

@@ -1,15 +1,22 @@
-//! The titles as a table. B14 adds sorting by the header.
+//! The titles as a table that sorts by its header.
 
+use gpui_kit::base::Button;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button as MenuButton;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div, px, relative,
 };
 use mm_domain::library::{Library, LibraryKind};
-use mm_domain::release::Resolution;
 
 use super::LibraryView;
-use crate::app::i18n::{decimal, t, tr};
-use crate::app::title::Gap;
+use super::facts::{cell_text, field_text};
+use crate::app::field::Field;
+use crate::app::i18n::t;
+use crate::app::library_look::Looks;
+use crate::app::title::{Gap, Title, TitleRow};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::shelf::{gap_icon, gap_text};
@@ -17,12 +24,36 @@ use crate::ui::widgets::{Column, cell, table_header, table_row};
 
 const CHECK: Column = Column::Fixed(18.);
 const TITLE: Column = Column::Flexible(180., 2.2);
-const YEAR: Column = Column::Fixed(48.);
-const RUNTIME: Column = Column::Fixed(86.);
-const RESOLUTION: Column = Column::Fixed(78.);
-const RATING: Column = Column::Fixed(58.);
-const GAPS: Column = Column::Fixed(110.);
-const FILE: Column = Column::Flexible(80., 2.);
+/// The button that chooses the columns, above the scroll bar.
+const CHOOSER: Column = Column::Fixed(28.);
+/// Between the columns, and at both ends of a row.
+const GAP: f32 = 14.;
+const ENDS: f32 = 40.;
+
+fn column(field: Field) -> Column {
+    match field {
+        Field::Title => TITLE,
+        Field::Year => Column::Fixed(56.),
+        Field::Runtime | Field::Added => Column::Fixed(92.),
+        Field::Episodes | Field::Resolution | Field::Watched => Column::Fixed(88.),
+        Field::Codec => Column::Fixed(72.),
+        Field::Genres => Column::Flexible(120., 1.),
+        Field::Seasons | Field::Rating => Column::Fixed(70.),
+        Field::Gaps => Column::Fixed(110.),
+        Field::File => Column::Flexible(120., 2.),
+        Field::Size => Column::Fixed(76.),
+    }
+}
+
+/// Below this width the table scrolls sideways.
+#[expect(clippy::cast_precision_loss, reason = "a few columns")]
+pub fn min_width(columns: &[Field]) -> f32 {
+    let width = |column| match column {
+        Column::Fixed(width) | Column::Flexible(width, _) => width,
+    };
+    let own = [CHECK, TITLE, CHOOSER].into_iter().map(width).sum::<f32>();
+    own + columns.iter().map(|field| width(column(*field))).sum::<f32>() + (columns.len() + 2) as f32 * GAP + ENDS
+}
 
 pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
     match kind {
@@ -32,78 +63,149 @@ pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
 }
 
 impl LibraryView {
-    #[expect(clippy::unused_self, reason = "B14 sorts from here")]
-    pub(super) fn table_header(&self, library: &Library, cx: &mut Context<Self>) -> Div {
-        let slots = gaps_of(library.kind)
-            .iter()
-            .map(|gap| slot().id(gap_icon(*gap)).tooltip(tooltip(gap_text(*gap))).child(icon(gap_icon(*gap), px(13.))));
-        table_header(cx)
-            .child(cell(CHECK))
-            .child(cell(TITLE).child(t("sort.title")))
-            .child(cell(YEAR).child(t("sort.year")))
-            .child(cell(RUNTIME).child(t("sort.runtime")))
-            .child(cell(RESOLUTION).child(t("library.resolution")))
-            .child(cell(RATING).child(t("sort.rating")))
-            .child(cell(GAPS).gap(px(4.)).children(slots))
-            .child(cell(FILE).child(t("library.file")))
+    pub(super) fn table_header(&self, library: &Library, columns: &[Field], cx: &mut Context<Self>) -> Div {
+        let cells: Vec<_> = std::iter::once(&Field::Title)
+            .chain(columns)
+            .map(|field| self.header_cell(*field, library.kind, cx))
+            .collect();
+        table_header(cx).child(cell(CHECK)).children(cells).child(cell(CHOOSER).child(self.chooser(library.kind, cx)))
     }
 
-    pub(super) fn table_row(&mut self, position: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn header_cell(&self, field: Field, kind: LibraryKind, cx: &mut Context<Self>) -> Div {
+        let theme = theme(cx);
+        let order = self.order;
+        let is_current = order.by == field;
+        let arrow = if field.starts_high() == order.reversed { "arrow-up" } else { "arrow-down" };
+        let direction = if arrow == "arrow-up" { t("sort.ascending") } else { t("sort.descending") };
+        let label = if is_current { format!("{}, {direction}", field_text(field)) } else { field_text(field).into() };
+        let button = Button::new(SharedString::from(format!("sort-{field:?}")))
+            .debug_selector(|| format!("sort-{field:?}"))
+            .accessibility_label(label)
+            .selected(is_current)
+            .size_full()
+            .justify_start()
+            .gap(px(4.))
+            .rounded(theme.radius_control.min(px(4.)))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(is_right(field), Styled::justify_end)
+            .hover(|style| style.bg(theme.colors.hover))
+            .focus_visible(|style| style.border_2().border_color(theme.colors.focus))
+            .map(|button| match field {
+                Field::Gaps => button.children(gaps_of(kind).iter().map(|gap| {
+                    slot().id(gap_icon(*gap)).tooltip(tooltip(gap_text(*gap))).child(icon(gap_icon(*gap), px(13.)))
+                })),
+                _ => button.child(div().truncate().line_height(relative(1.4)).child(field_text(field))),
+            })
+            .when(is_current && field != Field::Gaps, |button| button.child(icon(arrow, px(13.))))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                Looks::change(view.library, cx, |look| look.order = look.order.choose(field));
+            }));
+        cell(column(field)).h_full().child(button)
+    }
+
+    fn chooser(&self, kind: LibraryKind, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let library = self.library;
+        let shown = Looks::of(library, cx).columns(kind);
+        MenuButton::new("columns")
+            .xsmall()
+            .icon(icon("columns-3", px(14.)))
+            .tooltip(t("library.columns"))
+            .accessibility_label(t("library.columns"))
+            .dropdown_menu(move |menu, _, _| {
+                Field::columns(kind).iter().fold(menu, |menu, field| {
+                    let field = *field;
+                    let item = PopupMenuItem::new(field_text(field)).checked(shown.contains(&field));
+                    menu.item(item.on_click(move |_, _, cx| {
+                        Looks::change(library, cx, |look| {
+                            let mut columns = look.columns(kind);
+                            if columns.contains(&field) {
+                                columns.retain(|shown| *shown != field);
+                            } else {
+                                columns.push(field);
+                            }
+                            look.columns = Some(columns);
+                        });
+                    }))
+                })
+            })
+    }
+
+    pub(super) fn table_row(&mut self, position: usize, columns: &[Field], cx: &mut Context<Self>) -> AnyElement {
         let Some(title) = self.title(position) else { return div().into_any_element() };
         let theme = theme(cx);
-        let muted = theme.colors.text_muted;
-        let selected = self.selected.contains(&title.item());
-        let unknown = title.has(Gap::Match);
-        let name = if unknown { title.file_name.clone() } else { SharedString::from(title.name().to_owned()) };
-        let runtime = title
-            .runtime_minutes()
-            .map(|minutes| tr("common.duration", &[("h", &(minutes / 60)), ("m", &(minutes % 60))]));
-        let kind = match title.item() {
-            mm_domain::ids::ItemRef::Movie(_) => LibraryKind::Movies,
-            _ => LibraryKind::Tv,
-        };
-        let slots = gaps_of(kind).iter().map(|gap| {
-            if title.has(*gap) {
-                slot()
-                    .border(px(1.5))
-                    .border_dashed()
-                    .border_color(theme.colors.gap)
-                    .text_color(theme.colors.warn)
-                    .child(icon("x", px(13.)))
-            } else {
-                slot().text_color(muted).child(icon("check", px(13.)))
-            }
-        });
-        table_row(("row", position), selected || self.is_cursor(position), cx)
-            .child(cell(CHECK).children(selected.then(|| icon("check", px(13.)))))
+        let selected = self.selection.contains(title.item());
+        let name = if title.has(Gap::Match) { title.file_name.clone() } else { title.name().to_owned().into() };
+        let cells: Vec<_> = columns.iter().map(|field| data_cell(title, *field, cx)).collect();
+        let tick = Button::new(("tick", position))
+            .focusable(false)
+            .accessibility_label(t("library.select"))
+            .selected(selected)
+            .size(px(18.))
+            .border_1()
+            .border_color(if selected { theme.colors.accent } else { theme.colors.line_strong })
+            .rounded(theme.radius_control.min(px(4.)))
+            .when(selected, |tick| {
+                tick.bg(theme.colors.accent).text_color(theme.colors.on_accent).child(icon("check", px(13.)))
+            })
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if event.modifiers().shift {
+                    view.click(position, event.modifiers(), window, cx);
+                } else {
+                    view.toggle(position, cx);
+                }
+            }));
+        table_row(("row", position), selected, cx)
+            .relative()
+            .when(self.cursor == position && self.shows_cursor, |row| {
+                row.child(div().absolute().inset_0().border_2().border_color(theme.colors.focus))
+            })
+            .child(cell(CHECK).child(tick))
             .child(cell(TITLE).font_weight(FontWeight::SEMIBOLD).child(div().truncate().child(name)))
-            .child(cell(YEAR).children(title.year().filter(|_| !unknown).map(|year| year.to_string())))
-            .child(cell(RUNTIME).text_color(muted).children(runtime))
-            .child(cell(RESOLUTION).children(title.resolution().map(resolution_text)))
-            .child(cell(RATING).children(title.rating().map(decimal)))
-            .child(cell(GAPS).gap(px(4.)).children(slots))
-            .child(cell(FILE).text_color(muted).child(div().truncate().child(title.file_name.clone())))
+            .children(cells)
+            .child(cell(CHOOSER))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |view, _, _, cx| view.choose_for_menu(position, cx)))
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 view.click(position, event.modifiers(), window, cx);
             }))
             .into_any_element()
     }
+}
 
-    fn is_cursor(&self, position: usize) -> bool {
-        self.cursor == position && position > 0
+fn data_cell(title: &Title, field: Field, cx: &gpui_kit::App) -> Div {
+    let theme = theme(cx);
+    let cell = cell(column(field)).when(is_right(field), Styled::justify_end);
+    match field {
+        Field::Gaps => {
+            let kind = match title.row {
+                TitleRow::Movie(_) => LibraryKind::Movies,
+                TitleRow::Show(_) => LibraryKind::Tv,
+            };
+            let slots = gaps_of(kind).iter().map(|gap| gap_slot(title.has(*gap), theme.colors.gap, theme.colors.warn));
+            cell.gap(px(4.)).text_color(theme.colors.text_muted).children(slots)
+        }
+        Field::Watched if title.is_watched() => cell.child(icon("check", px(13.)).text_color(theme.colors.ok)),
+        // The year read from the name of an unknown file is a guess.
+        Field::Year if title.has(Gap::Match) => cell,
+        _ => cell
+            .when(matches!(field, Field::File | Field::Runtime | Field::Genres | Field::Added), |cell| {
+                cell.text_color(theme.colors.text_muted)
+            })
+            .child(div().truncate().child(cell_text(title, field))),
     }
 }
 
-fn resolution_text(resolution: Resolution) -> &'static str {
-    match resolution {
-        Resolution::Sd => "SD",
-        Resolution::P576 => "576p",
-        Resolution::P720 => "720p",
-        Resolution::P1080 => "1080p",
-        Resolution::P1440 => "1440p",
-        Resolution::P2160 => "2160p",
-        Resolution::P4320 => "4320p",
+/// Missing is a dashed hole, so nobody has to tell colours apart.
+fn gap_slot(is_missing: bool, hole: Hsla, ink: Hsla) -> Div {
+    if is_missing {
+        slot().border(px(1.5)).border_dashed().border_color(hole).text_color(ink).child(icon("x", px(13.)))
+    } else {
+        slot().child(icon("check", px(13.)))
     }
+}
+
+fn is_right(field: Field) -> bool {
+    field == Field::Size
 }
 
 fn slot() -> Div {

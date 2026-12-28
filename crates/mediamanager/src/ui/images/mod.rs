@@ -12,6 +12,7 @@ use mm_domain::rows::ImageRef;
 use resvg::tiny_skia::Pixmap;
 
 use crate::app::library_data::{ImageBytes, LibraryData, LoadImage};
+use crate::app::spine::SpineColors;
 use crate::svg;
 use turned_text::TurnedText;
 
@@ -39,6 +40,8 @@ struct Entry {
 #[derive(Default)]
 struct Store {
     entries: HashMap<Key, Entry>,
+    /// Colours of all posters seen so far: a few bytes each, so they stay.
+    spines: HashMap<ImageRef, SpineColors>,
     bytes: usize,
     clock: u64,
     /// The latest request is last and is loaded first.
@@ -64,6 +67,20 @@ pub fn cover(image: ImageRef, width: Pixels, window: &Window, cx: &mut App) -> O
         let store = cx.global::<Store>();
         COVER_WIDTHS.iter().rev().find_map(|width| store.entries.get(&Key::Cover(image, *width))?.picture.clone())
     })
+}
+
+/// The colours of a poster, from its smallest picture.
+pub fn spine_colors(image: ImageRef, window: &Window, cx: &mut App) -> Option<SpineColors> {
+    if let Some(colors) = cx.global::<Store>().spines.get(&image) {
+        return Some(*colors);
+    }
+    get(Key::Cover(image, COVER_WIDTHS[0]), window, cx);
+    None
+}
+
+#[cfg(test)]
+pub fn known_spine(image: ImageRef, cx: &App) -> Option<SpineColors> {
+    cx.global::<Store>().spines.get(&image).copied()
 }
 
 /// A line of turned text. Its size in points is the picture's size divided by the window's scale factor.
@@ -100,10 +117,19 @@ async fn work(cx: &mut AsyncApp) {
     while let Some((key, load)) = cx.update(next) {
         let picture = cx.background_spawn({
             let key = key.clone();
-            async move { render(&key, &load) }
+            async move {
+                let picture = render(&key, &load);
+                let colors = picture.as_ref().and_then(|picture| spine_of(&key, picture));
+                (picture, colors)
+            }
         });
-        let picture = picture.await;
-        cx.update(|cx| arrived(key, picture, cx));
+        let (picture, colors) = picture.await;
+        cx.update(|cx| {
+            if let (Key::Cover(image, _), Some(colors)) = (&key, colors) {
+                cx.global_mut::<Store>().spines.insert(*image, colors);
+            }
+            arrived(key, picture, cx);
+        });
     }
 }
 
@@ -174,6 +200,13 @@ fn render(key: &Key, load: &LoadImage) -> Option<Arc<RenderImage>> {
             ImageBytes::Encoded(bytes) => decode(&bytes, *width),
         },
     }
+}
+
+/// Only the smallest pictures: they are the cheapest to count, and every size has the same colours.
+fn spine_of(key: &Key, picture: &RenderImage) -> Option<SpineColors> {
+    matches!(key, Key::Cover(_, width) if *width == COVER_WIDTHS[0])
+        .then(|| picture.as_bytes(0).map(SpineColors::of_picture))
+        .flatten()
 }
 
 fn from_pixmap(pixmap: Pixmap) -> Arc<RenderImage> {

@@ -1,0 +1,151 @@
+//! What a library can be filtered by besides its gaps.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use mm_domain::release::{MediaSource, Resolution};
+use mm_domain::rows::AttentionFlag;
+use mm_domain::streams::HdrFormat;
+
+use super::title::{Title, TitleRow};
+
+/// One property of a title. Titles fit when they have one of the chosen values of every chosen [`Facet`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Criterion {
+    Watched(bool),
+    Genre(String),
+    /// First year of ten.
+    Decade(u16),
+    /// Whole points from 5 to 9; everything lower is 0.
+    Rating(u8),
+    Resolution(Resolution),
+    Hdr(HdrFormat),
+    Codec(String),
+    /// Language code.
+    Audio(String),
+    Source(MediaSource),
+    Tag(String),
+    /// The library knows the title, but its video is gone.
+    VideoGone,
+    /// The episode number could not be read from a file name.
+    NoNumber,
+}
+
+/// A group of criteria in the filter. The order is the one of the filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Facet {
+    Watched,
+    Genre,
+    Year,
+    Rating,
+    Resolution,
+    Hdr,
+    Codec,
+    Audio,
+    Source,
+    Tag,
+    Files,
+}
+
+impl Criterion {
+    pub fn facet(&self) -> Facet {
+        match self {
+            Self::Watched(_) => Facet::Watched,
+            Self::Genre(_) => Facet::Genre,
+            Self::Decade(_) => Facet::Year,
+            Self::Rating(_) => Facet::Rating,
+            Self::Resolution(_) => Facet::Resolution,
+            Self::Hdr(_) => Facet::Hdr,
+            Self::Codec(_) => Facet::Codec,
+            Self::Audio(_) => Facet::Audio,
+            Self::Source(_) => Facet::Source,
+            Self::Tag(_) => Facet::Tag,
+            Self::VideoGone | Self::NoNumber => Facet::Files,
+        }
+    }
+
+    /// Values with an order of their own go from high to low; all others by how many titles have them.
+    fn rank(&self) -> u32 {
+        match self {
+            Self::Decade(year) => u32::from(*year),
+            Self::Rating(points) => u32::from(*points),
+            Self::Resolution(resolution) => *resolution as u32,
+            _ => 0,
+        }
+    }
+}
+
+/// The values of a facet and how many titles have each.
+pub type FacetValues = (Facet, Vec<(Criterion, usize)>);
+
+/// Everything `titles` can be filtered by.
+pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
+    let mut counts: HashMap<Criterion, usize> = HashMap::new();
+    for criterion in titles.iter().flat_map(criteria_of) {
+        *counts.entry(criterion).or_default() += 1;
+    }
+    let mut values: Vec<(Criterion, usize)> = counts.into_iter().collect();
+    values.sort_by_cached_key(|(criterion, count)| {
+        (criterion.facet(), Reverse(criterion.rank()), Reverse(*count), format!("{criterion:?}"))
+    });
+    let groups = values.chunk_by(|(a, _), (b, _)| a.facet() == b.facet());
+    groups.map(|group| (group[0].0.facet(), group.to_vec())).collect()
+}
+
+/// Whether `title` has one of the `chosen` values of every facet that has any.
+pub fn fits(title: &Title, chosen: &[Criterion]) -> bool {
+    let has = criteria_of(title);
+    chosen.iter().all(|criterion| {
+        let facet = criterion.facet();
+        chosen.iter().any(|other| other.facet() == facet && has.contains(other))
+    })
+}
+
+fn criteria_of(title: &Title) -> Vec<Criterion> {
+    let mut criteria = vec![Criterion::Watched(title.is_watched())];
+    criteria.extend(title.genres().iter().cloned().map(Criterion::Genre));
+    criteria.extend(title.tags().iter().cloned().map(Criterion::Tag));
+    criteria.extend(title.year().map(|year| Criterion::Decade(year / 10 * 10)));
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 to 10")]
+    let points = title.rating().map(|rating| rating.clamp(0., 9.) as u8);
+    criteria.extend(points.map(|points| Criterion::Rating(if points < 5 { 0 } else { points })));
+    if let TitleRow::Movie(row) = &title.row {
+        criteria.extend(row.resolution.map(Criterion::Resolution));
+        criteria.extend(row.source.map(Criterion::Source));
+        criteria.extend(row.video_codec.clone().map(Criterion::Codec));
+        criteria.extend(row.hdr.iter().copied().map(Criterion::Hdr));
+        criteria.extend(row.audio_languages.iter().cloned().map(Criterion::Audio));
+    }
+    let flags = title.attention();
+    criteria.extend(flags.contains(&AttentionFlag::MissingVideo).then_some(Criterion::VideoGone));
+    criteria.extend(flags.contains(&AttentionFlag::MissingNumber).then_some(Criterion::NoNumber));
+    criteria
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::demo;
+
+    #[test]
+    fn values_of_one_facet_widen_and_facets_narrow() {
+        let titles = demo::movies();
+        let count = |chosen: &[Criterion]| titles.iter().filter(|title| fits(title, chosen)).count();
+        let (uhd, hd) = (Criterion::Resolution(Resolution::P2160), Criterion::Resolution(Resolution::P1080));
+        assert_eq!(count(&[uhd.clone(), hd.clone()]), count(std::slice::from_ref(&uhd)) + count(&[hd]));
+        let watched = Criterion::Watched(true);
+        let both = count(&[uhd.clone(), watched.clone()]);
+        assert!(both > 0 && both < count(&[uhd]) && both < count(&[watched]));
+        assert_eq!(count(&[]), titles.len());
+    }
+
+    #[test]
+    fn facets_count_every_value_and_start_with_the_best() {
+        let titles = demo::movies();
+        let facets = facets(&titles);
+        let values = |facet| &facets.iter().find(|(found, _)| *found == facet).unwrap().1;
+        assert_eq!(values(Facet::Resolution)[0].0, Criterion::Resolution(Resolution::P2160));
+        assert_eq!(values(Facet::Watched).iter().map(|(_, count)| count).sum::<usize>(), titles.len());
+        assert!(!facets.iter().any(|(facet, _)| *facet == Facet::Files), "nothing to filter by");
+    }
+}

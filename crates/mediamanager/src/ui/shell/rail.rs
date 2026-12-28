@@ -11,9 +11,9 @@ use gpui_kit::{
 use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
-use crate::app::actions::{Go, OpenSettings, library_shortcut};
+use crate::app::actions::{AddLibrary, Go, library_shortcut};
 use crate::app::i18n::{number, t, tr};
-use crate::app::library_data::LibraryData;
+use crate::app::library_data::{LibraryData, Trouble};
 use crate::app::route::Route;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::{Theme, theme};
@@ -76,7 +76,7 @@ pub fn rail(current: Option<LibraryId>, window: &mut Window, cx: &mut App) -> im
                 .focus_visible(|style| style.bg(theme.colors.hover).border_color(theme.colors.focus))
                 .tooltip(|window, cx| Tooltip::new(t("shell.add_library")).build(window, cx))
                 .child(icon("plus", px(16.)))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(AddLibrary), cx)),
         )
 }
 
@@ -109,7 +109,9 @@ fn library_spine(
         color: ink,
         length: height - px(9. + 16. + 6. + below),
     };
+    let is_offline = matches!(LibraryData::global(cx).trouble(library.id), Some(Trouble::DriveMissing { .. }));
     let label = tr("shell.library_label", &[("name", &library.name), ("n", &number(count.unwrap_or_default()))]);
+    let label = if is_offline { format!("{label}, {}", t("shell.offline")) } else { label };
     let tip = match library_shortcut(place) {
         Some(_) => format!("{label}  ⌘{}", place + 1),
         None => label.clone(),
@@ -140,7 +142,7 @@ fn library_spine(
                 cx.notify();
             });
         })
-        .child(icon(&library.icon, px(16.)))
+        .child(icon(if is_offline { "wifi-off" } else { &library.icon }, px(16.)))
         .child(name)
         .when_some(count.filter(|_| with_count), |spine, count| {
             spine.child(

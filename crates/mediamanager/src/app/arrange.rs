@@ -1,56 +1,70 @@
 //! Which titles of a library a list shows, and in which order.
 
-use std::cmp::Reverse;
-
-use super::title::{Gap, Title};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Sort {
-    #[default]
-    Added,
-    Title,
-    Year,
-    Rating,
-    Runtime,
-}
-
-impl Sort {
-    pub const ALL: [Self; 5] = [Self::Added, Self::Title, Self::Year, Self::Rating, Self::Runtime];
-}
+use super::criteria::{Criterion, fits};
+use super::field::Field;
+use super::library_look::Order;
+use super::title::{Gap, Title, fold};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Filter {
     pub gap: Option<Gap>,
     pub text: String,
-    pub sort: Sort,
+    pub criteria: Vec<Criterion>,
 }
 
-/// Indices into `titles`, which are sorted by [`Sort::Added`] already. Takes a few milliseconds for 5,000 titles, so
-/// run it on a worker.
-pub fn arrange(titles: &[Title], filter: &Filter) -> Vec<usize> {
-    let text = filter.text.to_lowercase();
+impl Filter {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn toggle(&mut self, criterion: &Criterion) {
+        let before = self.criteria.len();
+        self.criteria.retain(|chosen| chosen != criterion);
+        if self.criteria.len() == before {
+            self.criteria.push(criterion.clone());
+        }
+    }
+}
+
+/// What a list shows.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Arranged {
+    /// Indices into the titles.
+    pub shown: Vec<usize>,
+    /// The first position in `shown` of every letter, when sorted by title.
+    pub letters: Vec<(char, usize)>,
+}
+
+/// `titles` are newest first. Takes a few milliseconds for 5,000 titles, so run it on a worker.
+pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
+    let text = fold(&filter.text);
     let mut shown: Vec<usize> = titles
         .iter()
         .enumerate()
-        .filter(|(_, title)| filter.gap.is_none_or(|gap| title.has(gap)) && title.search_text.contains(&text))
+        .filter(|(_, title)| {
+            filter.gap.is_none_or(|gap| title.has(gap))
+                && title.search_text.contains(&text)
+                && (filter.criteria.is_empty() || fits(title, &filter.criteria))
+        })
         .map(|(index, _)| index)
         .collect();
-    match filter.sort {
-        Sort::Added => {}
-        Sort::Title => shown.sort_by(|a, b| titles[*a].sort_text.cmp(&titles[*b].sort_text)),
-        Sort::Year => shown.sort_by_key(|index| Reverse(titles[*index].year())),
-        Sort::Rating => shown.sort_by(|a, b| {
-            let rating = |index: &usize| titles[*index].rating().unwrap_or(-1.);
-            rating(b).total_cmp(&rating(a))
-        }),
-        Sort::Runtime => shown.sort_by_key(|index| Reverse(titles[*index].runtime_minutes())),
+    let high_first = order.by.starts_high() != order.reversed;
+    shown.sort_by(|a, b| order.by.compare(&titles[*a], &titles[*b], high_first));
+    let mut letters: Vec<(char, usize)> = Vec::new();
+    if order.by == Field::Title {
+        for (position, index) in shown.iter().enumerate() {
+            let letter = titles[*index].letter();
+            if letters.iter().all(|(known, _)| *known != letter) {
+                letters.push((letter, position));
+            }
+        }
     }
-    shown
+    Arranged { shown, letters }
 }
 
 /// Up to `limit` titles whose name contains `text`, and how many there are in all.
 pub fn search<'a>(titles: impl Iterator<Item = &'a Title>, text: &str, limit: usize) -> (Vec<&'a Title>, usize) {
-    let text = text.to_lowercase();
+    let text = fold(text);
     let mut found = Vec::new();
     let mut count = 0;
     for title in titles.filter(|title| title.search_text.contains(&text)) {
@@ -64,40 +78,87 @@ pub fn search<'a>(titles: impl Iterator<Item = &'a Title>, text: &str, limit: us
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use mm_domain::release::Resolution;
+
     use super::*;
     use crate::app::demo;
 
-    fn names(titles: &[Title], filter: &Filter) -> Vec<String> {
-        arrange(titles, filter).into_iter().map(|index| titles[index].name().to_owned()).collect()
+    const BY_TITLE: Order = Order { by: Field::Title, reversed: false };
+
+    fn names(titles: &[Title], filter: &Filter, order: Order) -> Vec<String> {
+        arrange(titles, filter, order).shown.into_iter().map(|index| titles[index].name().to_owned()).collect()
     }
 
     #[test]
     fn titles_sort_without_their_article() {
         let titles = demo::movies();
-        let filter = Filter { text: "kestrel".into(), sort: Sort::Title, ..Default::default() };
-        assert_eq!(names(&titles, &filter), ["Kestrel Down", "Kestrel Rising"]);
-        let sorted = names(&titles, &Filter { sort: Sort::Title, ..Default::default() });
+        let filter = Filter { text: "kestrel".into(), ..Default::default() };
+        assert_eq!(names(&titles, &filter, BY_TITLE), ["Kestrel Down", "Kestrel Rising"]);
+        let sorted = names(&titles, &Filter::default(), BY_TITLE);
         let position = |name: &str| sorted.iter().position(|title| title == name).unwrap();
         assert!(position("The Salt Cartographer") > position("Paper Lighthouse"));
         assert!(position("Das Haus am Siel") < position("Kestrel Down"));
     }
 
     #[test]
+    fn search_ignores_accents_and_reads_file_names() {
+        let titles = demo::movies();
+        let found = |text: &str| names(&titles, &Filter { text: text.into(), ..Default::default() }, BY_TITLE);
+        assert_eq!(found("FAHRMANN"), ["Der letzte Fährmann"]);
+        assert_eq!(found("Nine.Winters.in.Aldgate"), ["Nine Winters in Aldgate"]);
+    }
+
+    #[test]
     fn a_gap_keeps_only_titles_with_that_gap() {
         let titles = demo::movies();
-        let shown = arrange(&titles, &Filter { gap: Some(Gap::Poster), ..Default::default() });
+        let shown = arrange(&titles, &Filter { gap: Some(Gap::Poster), ..Default::default() }, Order::default()).shown;
         assert!(!shown.is_empty() && shown.len() < titles.len() / 10);
         assert!(shown.iter().all(|index| titles[*index].has(Gap::Poster)));
     }
 
     #[test]
+    fn unknown_values_come_last_in_both_directions() {
+        let titles = demo::movies();
+        for reversed in [false, true] {
+            let order = Order { by: Field::Rating, reversed };
+            let shown = arrange(&titles, &Filter::default(), order).shown;
+            let ratings: Vec<_> = shown.iter().map(|index| titles[*index].rating()).collect();
+            let known = ratings.iter().position(Option::is_none).unwrap();
+            assert!(ratings[known..].iter().all(Option::is_none));
+            assert!(ratings[..known].is_sorted_by(|a, b| if reversed { a <= b } else { a >= b }));
+        }
+    }
+
+    #[test]
+    fn letters_lead_to_their_first_title() {
+        let titles = demo::movies();
+        let arranged = arrange(&titles, &Filter::default(), BY_TITLE);
+        assert!(arranged.letters.is_sorted());
+        for (letter, position) in &arranged.letters {
+            assert_eq!(titles[arranged.shown[*position]].letter(), *letter);
+            assert!(*position == 0 || titles[arranged.shown[position - 1]].letter() != *letter);
+        }
+        assert_eq!(arrange(&titles, &Filter::default(), Order::default()).letters, []);
+    }
+
+    /// Prints the times with `--release -- --nocapture`. The goal is 50 ms for one run in a release build.
+    #[test]
     fn five_thousand_titles_are_arranged_fast() {
         let titles = demo::movies();
-        let start = std::time::Instant::now();
-        for sort in Sort::ALL {
-            assert_eq!(arrange(&titles, &Filter { sort, ..Default::default() }).len(), titles.len());
+        let filter = Filter {
+            text: "e".into(),
+            criteria: vec![Criterion::Resolution(Resolution::P1080), Criterion::Watched(false)],
+            ..Default::default()
+        };
+        for by in [Field::Added, Field::Title, Field::File, Field::Rating, Field::Gaps] {
+            for filter in [&Filter::default(), &filter] {
+                let start = Instant::now();
+                let shown = arrange(&titles, filter, Order { by, reversed: true }).shown.len();
+                println!("{} titles by {by:?}: {shown} shown in {:?}", titles.len(), start.elapsed());
+                assert!(start.elapsed().as_millis() < 200, "{by:?}: {:?}", start.elapsed());
+            }
         }
-        // N: 50 ms for one run in a release build; this is a debug build of five.
-        assert!(start.elapsed().as_millis() < 250, "{:?}", start.elapsed());
     }
 }

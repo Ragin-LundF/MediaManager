@@ -1,11 +1,17 @@
 //! Actions, settings, state and texts. Nothing here renders.
 
 pub mod actions;
+pub mod add_library;
 pub mod arrange;
+pub mod backend;
+pub mod commands;
+pub mod criteria;
 pub mod demo;
+pub mod field;
 pub mod i18n;
 pub mod library_data;
 pub mod library_look;
 pub mod route;
 pub mod settings_model;
+pub mod spine;
 pub mod title;

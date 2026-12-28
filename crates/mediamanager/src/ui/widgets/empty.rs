@@ -1,5 +1,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, px, relative,
+};
 
 use crate::ui::theme::theme;
 
@@ -7,7 +9,7 @@ use crate::ui::theme::theme;
 pub fn empty(title: &str, text: &str, holes: bool, buttons: Vec<AnyElement>, cx: &App) -> impl IntoElement + use<> {
     let theme = theme(cx);
     let hole = || div().w(px(44.)).h(px(66.)).border_2().border_dashed().border_color(theme.colors.gap);
-    div().flex().flex_1().size_full().items_center().justify_center().child(
+    div().debug_selector(|| "empty".into()).flex().flex_1().size_full().items_center().justify_center().child(
         div()
             .flex()
             .flex_col()

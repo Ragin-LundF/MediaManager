@@ -1,0 +1,91 @@
+//! Numbers, sizes, dates and names of languages as the current language writes them.
+
+use mm_domain::ids::Timestamp;
+use time::OffsetDateTime;
+
+use super::is_german;
+
+/// A whole number with the separators of the current language: 5,214 or 5.214.
+pub fn number(value: usize) -> String {
+    let separator = if is_german() { '.' } else { ',' };
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() * 4 / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// One decimal place: 8.0 or 8,0.
+pub fn decimal(value: f32) -> String {
+    let text = format!("{value:.1}");
+    if is_german() { text.replace('.', ",") } else { text }
+}
+
+/// A file size: 42.5 GB or 42,5 GB.
+#[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "one decimal place is shown")]
+pub fn size(bytes: u64) -> String {
+    let (unit, name) = match bytes {
+        0..1_000_000_000 => (1e6, "MB"),
+        1_000_000_000..1_000_000_000_000 => (1e9, "GB"),
+        _ => (1e12, "TB"),
+    };
+    format!("{} {name}", decimal((bytes as f64 / unit) as f32))
+}
+
+/// The day: 2026-12-28 or 28.12.2026.
+pub fn date(time: Timestamp) -> String {
+    let Ok(time) = OffsetDateTime::from_unix_timestamp(time.0) else { return String::new() };
+    let (year, month, day) = (time.year(), u8::from(time.month()), time.day());
+    if is_german() { format!("{day:02}.{month:02}.{year}") } else { format!("{year}-{month:02}-{day:02}") }
+}
+
+/// The name of a language by its code; rare ones show their code.
+pub fn language(code: &str) -> String {
+    const NAMES: &[(&str, &str, &str)] = &[
+        ("ar", "Arabic", "Arabisch"),
+        ("cs", "Czech", "Tschechisch"),
+        ("da", "Danish", "Dänisch"),
+        ("de", "German", "Deutsch"),
+        ("en", "English", "Englisch"),
+        ("es", "Spanish", "Spanisch"),
+        ("fi", "Finnish", "Finnisch"),
+        ("fr", "French", "Französisch"),
+        ("hi", "Hindi", "Hindi"),
+        ("hu", "Hungarian", "Ungarisch"),
+        ("it", "Italian", "Italienisch"),
+        ("ja", "Japanese", "Japanisch"),
+        ("ko", "Korean", "Koreanisch"),
+        ("nl", "Dutch", "Niederländisch"),
+        ("no", "Norwegian", "Norwegisch"),
+        ("pl", "Polish", "Polnisch"),
+        ("pt", "Portuguese", "Portugiesisch"),
+        ("ru", "Russian", "Russisch"),
+        ("sv", "Swedish", "Schwedisch"),
+        ("tr", "Turkish", "Türkisch"),
+        ("uk", "Ukrainian", "Ukrainisch"),
+        ("zh", "Chinese", "Chinesisch"),
+    ];
+    let short = mm_domain::languages::to_two_letters(code);
+    match NAMES.iter().find(|(known, ..)| *known == short) {
+        Some((_, english, german)) => (*if is_german() { german } else { english }).to_owned(),
+        None => code.to_uppercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_read_well() {
+        assert_eq!(number(5_214), "5,214");
+        assert_eq!(size(734_003_200), "734.0 MB");
+        assert_eq!(size(12_300_000_000), "12.3 GB");
+        assert_eq!(date(Timestamp(1_798_416_000)), "2026-12-28");
+        assert_eq!((language("deu"), language("xx")), ("German".to_owned(), "XX".to_owned()));
+    }
+}

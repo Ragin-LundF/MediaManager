@@ -1,0 +1,213 @@
+//! From `mm-app` into [`LibraryData`]: libraries, titles and jobs. Only changed libraries load again, on worker threads.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_channel::Receiver;
+use gpui_kit::{App, AppContext as _, AsyncApp, BorrowAppContext as _};
+use mm_app::{AppEvent, JobStatus};
+use mm_domain::ids::{LibraryId, RootId};
+use mm_domain::jobs::JobState;
+use mm_domain::library::{Library, LibraryKind};
+
+use super::{Backend, code_text};
+use crate::app::i18n::{t, tr};
+use crate::app::library_data::{LibraryData, Shelf, Trouble};
+use crate::app::title::{Title, TitleRow};
+use crate::ui::jobs::job_text;
+use crate::ui::widgets::toast_anywhere;
+
+/// Between two looks at the events. Jobs report more often than anybody can read.
+const EVENT_PAUSE: Duration = Duration::from_millis(200);
+/// Between two loads of the same library while a job changes it.
+const LOAD_PAUSE: Duration = Duration::from_secs(1);
+
+/// All libraries, and the folders that the last scan could not reach.
+pub struct Libraries {
+    libraries: Vec<Library>,
+    offline: HashSet<RootId>,
+}
+
+pub async fn libraries(app: &mm_app::App) -> mm_app::Result<Libraries> {
+    Ok(Libraries { libraries: app.libraries().await?, offline: app.offline_roots().await? })
+}
+
+/// Reads the libraries again; new ones are there when this ends, their titles follow.
+pub async fn reload_libraries(app: &mm_app::App, cx: &mut AsyncApp) {
+    match libraries(app).await {
+        Ok(libraries) => cx.update(|cx| show_libraries(libraries, cx)),
+        Err(error) => tracing::error!(%error, "libraries not loaded"),
+    }
+}
+
+pub fn show_libraries(Libraries { libraries, offline }: Libraries, cx: &mut App) {
+    let ids: Vec<LibraryId> = libraries.iter().map(|library| library.id).collect();
+    LibraryData::update(cx, |data| {
+        for library in &libraries {
+            let gone = library.roots.iter().filter(|root| offline.contains(&root.id)).collect::<Vec<_>>();
+            let trouble = gone.first().map(|root| Trouble::DriveMissing {
+                folder: root.path.clone(),
+                is_whole_library: gone.len() == library.roots.len(),
+            });
+            data.set_trouble(library.id, trouble);
+        }
+        data.set_libraries(libraries);
+    });
+    for id in ids {
+        if LibraryData::global(cx).shelf(id).is_none() {
+            reload(id, cx);
+        }
+    }
+}
+
+/// Watches the events for as long as the app runs.
+pub fn follow(events: Receiver<AppEvent>, cx: &App) {
+    cx.spawn(async move |cx| {
+        while let Ok(first) = events.recv().await {
+            let (mut items, mut jobs, mut libraries) = (HashSet::new(), HashMap::new(), false);
+            for event in std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok())) {
+                match event {
+                    AppEvent::ItemsChanged(library) => {
+                        items.insert(library);
+                    }
+                    AppEvent::Job(status) => {
+                        jobs.insert(status.progress.id, status);
+                    }
+                    AppEvent::LibrariesChanged => libraries = true,
+                }
+            }
+            if libraries && let Some(app) = cx.update(|cx| Backend::app(cx)) {
+                reload_libraries(&app, cx).await;
+            }
+            cx.update(|cx| {
+                if !jobs.is_empty() {
+                    show_jobs(cx);
+                    announce(jobs.into_values(), cx);
+                }
+                for library in items {
+                    reload(library, cx);
+                }
+            });
+            cx.background_executor().timer(EVENT_PAUSE).await;
+        }
+    })
+    .detach();
+}
+
+fn show_jobs(cx: &mut App) {
+    let Some(app) = Backend::app(cx) else { return };
+    // Unfinished ones in the order they run, then the others, latest first.
+    let (mut jobs, mut ended): (Vec<_>, Vec<_>) = app.jobs().into_iter().partition(|job| !has_ended(job));
+    ended.reverse();
+    jobs.append(&mut ended);
+    LibraryData::update(cx, |data| data.set_jobs(jobs));
+}
+
+/// Tells the user about jobs that ended with problems, once each.
+fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
+    for job in jobs.filter(has_ended) {
+        let id = job.progress.id;
+        let is_failed = job.progress.state == JobState::Failed;
+        let count = job.progress.error_count;
+        let Some(app) = Backend::app(cx) else { return };
+        if !is_failed && count == 0 || !cx.global_mut::<Backend>().announced.insert(id) {
+            continue;
+        }
+        let name = job_text(&job, cx);
+        let text = if is_failed {
+            let cause = app.job_errors(id).last().map_or(t("error.internal"), |error| code_text(error.code));
+            tr("job.failed_because", &[("job", &name), ("cause", &cause)])
+        } else {
+            tr("job.ended_with_problems", &[("job", &name), ("n", &count)])
+        };
+        toast_anywhere(text, cx);
+    }
+}
+
+fn has_ended(job: &JobStatus) -> bool {
+    !matches!(job.progress.state, JobState::Queued | JobState::Running)
+}
+
+/// Loads the titles of a library, once at a time and not all the time.
+fn reload(id: LibraryId, cx: &mut App) {
+    let loading = &mut cx.global_mut::<Backend>().loading;
+    if let Some(changed) = loading.get_mut(&id) {
+        *changed = true;
+        return;
+    }
+    loading.insert(id, false);
+    cx.spawn(async move |cx| {
+        loop {
+            let Some((app, kind)) = cx.update(|cx| {
+                let kind = LibraryData::global(cx).library(id).map(|library| library.kind);
+                Backend::app(cx).zip(kind)
+            }) else {
+                // Removed meanwhile.
+                break;
+            };
+            let shelf = cx.background_spawn(async move { shelf(&app, id, kind).await }).await;
+            cx.update(|cx| show_shelf(id, shelf, cx));
+            cx.background_executor().timer(LOAD_PAUSE).await;
+            let changed = cx.update(|cx| cx.global_mut::<Backend>().loading.get_mut(&id).is_some_and(std::mem::take));
+            if !changed {
+                break;
+            }
+        }
+        cx.update(|cx| cx.global_mut::<Backend>().loading.remove(&id));
+    })
+    .detach();
+}
+
+fn show_shelf(id: LibraryId, shelf: mm_app::Result<Shelf>, cx: &mut App) {
+    cx.update_global::<LibraryData, _>(|data, _| match shelf {
+        Ok(_) if data.library(id).is_none() => {}
+        Ok(shelf) => {
+            if data.trouble(id) == Some(&Trouble::NotLoaded) {
+                data.set_trouble(id, None);
+            }
+            data.set_shelf(id, shelf);
+        }
+        Err(error) => {
+            tracing::error!(%error, ?id, "titles not loaded");
+            // What is on screen is better than nothing.
+            if data.shelf(id).is_none() {
+                data.set_trouble(id, Some(Trouble::NotLoaded));
+            }
+        }
+    });
+}
+
+async fn shelf(app: &Arc<mm_app::App>, id: LibraryId, kind: LibraryKind) -> mm_app::Result<Shelf> {
+    let start = Instant::now();
+    let titles: Vec<Title> = match kind {
+        LibraryKind::Movies => {
+            // Both run at the same time.
+            let (rows, texts) = (app.movies(Some(id)), app.movie_search_texts());
+            titles(rows.await?, texts.await?, |row| row.id, TitleRow::Movie)
+        }
+        LibraryKind::Tv => {
+            let (rows, texts) = (app.shows(Some(id)), app.show_search_texts());
+            titles(rows.await?, texts.await?, |row| row.id, TitleRow::Show)
+        }
+    };
+    let shelf = Shelf::new(titles);
+    tracing::debug!(?id, titles = shelf.titles.len(), elapsed = ?start.elapsed(), "titles loaded");
+    Ok(shelf)
+}
+
+fn titles<Row, Id: Eq + Hash>(
+    rows: Vec<Row>,
+    texts: Vec<(Id, String)>,
+    id_of: impl Fn(&Row) -> Id,
+    wrap: impl Fn(Row) -> TitleRow,
+) -> Vec<Title> {
+    let mut texts: HashMap<Id, String> = texts.into_iter().collect();
+    rows.into_iter()
+        .map(|row| {
+            let text = texts.remove(&id_of(&row));
+            Title::from_row(wrap(row), text.as_deref())
+        })
+        .collect()
+}

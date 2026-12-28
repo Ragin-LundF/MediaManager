@@ -11,12 +11,14 @@ use mm_domain::ids::{ItemRef, LibraryId};
 
 use super::{Page, palette, rail, title_bar};
 use crate::app::actions::{
-    Back, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, ShowHistory, ShowMatch, ShowPosters, ShowRename,
-    ShowSets, ShowShelf, ShowTable, SmallerCovers, ToggleActivity,
+    AddLibrary, Back, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, ScanLibrary, ShowHistory, ShowMatch,
+    ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers, ToggleActivity,
 };
+use crate::app::add_library;
 use crate::app::arrange::Filter;
+use crate::app::commands::{self, Command};
 use crate::app::library_data::LibraryData;
-use crate::app::library_look::{Layout, LibraryLook};
+use crate::app::library_look::{Layout, LibraryLook, Looks};
 use crate::app::route::Route;
 use crate::ui::library::LibraryView;
 use crate::ui::theme::theme;
@@ -44,7 +46,7 @@ impl Workspace {
         let page = build_page(&route, &mut libraries, window, cx);
         page.focus.focus(window, cx);
         let subscriptions = [
-            cx.observe_global::<LibraryData>(|_, cx| cx.notify()),
+            cx.observe_global_in::<LibraryData>(window, Self::data_changed),
             // Without a focus no shortcut of the page works.
             cx.on_focus_lost(window, |workspace, window, cx| workspace.page.focus.focus(window, cx)),
         ];
@@ -61,8 +63,25 @@ impl Workspace {
         }
     }
 
+    fn data_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = LibraryData::global(cx);
+        let exists = |id: &LibraryId| data.library(*id).is_some();
+        if self.library.is_some_and(|id| !exists(&id)) {
+            let home = data.libraries().first().map_or(Route::FirstRun, |first| Route::library(first.id));
+            self.library = None;
+            self.libraries.retain(|id, _| LibraryData::global(cx).library(*id).is_some());
+            self.go(home, window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn route(&self) -> &Route {
         &self.route
+    }
+
+    #[cfg(test)]
+    pub fn library_view(&self, library: LibraryId) -> &Entity<LibraryView> {
+        &self.libraries[&library]
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,6 +125,12 @@ impl Workspace {
         }
     }
 
+    fn set_look(&self, cx: &mut App, change: impl FnOnce(&mut LibraryLook)) {
+        if let Some(library) = self.library {
+            Looks::change(library, cx, change);
+        }
+    }
+
     pub(crate) fn set_activity_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.activity_open = open;
         if !open {
@@ -117,7 +142,7 @@ impl Workspace {
 
 fn library_of(route: &Route, cx: &App) -> Option<LibraryId> {
     let item = match route {
-        Route::Library { id, .. } | Route::Sets(id) | Route::Match(id) | Route::Rename(id) => return Some(*id),
+        Route::Library { id, .. } | Route::Sets(id) | Route::Match(id, _) | Route::Rename(id, _) => return Some(*id),
         Route::Movie(id) => ItemRef::Movie(*id),
         Route::Show(id) => ItemRef::Show(*id),
         Route::Edit(item) | Route::Artwork(item, _) => *item,
@@ -147,18 +172,14 @@ fn build_page(
         Route::Movie(id) => movie::page(*id, window, cx),
         Route::Show(id) => tv::page(*id, window, cx),
         Route::Sets(library) => sets::page(*library, window, cx),
-        Route::Match(library) => scrape::page(*library, window, cx),
+        Route::Match(library, titles) => scrape::page(*library, titles.as_deref(), window, cx),
         Route::Edit(ItemRef::Movie(id)) => movie::edit_page(*id, window, cx),
         Route::Edit(item) => tv::edit_page(*item, window, cx),
         Route::Artwork(item, kind) => artwork::page(*item, *kind, window, cx),
-        Route::Rename(library) => rename::page(*library, window, cx),
+        Route::Rename(library, titles) => rename::page(*library, titles.as_deref(), window, cx),
         Route::RenameHistory => rename::history_page(window, cx),
         Route::FirstRun => firstrun::page(window, cx),
     }
-}
-
-fn set_look(cx: &mut App, change: impl FnOnce(&mut LibraryLook)) {
-    cx.update_global::<LibraryLook, _>(|look, _| change(look));
 }
 
 impl Render for Workspace {
@@ -189,6 +210,12 @@ impl Render for Workspace {
                     workspace.go(Route::library(library.id), window, cx);
                 }
             }))
+            .on_action(|_: &AddLibrary, window, cx| add_library::start(window, cx))
+            .on_action(cx.listener(|workspace, _: &ScanLibrary, window, cx| {
+                if let Some(library) = workspace.library {
+                    commands::run(Command::Scan(library), window, cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &OpenPalette, window, cx| palette::open(cx.entity(), window, cx)))
             .on_action(cx.listener(|workspace, _: &ToggleActivity, window, cx| {
                 workspace.set_activity_open(!workspace.activity_open, window, cx);
@@ -197,20 +224,28 @@ impl Render for Workspace {
                 workspace.go_in_library(Route::Sets, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &ShowMatch, window, cx| {
-                workspace.go_in_library(Route::Match, window, cx);
+                workspace.go_in_library(|library| Route::Match(library, None), window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &ShowRename, window, cx| {
-                workspace.go_in_library(Route::Rename, window, cx);
+                workspace.go_in_library(|library| Route::Rename(library, None), window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &ShowHistory, window, cx| {
                 workspace.go(Route::RenameHistory, window, cx);
             }))
-            .on_action(|_: &NextLayout, _, cx| set_look(cx, LibraryLook::next_layout))
-            .on_action(|_: &ShowPosters, _, cx| set_look(cx, |look| look.layout = Layout::Posters))
-            .on_action(|_: &ShowShelf, _, cx| set_look(cx, |look| look.layout = Layout::Shelf))
-            .on_action(|_: &ShowTable, _, cx| set_look(cx, |look| look.layout = Layout::Table))
-            .on_action(|_: &LargerCovers, _, cx| set_look(cx, |look| look.resize(COVER_STEP)))
-            .on_action(|_: &SmallerCovers, _, cx| set_look(cx, |look| look.resize(-COVER_STEP)))
+            .on_action(cx.listener(|workspace, _: &NextLayout, _, cx| {
+                workspace.set_look(cx, |look| look.layout = look.layout.next());
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowPosters, _, cx| {
+                workspace.set_look(cx, |look| look.layout = Layout::Posters);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowShelf, _, cx| {
+                workspace.set_look(cx, |look| look.layout = Layout::Shelf);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowTable, _, cx| {
+                workspace.set_look(cx, |look| look.layout = Layout::Table);
+            }))
+            .on_action(|_: &LargerCovers, _, cx| cx.update_global::<Looks, _>(|looks, _| looks.resize(COVER_STEP)))
+            .on_action(|_: &SmallerCovers, _, cx| cx.update_global::<Looks, _>(|looks, _| looks.resize(-COVER_STEP)))
             .child(title_bar::title_bar(self, bare, window, cx))
             .child(
                 div()

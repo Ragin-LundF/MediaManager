@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::{Pixels, Size, px, size};
 
-use crate::app::library_look::{Layout, LibraryLook};
+use crate::app::library_look::Layout;
 use crate::app::title::Title;
 use crate::ui::widgets::ROW_HEIGHT;
 use crate::ui::widgets::shelf::{Wall, shelf_rows, spine_width};
@@ -18,8 +18,9 @@ pub const SHELF_TOP: f32 = 14.;
 pub const WALL_TOP: f32 = 12.;
 
 pub struct Rows {
-    pub look: LibraryLook,
-    pub width: f32,
+    pub layout: Layout,
+    width: f32,
+    wanted_cover: f32,
     /// Only for the posters.
     pub cover_width: f32,
     /// Positions in the list of shown titles.
@@ -28,9 +29,14 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn new<'a>(titles: impl ExactSizeIterator<Item = &'a Title>, width: f32, look: LibraryLook) -> Self {
-        let wall = Wall::new(width, look.cover_width);
-        let (ranges, height, first): (Vec<_>, _, _) = match look.layout {
+    pub fn new<'a>(
+        titles: impl ExactSizeIterator<Item = &'a Title>,
+        layout: Layout,
+        width: f32,
+        wanted_cover: f32,
+    ) -> Self {
+        let wall = Wall::new(width, wanted_cover);
+        let (ranges, height, first): (Vec<_>, _, _) = match layout {
             Layout::Posters => (wall.rows(titles.len()), wall.row_height(), WALL_TOP),
             Layout::Shelf => (shelf_rows(titles.map(spine_width), width), SHELF_ROW, SHELF_TOP),
             Layout::Table => ((0..titles.len()).map(|index| index..index + 1).collect(), ROW_HEIGHT, 0.),
@@ -40,7 +46,13 @@ impl Rows {
         if let Some(row) = sizes.first_mut() {
             row.height += px(first);
         }
-        Self { look, width, cover_width: wall.cover_width, ranges, sizes: Rc::new(sizes) }
+        Self { layout, width, wanted_cover, cover_width: wall.cover_width, ranges, sizes: Rc::new(sizes) }
+    }
+
+    /// Whether they are still right for this look.
+    #[expect(clippy::float_cmp, reason = "any change counts")]
+    pub fn fit(&self, layout: Layout, width: f32, wanted_cover: f32) -> bool {
+        self.layout == layout && self.width == width && self.wanted_cover == wanted_cover
     }
 
     pub fn row_of(&self, position: usize) -> usize {
@@ -73,7 +85,7 @@ mod tests {
     #[test]
     fn the_arrow_keys_stay_in_their_column() {
         let titles = demo::movies();
-        let rows = Rows::new(titles[..20].iter(), 1310., LibraryLook::default());
+        let rows = Rows::new(titles[..20].iter(), Layout::Posters, 1310., 148.);
         assert_eq!(rows.ranges, [0..8, 8..16, 16..20]);
         assert_eq!(rows.step(3, 1), 11);
         assert_eq!(rows.step(15, 1), 19, "the last row is shorter");
@@ -86,7 +98,7 @@ mod tests {
     fn five_thousand_spines_are_placed_fast() {
         let titles = demo::movies();
         let start = std::time::Instant::now();
-        let rows = Rows::new(titles.iter(), 1310., LibraryLook { layout: Layout::Shelf, ..Default::default() });
+        let rows = Rows::new(titles.iter(), Layout::Shelf, 1310., 148.);
         assert_eq!(rows.ranges.last().unwrap().end, titles.len());
         assert!(start.elapsed().as_millis() < 50);
     }

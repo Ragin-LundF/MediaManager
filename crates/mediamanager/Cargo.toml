@@ -20,12 +20,17 @@ resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
+time.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+
+# The text system for pictures without a screen (`ui_tests/pictures.rs`); the same version as in gpui-kit.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = "=0.3.0"
 
 [lints]
 workspace = true

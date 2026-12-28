@@ -1,24 +1,25 @@
-//! All library data the views read, in one place: a GPUI global. Demo mode fills it now, `mm-app` later.
+//! All library data the views read, in one place: a GPUI global. `app/backend` fills it, or demo mode.
 //!
 //! Views only read ([`LibraryData::global`]) and redraw through `cx.observe_global::<LibraryData>`. Whoever owns the
 //! data writes with [`LibraryData::update`]. Nothing here blocks: [`LoadImage`] is the one part that may, and the image
 //! cache calls it on worker threads only.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, BorrowAppContext as _, Global};
+pub use mm_app::JobStatus as Job;
 use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::jobs::JobProgress;
 use mm_domain::library::Library;
 use mm_domain::rows::ImageRef;
 
+use super::criteria::{FacetValues, facets};
 use super::title::{Gap, Title};
 
 /// The content of an image, still encoded.
 pub enum ImageBytes {
     /// JPEG, PNG or WebP.
-    #[allow(dead_code, reason = "mm-app loads real images from B20 on")]
     Encoded(Vec<u8>),
     /// Only the generated art of demo mode.
     Svg(String),
@@ -27,27 +28,23 @@ pub enum ImageBytes {
 /// Reads an image, at least as wide as the given number of pixels if the original is. May block.
 pub type LoadImage = Arc<dyn Fn(ImageRef, u32) -> Option<ImageBytes> + Send + Sync>;
 
-/// A running or finished job and the library it works on.
-#[derive(Debug, Clone)]
-pub struct Job {
-    pub progress: JobProgress,
-    pub library: Option<LibraryId>,
-}
-
 /// The titles of one library, in the order they were added, newest first.
 pub struct Shelf {
     pub titles: Arc<[Title]>,
+    /// What the titles can be filtered by.
+    pub facets: Vec<FacetValues>,
     gaps: HashMap<Gap, usize>,
 }
 
 impl Shelf {
-    fn new(mut titles: Vec<Title>) -> Self {
+    /// Counts and sorts; build shelves with thousands of titles on a worker.
+    pub fn new(mut titles: Vec<Title>) -> Self {
         titles.sort_by_key(|title| std::cmp::Reverse(title.added()));
         let mut gaps = HashMap::new();
-        for gap in [Gap::Episodes, Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name, Gap::Backdrop] {
+        for gap in Gap::ALL {
             gaps.insert(gap, titles.iter().filter(|title| title.has(gap)).count());
         }
-        Self { titles: titles.into(), gaps }
+        Self { facets: facets(&titles), titles: titles.into(), gaps }
     }
 
     pub fn gap_count(&self, gap: Gap) -> usize {
@@ -55,9 +52,19 @@ impl Shelf {
     }
 }
 
+/// Why a library cannot be used as usual.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trouble {
+    /// A folder cannot be reached: its titles are shown as last scanned, and nothing can be written.
+    DriveMissing { folder: PathBuf, is_whole_library: bool },
+    /// The titles could not be loaded.
+    NotLoaded,
+}
+
 pub struct LibraryData {
     libraries: Vec<Library>,
     shelves: HashMap<LibraryId, Shelf>,
+    troubles: HashMap<LibraryId, Trouble>,
     jobs: Vec<Job>,
     load_image: LoadImage,
 }
@@ -66,14 +73,13 @@ impl Global for LibraryData {}
 
 impl LibraryData {
     pub fn new(load_image: LoadImage) -> Self {
-        Self { libraries: Vec::new(), shelves: HashMap::new(), jobs: Vec::new(), load_image }
+        Self { libraries: Vec::new(), shelves: HashMap::new(), troubles: HashMap::new(), jobs: Vec::new(), load_image }
     }
 
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
     }
 
-    #[allow(dead_code, reason = "mm-app fills the data from B20 on")]
     /// Changes the data; every view that observes it redraws.
     pub fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {
         cx.update_global::<Self, _>(|data, _| change(data));
@@ -84,8 +90,19 @@ impl LibraryData {
         self.libraries = libraries;
     }
 
-    pub fn set_titles(&mut self, library: LibraryId, titles: Vec<Title>) {
-        self.shelves.insert(library, Shelf::new(titles));
+    pub fn set_shelf(&mut self, library: LibraryId, titles: Shelf) {
+        self.shelves.insert(library, titles);
+    }
+
+    pub fn set_trouble(&mut self, library: LibraryId, trouble: Option<Trouble>) {
+        match trouble {
+            Some(trouble) => self.troubles.insert(library, trouble),
+            None => self.troubles.remove(&library),
+        };
+    }
+
+    pub fn trouble(&self, library: LibraryId) -> Option<&Trouble> {
+        self.troubles.get(&library)
     }
 
     pub fn set_jobs(&mut self, jobs: Vec<Job>) {

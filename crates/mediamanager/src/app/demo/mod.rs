@@ -15,7 +15,7 @@ use mm_domain::ids::{JobId, LibraryId, RootId};
 use mm_domain::jobs::{JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
-use super::library_data::{ImageBytes, Job, LibraryData, LoadImage};
+use super::library_data::{ImageBytes, Job, LibraryData, LoadImage, Shelf, Trouble};
 use titles::DemoTitle;
 
 pub const MOVIES: LibraryId = LibraryId(1);
@@ -23,8 +23,9 @@ pub const SERIES: LibraryId = LibraryId(2);
 const KIDS: LibraryId = LibraryId(3);
 const DOCUMENTARIES: LibraryId = LibraryId(4);
 
-/// Fills the app with demo data. `german` picks the names of the libraries, which are user data otherwise.
-pub fn install(german: bool, cx: &mut App) {
+/// Fills the app with demo data. `german` picks the names of the libraries, which are user data otherwise. `state` puts
+/// the movies into one of the states of [`link::Link::state`].
+pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     let shelves = [
         (MOVIES, titles::movies(MOVIES, 5214, titles::MOVIES)),
         (SERIES, titles::shows(SERIES, 412, titles::SERIES)),
@@ -47,7 +48,18 @@ pub fn install(german: bool, cx: &mut App) {
     let mut data = LibraryData::new(load);
     data.set_libraries(libraries(german));
     for (library, rows) in titles {
-        data.set_titles(library, rows);
+        match state.filter(|_| library == MOVIES) {
+            Some("loading") => {}
+            Some("empty") => data.set_shelf(library, Shelf::new(Vec::new())),
+            Some("error") => data.set_trouble(library, Some(Trouble::NotLoaded)),
+            Some("offline") => {
+                let folder = PathBuf::from("/Volumes/Archive/Movies");
+                let missing = Trouble::DriveMissing { folder, is_whole_library: true };
+                data.set_shelf(library, Shelf::new(rows));
+                data.set_trouble(library, Some(missing));
+            }
+            _ => data.set_shelf(library, Shelf::new(rows)),
+        }
     }
     data.set_jobs(jobs());
     cx.set_global(data);

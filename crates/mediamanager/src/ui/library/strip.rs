@@ -5,27 +5,28 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    BorrowAppContext as _, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
-};
+use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
 use super::LibraryView;
+use super::facts::field_text;
 use super::table::gaps_of;
-use crate::app::arrange::{Filter, Sort};
+use crate::app::arrange::Filter;
+use crate::app::field::Field;
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
-use crate::app::library_look::{Layout, LibraryLook};
+use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::title::Gap;
 use crate::ui::shell::WIDE;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, Segment, gap_label, icon, segments};
+use crate::ui::widgets::controls::{Segment, gap_label, icon, segments};
 use crate::ui::widgets::shelf::gap_text;
 
 impl LibraryView {
     pub(super) fn strip(&self, library: &Library, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let wide = window.viewport_size().width >= px(WIDE);
-        let look = *cx.global::<LibraryLook>();
+        let layout = Looks::of(self.library, cx).layout;
         let data = LibraryData::global(cx);
         let count = |gap| data.shelf(self.library).map_or(0, |shelf| shelf.gap_count(gap));
         let counts: Vec<(Gap, usize)> = gaps_of(library.kind).iter().map(|gap| (*gap, count(*gap))).collect();
@@ -41,12 +42,7 @@ impl LibraryView {
                     .on_click(cx.listener(move |view, _, _, cx| view.filter_by(next, cx)))
             })
             .collect();
-        let query =
-            (!self.filter.text.is_empty()).then(|| {
-                PushButton::new("clear-text", format!("“{}”", self.filter.text)).with_icon("x").on_click(cx.listener(
-                    |view, _, _, cx| view.set_filter(Filter { text: String::new(), ..view.filter.clone() }, cx),
-                ))
-            });
+        let filter = self.filter_button(wide, window, cx);
         let theme = theme(cx);
         div()
             .flex()
@@ -58,10 +54,10 @@ impl LibraryView {
             .bg(theme.colors.bg)
             .child(all)
             .children(labels)
-            .children(query)
+            .child(filter)
             .child(div().flex_1())
             .child(self.sort_menu(wide, cx))
-            .when(wide && look.layout == Layout::Posters, |strip| {
+            .when(wide && layout == Layout::Posters, |strip| {
                 strip.child(
                     div()
                         .w(px(104.))
@@ -69,7 +65,7 @@ impl LibraryView {
                         .child(Slider::new(&self.size_slider).horizontal().accessibility_label(t("library.size"))),
                 )
             })
-            .child(layout_choice(look.layout, cx))
+            .child(layout_choice(self.library, layout, cx))
     }
 
     fn filter_by(&mut self, gap: Option<Gap>, cx: &mut Context<Self>) {
@@ -77,8 +73,8 @@ impl LibraryView {
     }
 
     fn sort_menu(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let current = self.filter.sort;
-        let view = cx.entity();
+        let current = self.order;
+        let library = self.library;
         let theme = theme(cx);
         Button::new("sort")
             .small()
@@ -89,26 +85,33 @@ impl LibraryView {
             .accessibility_label(t("sort.by"))
             .map(|button| {
                 if wide {
-                    button.label(sort_text(current)).dropdown_caret(true)
+                    button.label(sort_text(current.by)).dropdown_caret(true)
                 } else {
                     button.w(px(32.)).icon(icon("arrow-down-a-z", px(16.)))
                 }
             })
             .dropdown_menu(move |menu, _, _| {
-                Sort::ALL.into_iter().fold(menu, |menu, sort| {
-                    let view = view.clone();
-                    menu.item(PopupMenuItem::new(sort_text(sort)).checked(sort == current).on_click(move |_, _, cx| {
-                        view.update(cx, |view, cx| view.set_filter(Filter { sort, ..view.filter.clone() }, cx));
+                let fields = Field::SORTS.into_iter();
+                // The table sorts by more fields; the current one is always in the list.
+                let fields = fields.chain((!Field::SORTS.contains(&current.by)).then_some(current.by));
+                let menu = fields.fold(menu, |menu, field| {
+                    let item = PopupMenuItem::new(sort_text(field)).checked(field == current.by);
+                    menu.item(item.on_click(move |_, _, cx| {
+                        Looks::change(library, cx, |look| look.order = Order { by: field, reversed: false });
                     }))
-                })
+                });
+                let turn = PopupMenuItem::new(t("sort.reverse")).checked(current.reversed);
+                menu.separator().item(turn.on_click(move |_, _, cx| {
+                    Looks::change(library, cx, |look| look.order.reversed = !look.order.reversed);
+                }))
             })
     }
 }
 
-fn layout_choice(current: Layout, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+fn layout_choice(library: LibraryId, current: Layout, cx: &gpui_kit::App) -> impl IntoElement + use<> {
     let choice = |layout, name, icon| {
         Segment::new(name, layout == current, move |_, cx| {
-            cx.update_global::<LibraryLook, _>(|look, _| look.layout = layout);
+            Looks::change(library, cx, |look| look.layout = layout);
         })
         .icon(icon)
     };
@@ -120,12 +123,6 @@ fn layout_choice(current: Layout, cx: &gpui_kit::App) -> impl IntoElement + use<
     segments("layout", t("library.view"), choices, cx)
 }
 
-fn sort_text(sort: Sort) -> &'static str {
-    match sort {
-        Sort::Added => t("sort.added"),
-        Sort::Title => t("sort.title"),
-        Sort::Year => t("sort.year"),
-        Sort::Rating => t("sort.rating"),
-        Sort::Runtime => t("sort.runtime"),
-    }
+fn sort_text(field: Field) -> &'static str {
+    if field == Field::Added { t("sort.added") } else { field_text(field) }
 }

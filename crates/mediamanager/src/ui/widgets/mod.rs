@@ -15,6 +15,6 @@ pub use counter::{counter, counter_text};
 pub use crumb::crumb;
 pub use empty::empty;
 pub use leader::leader;
-pub use message::{confirm, toast, toast_with_undo};
+pub use message::{confirm, toast, toast_anywhere, toast_with_undo};
 pub use table::{Column, ROW_HEIGHT, cell, table_header, table_row};
 pub use turned::Turned;

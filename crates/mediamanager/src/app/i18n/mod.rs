@@ -1,11 +1,14 @@
 //! UI texts in English and German. Every feature has its own file in `texts/`; one line holds both languages.
 
+mod format;
 mod texts;
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use format::{date, decimal, language, number, size};
 
 /// Key, English, German.
 type Text = (&'static str, &'static str, &'static str);
@@ -21,7 +24,7 @@ pub fn use_german(german: bool) {
 pub fn t(key: &'static str) -> &'static str {
     static TABLE: LazyLock<HashMap<&str, [&'static str; 2]>> =
         LazyLock::new(|| all().map(|(key, english, german)| (*key, [*english, *german])).collect());
-    TABLE.get(key).map_or(key, |texts| texts[usize::from(GERMAN.load(Ordering::Relaxed))])
+    TABLE.get(key).map_or(key, |texts| texts[usize::from(is_german())])
 }
 
 /// [`t`] with `{name}` placeholders filled in.
@@ -31,24 +34,8 @@ pub fn tr(key: &'static str, values: &[(&str, &dyn Display)]) -> String {
         .fold(t(key).to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), &value.to_string()))
 }
 
-/// A whole number with the separators of the current language: 5,214 or 5.214.
-pub fn number(value: usize) -> String {
-    let separator = if GERMAN.load(Ordering::Relaxed) { '.' } else { ',' };
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() * 4 / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(separator);
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// One decimal place: 8.0 or 8,0.
-pub fn decimal(value: f32) -> String {
-    let text = format!("{value:.1}");
-    if GERMAN.load(Ordering::Relaxed) { text.replace('.', ",") } else { text }
+pub fn is_german() -> bool {
+    GERMAN.load(Ordering::Relaxed)
 }
 
 fn all() -> impl Iterator<Item = &'static Text> {

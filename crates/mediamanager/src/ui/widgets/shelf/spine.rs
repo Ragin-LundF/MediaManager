@@ -9,6 +9,7 @@ use gpui_kit::{
 use super::cover::Standing;
 use super::{gap_icon, gap_text, poster_or_sleeve};
 use crate::app::title::{Gap, Title, TitleRow};
+use crate::ui::images;
 use crate::ui::theme::{Theme, theme};
 use crate::ui::widgets::Turned;
 use crate::ui::widgets::controls::icon;
@@ -54,7 +55,8 @@ pub fn spine(
     );
 
     let unknown = title.has(Gap::Match) && title.poster().is_none();
-    let (background, band, ink) = match title.spine {
+    let colors = title.spine.or_else(|| images::spine_colors(title.poster()?, window, cx));
+    let (background, band, ink) = match colors {
         Some(colors) if !unknown => (colors.background.into(), colors.band.into(), colors.ink.into()),
         _ => (theme.colors.sleeve, theme.library_color("graphite"), theme.colors.on_sleeve),
     };

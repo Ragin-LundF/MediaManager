@@ -105,7 +105,8 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
         )
 }
 
-fn job_text(job: &Job, cx: &App) -> String {
+/// What a job does, with the name of its library.
+pub fn job_text(job: &Job, cx: &App) -> String {
     let name = job.library.and_then(|id| LibraryData::global(cx).library(id)).map_or("", |library| &library.name);
     let key = match job.progress.kind {
         JobKind::Scan => "job.scan",

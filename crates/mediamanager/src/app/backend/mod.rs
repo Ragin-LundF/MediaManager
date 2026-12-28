@@ -1,0 +1,116 @@
+//! The connection to `mm-app`: opens it, brings its data into the globals the views read, and saves what the user
+//! changes. Demo mode runs without it.
+//!
+//! Commands to `mm-app` go through `app/commands.rs`, details of one item through [`Backend::app`].
+
+mod errors;
+mod loading;
+mod saving;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_channel::Receiver;
+use gpui_kit::{App, Global, Subscription, Task};
+use mm_app::{AppEvent, ThumbnailWidth};
+use mm_domain::ids::{JobId, LibraryId};
+use mm_domain::settings::Settings;
+
+use super::library_data::{ImageBytes, LibraryData, LoadImage};
+use super::library_look::Looks;
+pub use errors::{code_text, error_text};
+use loading::Libraries;
+pub use loading::reload_libraries;
+
+/// Another folder for the data of the app, for trying things out without touching the real library.
+const FOLDER_VARIABLE: &str = "MEDIAMANAGER_DATA";
+
+pub struct Backend {
+    app: Arc<mm_app::App>,
+    folder: PathBuf,
+    /// Libraries whose titles are being loaded, and whether they changed meanwhile.
+    loading: HashMap<LibraryId, bool>,
+    /// Failed jobs the user was told about.
+    announced: HashSet<JobId>,
+    saving_settings: Option<Task<()>>,
+    saving_looks: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Global for Backend {}
+
+/// The app without its window, ready to be shown.
+pub struct Opened {
+    app: Arc<mm_app::App>,
+    events: Receiver<AppEvent>,
+    folder: PathBuf,
+    pub settings: Settings,
+    pub looks: Looks,
+    libraries: Libraries,
+}
+
+/// Where the library, thumbnails and view settings are.
+pub fn data_folder() -> PathBuf {
+    if let Some(folder) = std::env::var_os(FOLDER_VARIABLE).filter(|folder| !folder.is_empty()) {
+        return PathBuf::from(folder);
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/MediaManager")
+    } else {
+        home.join(".local/share/mediamanager")
+    }
+}
+
+/// Opens the library in `folder`. Reads and writes files, so run it on a worker.
+pub async fn open(folder: PathBuf) -> mm_app::Result<Opened> {
+    let (app, events) = mm_app::App::open(&folder)?;
+    let settings = app.settings().await?;
+    let libraries = loading::libraries(&app).await?;
+    let looks = saving::read_looks(&folder);
+    Ok(Opened { app: Arc::new(app), events, folder, settings, looks, libraries })
+}
+
+/// Makes the data of `opened` available and keeps it up to date. The settings and looks must be globals already.
+pub fn connect(opened: Opened, cx: &mut App) {
+    let Opened { app, events, folder, libraries, .. } = opened;
+    let subscriptions = saving::observe(cx);
+    cx.set_global(LibraryData::new(image_loader(&app)));
+    cx.set_global(Backend {
+        app,
+        folder,
+        loading: HashMap::new(),
+        announced: HashSet::new(),
+        saving_settings: None,
+        saving_looks: None,
+        _subscriptions: subscriptions,
+    });
+    loading::show_libraries(libraries, cx);
+    loading::follow(events, cx);
+}
+
+impl Backend {
+    /// `None` in demo mode.
+    pub fn app(cx: &App) -> Option<Arc<mm_app::App>> {
+        cx.try_global::<Self>().map(|backend| Arc::clone(&backend.app))
+    }
+}
+
+fn image_loader(app: &Arc<mm_app::App>) -> LoadImage {
+    let app = Arc::clone(app);
+    Arc::new(move |image, width| {
+        let width = match width {
+            0..=160 => ThumbnailWidth::W160,
+            161..=320 => ThumbnailWidth::W320,
+            321..=640 => ThumbnailWidth::W640,
+            _ => ThumbnailWidth::W1280,
+        };
+        let file = app.thumbnail(image, width).inspect_err(|error| tracing::warn!(%error, "no thumbnail")).ok()??;
+        read(&file).map(ImageBytes::Encoded)
+    })
+}
+
+fn read(file: &Path) -> Option<Vec<u8>> {
+    std::fs::read(file).inspect_err(|error| tracing::debug!(%error, "thumbnail not readable")).ok()
+}

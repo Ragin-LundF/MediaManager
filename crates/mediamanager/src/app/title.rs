@@ -1,9 +1,11 @@
 //! One title of a library as the lists show it: a movie or a show.
 
-use gpui_kit::{Rgba, SharedString};
+use gpui_kit::SharedString;
 use mm_domain::ids::{ItemRef, Timestamp};
 use mm_domain::release::Resolution;
 use mm_domain::rows::{AttentionFlag, ImageRef, MovieRow, ShowRow};
+
+use super::spine::SpineColors;
 
 /// What a collector sees missing. The order decides which one a cover shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,6 +19,7 @@ pub enum Gap {
 }
 
 impl Gap {
+    pub const ALL: [Self; 6] = [Self::Episodes, Self::Match, Self::Poster, Self::Nfo, Self::Name, Self::Backdrop];
     pub const MOVIES: &[Self] = &[Self::Match, Self::Poster, Self::Nfo, Self::Name, Self::Backdrop];
     pub const SHOWS: &[Self] = &[Self::Episodes, Self::Match, Self::Poster, Self::Nfo, Self::Name];
 }
@@ -27,15 +30,6 @@ pub enum TitleRow {
     Show(ShowRow),
 }
 
-/// Colours of the back of a case, taken from its poster.
-#[derive(Debug, Clone, Copy)]
-pub struct SpineColors {
-    pub background: Rgba,
-    pub band: Rgba,
-    /// At least 4.5:1 on `background`.
-    pub ink: Rgba,
-}
-
 #[derive(Debug, Clone)]
 pub struct Title {
     pub row: TitleRow,
@@ -43,12 +37,13 @@ pub struct Title {
     pub file_name: SharedString,
     /// The files do not follow the naming rule.
     pub name_differs: bool,
-    /// `None` without a poster.
+    /// `None` without a poster, or when the colours come with the picture of the poster.
     pub spine: Option<SpineColors>,
-    /// Lower case, for search.
+    /// [`fold`]ed, for search.
     pub(super) search_text: String,
-    /// Lower case and without a leading article.
+    /// [`fold`]ed and without a leading article.
     pub(super) sort_text: String,
+    pub(super) sort_file: String,
 }
 
 /// Reads a field that movie and show rows share.
@@ -67,9 +62,26 @@ impl Title {
             TitleRow::Movie(row) => (&row.title, &row.sort_title, &row.original_title),
             TitleRow::Show(row) => (&row.title, &row.sort_title, &row.original_title),
         };
-        let sort_text = sort_title.as_ref().map_or_else(|| without_article(title), |title| title.to_lowercase());
-        let search_text = format!("{}\n{}", title, original.as_deref().unwrap_or_default()).to_lowercase();
-        Self { file_name: file_name.into(), name_differs: false, spine: None, search_text, sort_text, row }
+        let file_name = file_name.into();
+        let sort_text = sort_title.as_ref().map_or_else(|| without_article(title), |title| fold(title));
+        let sort_file = fold(&file_name);
+        let search_text = format!("{}\n{}\n{sort_file}", fold(title), fold(original.as_deref().unwrap_or_default()));
+        Self { file_name, name_differs: false, spine: None, search_text, sort_text, sort_file, row }
+    }
+
+    /// A title of the library. `people` are all words to search for: titles and names, one per line.
+    // shortcut: rows have no file name and no "name differs" yet, so the title stands in; read both once they are there.
+    pub fn from_row(row: TitleRow, people: Option<&str>) -> Self {
+        let name = match &row {
+            TitleRow::Movie(row) => row.title.clone(),
+            TitleRow::Show(row) => row.title.clone(),
+        };
+        let mut title = Self::new(row, name);
+        if let Some(people) = people {
+            title.search_text.push('\n');
+            title.search_text.push_str(&fold(people));
+        }
+        title
     }
 
     pub fn item(&self) -> ItemRef {
@@ -117,6 +129,43 @@ impl Title {
         }
     }
 
+    pub fn codec(&self) -> Option<&str> {
+        match &self.row {
+            TitleRow::Movie(row) => row.video_codec.as_deref(),
+            TitleRow::Show(_) => None,
+        }
+    }
+
+    /// Size of all videos in bytes.
+    pub fn size(&self) -> Option<u64> {
+        match &self.row {
+            TitleRow::Movie(row) => Some(row.size),
+            TitleRow::Show(_) => None,
+        }
+    }
+
+    pub fn genres(&self) -> &[String] {
+        shared!(self, genres)
+    }
+
+    pub fn tags(&self) -> &[String] {
+        shared!(self, tags)
+    }
+
+    /// A show is watched when all of its episodes are.
+    pub fn is_watched(&self) -> bool {
+        match &self.row {
+            TitleRow::Movie(row) => row.watched,
+            TitleRow::Show(row) => row.episode_count > 0 && row.watched_count >= row.episode_count,
+        }
+    }
+
+    /// The capital letter the title is filed under, `#` for digits and signs.
+    pub fn letter(&self) -> char {
+        let first = self.sort_text.chars().next().unwrap_or('#');
+        if first.is_ascii_alphabetic() { first.to_ascii_uppercase() } else { '#' }
+    }
+
     pub fn missing_episodes(&self) -> u32 {
         match &self.row {
             TitleRow::Movie(_) => 0,
@@ -138,14 +187,52 @@ impl Title {
 
     /// The gap to show where there is room for one.
     pub fn first_gap(&self) -> Option<Gap> {
-        [Gap::Episodes, Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name, Gap::Backdrop]
-            .into_iter()
-            .find(|gap| self.has(*gap))
+        Gap::ALL.into_iter().find(|gap| self.has(*gap))
     }
 }
 
 fn without_article(title: &str) -> String {
-    let title = title.to_lowercase();
+    let title = fold(title);
     let article = ["the ", "a ", "an ", "der ", "die ", "das "].iter().find(|article| title.starts_with(**article));
     article.map_or(title.clone(), |article| title[article.len()..].to_owned())
+}
+
+/// Lower case without accents, so that "fahrmann" finds "Fährmann" and "Über" stands with the U.
+pub fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for letter in text.chars().flat_map(char::to_lowercase) {
+        match letter {
+            'à'..='å' | 'ā' | 'ă' | 'ą' => folded.push('a'),
+            'ç' | 'ć' | 'č' => folded.push('c'),
+            'è'..='ë' | 'ē' | 'ę' | 'ě' => folded.push('e'),
+            'ì'..='ï' | 'ı' => folded.push('i'),
+            'ñ' | 'ń' | 'ň' => folded.push('n'),
+            'ò'..='ö' | 'ø' | 'ō' | 'ő' => folded.push('o'),
+            'ù'..='ü' | 'ū' | 'ů' | 'ű' => folded.push('u'),
+            'ý' | 'ÿ' => folded.push('y'),
+            'š' | 'ś' | 'ş' => folded.push('s'),
+            'ž' | 'ź' | 'ż' => folded.push('z'),
+            'ł' => folded.push('l'),
+            'ř' => folded.push('r'),
+            'æ' => folded.push_str("ae"),
+            'œ' => folded.push_str("oe"),
+            'ß' => folded.push_str("ss"),
+            // macOS writes accents in file names as marks of their own.
+            '\u{300}'..='\u{36f}' => {}
+            _ => folded.push(letter),
+        }
+    }
+    folded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accents_do_not_count() {
+        assert_eq!(fold("Der letzte FÄHRMANN"), "der letzte fahrmann");
+        assert_eq!(fold("Fa\u{308}hre Straße Œuvre"), "fahre strasse oeuvre");
+        assert_eq!(fold("千と千尋"), "千と千尋");
+    }
 }

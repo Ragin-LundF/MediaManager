@@ -14,5 +14,7 @@ pub const TEXTS: &[Text] = &[
     ("job.done", "Done", "Fertig"),
     ("job.cancelled", "Stopped", "Angehalten"),
     ("job.failed", "Did not work", "Hat nicht geklappt"),
+    ("job.failed_because", "{job}: {cause}", "{job}: {cause}"),
+    ("job.ended_with_problems", "{job}: {n} problems, see Activity", "{job}: {n} Probleme, siehe Aktivität"),
     ("job.errors", "{n} problems", "{n} Probleme"),
 ];

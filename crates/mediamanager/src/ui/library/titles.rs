@@ -1,9 +1,10 @@
 //! Rows of covers and of spines.
 
+use gpui_kit::base::Button;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 
 use super::rows::{Rows, SHELF_TOP, WALL_TOP};
@@ -15,10 +16,10 @@ use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::shelf::{SPINE_TOP, Standing, board, cover, gap_icon, spine};
 
 impl LibraryView {
-    fn standing(&self, position: usize, title: &Title, window: &Window) -> Standing {
+    fn standing(&self, position: usize, title: &Title) -> Standing {
         Standing {
-            selected: self.selected.contains(&title.item()),
-            focused: self.cursor == position && self.titles_focus.is_focused(window),
+            selected: self.selection.contains(title.item()),
+            focused: self.cursor == position && self.shows_cursor,
         }
     }
 
@@ -36,12 +37,19 @@ impl LibraryView {
         let mut captions = div().flex().gap(px(20.)).px(side());
         for position in positions {
             let Some(title) = self.title(position) else { continue };
-            let standing = self.standing(position, title, window);
+            let standing = self.standing(position, title);
+            let caption = caption(title, cx).w(width);
             let cover = cover(cover_id(position), title, color, width, standing, window, cx).on_click(cx.listener(
                 move |view, event: &ClickEvent, window, cx| view.click(position, event.modifiers(), window, cx),
             ));
-            covers = covers.child(cover);
-            captions = captions.child(caption(title, cx).w(width));
+            let hovered = SharedString::from(format!("title-{position}"));
+            covers = covers.child(
+                Self::pressable(position, cx)
+                    .group(hovered.clone())
+                    .child(cover)
+                    .when(!standing.selected, |cover| cover.child(self.tick(position, hovered, cx))),
+            );
+            captions = captions.child(caption);
         }
         div()
             .w_full()
@@ -64,13 +72,51 @@ impl LibraryView {
             div().flex().gap(px(1.)).px(side()).pt(px(if row == 0 { SHELF_TOP + SPINE_TOP } else { SPINE_TOP }));
         for position in rows.ranges[row].clone() {
             let Some(title) = self.title(position) else { continue };
-            let standing = self.standing(position, title, window);
+            let standing = self.standing(position, title);
             let spine = spine(cover_id(position), title, color, standing, window, cx).on_click(cx.listener(
                 move |view, event: &ClickEvent, window, cx| view.click(position, event.modifiers(), window, cx),
             ));
-            spines = spines.child(spine);
+            spines = spines.child(Self::pressable(position, cx).child(spine));
         }
         div().w_full().child(spines).child(board(cx)).into_any_element()
+    }
+}
+
+impl LibraryView {
+    /// A place for a title that opens its menu with a right click.
+    fn pressable(position: usize, cx: &Context<Self>) -> Div {
+        div()
+            .debug_selector(|| format!("title-{position}"))
+            .relative()
+            .flex_none()
+            .on_mouse_down(MouseButton::Right, cx.listener(move |view, _, _, cx| view.choose_for_menu(position, cx)))
+    }
+
+    /// The empty box that selects a title. It shows under the mouse, and everywhere once something is selected.
+    fn tick(&self, position: usize, hovered: SharedString, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        Button::new(("tick", position))
+            .focusable(false)
+            .accessibility_label(t("library.select"))
+            .absolute()
+            .left(px(6.))
+            // The cover rises under the mouse, and this box shows then.
+            .top(px(if self.selection.is_empty() { 0. } else { 6. }))
+            .size(px(24.))
+            .justify_center()
+            .rounded(theme.radius_control.min(px(5.)))
+            .border(px(1.5))
+            .border_color(theme.colors.text)
+            .bg(theme.colors.surface_raised)
+            .when(self.selection.is_empty(), |tick| tick.opacity(0.).group_hover(hovered, |style| style.opacity(1.)))
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if event.modifiers().shift {
+                    view.click(position, event.modifiers(), window, cx);
+                } else {
+                    view.toggle(position, cx);
+                }
+            }))
     }
 }
 

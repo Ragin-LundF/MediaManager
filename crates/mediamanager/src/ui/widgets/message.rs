@@ -24,6 +24,17 @@ pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     show(text.into(), None, window, cx);
 }
 
+/// For news that belong to no click: shows them in the main window.
+pub fn toast_anywhere(text: impl Into<SharedString>, cx: &mut App) {
+    let text = text.into();
+    // Deferred: a window may be in use right now.
+    cx.defer(move |cx| {
+        if let Some(window) = cx.windows().first() {
+            let _ = window.update(cx, |_, window, cx| toast(text, window, cx));
+        }
+    });
+}
+
 /// Offers to take the action back for as long as the message is shown.
 pub fn toast_with_undo(
     text: impl Into<SharedString>,

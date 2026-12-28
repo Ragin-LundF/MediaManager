@@ -6,7 +6,7 @@ use mm_domain::ids::{ItemRef, LibraryId, MovieId, ShowId};
 use mm_domain::settings::{AppearanceSettings, ColorMode, UiLanguage};
 
 use super::{DOCUMENTARIES, KIDS, MOVIES, SERIES, titles};
-use crate::app::arrange::Sort;
+use crate::app::field::Field;
 use crate::app::library_look::Layout;
 use crate::app::route::{Route, Show};
 use crate::app::title::Gap;
@@ -18,7 +18,9 @@ pub struct Link {
     pub route: Route,
     pub appearance: AppearanceSettings,
     pub layout: Layout,
-    pub sort: Sort,
+    pub sort: Field,
+    /// `loading`, `empty`, `error` or `offline`, for the movies.
+    pub state: Option<String>,
     pub cover_width: Option<f32>,
     pub window: Option<(f32, f32)>,
     /// What to open on top: `palette`, `activity` or `settings`.
@@ -62,12 +64,13 @@ impl Link {
                 _ => Layout::Posters,
             },
             sort: match value("sort") {
-                Some("title") => Sort::Title,
-                Some("year") => Sort::Year,
-                Some("rating") => Sort::Rating,
-                Some("runtime") => Sort::Runtime,
-                _ => Sort::Added,
+                Some("title") => Field::Title,
+                Some("year") => Field::Year,
+                Some("rating") => Field::Rating,
+                Some("runtime") => Field::Runtime,
+                _ => Field::Added,
             },
+            state: value("state").map(str::to_owned),
             cover_width: size("size"),
             window: size("width").zip(size("height")),
             overlay: value("open").map(str::to_owned),
@@ -105,10 +108,10 @@ fn route(path: &str, show: Show) -> Route {
         "movie" => Route::Movie(MovieId(id)),
         "show" => Route::Show(ShowId(id)),
         "sets" => Route::Sets(library),
-        "match" => Route::Match(library),
+        "match" => Route::Match(library, None),
         "edit" => Route::Edit(item),
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
-        "rename" => Route::Rename(library),
+        "rename" => Route::Rename(library, None),
         "history" => Route::RenameHistory,
         "welcome" => Route::FirstRun,
         _ => Route::Library { id: library, show: Some(show) },
