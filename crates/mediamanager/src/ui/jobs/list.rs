@@ -5,9 +5,8 @@ use gpui_kit::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use mm_app::ScrapeOptions;
 use mm_domain::ids::{ItemRef, JobId, LibraryId};
-use mm_domain::jobs::{ItemError, JobKind, JobState};
+use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobState};
 
 use super::{job_text, percent};
 use crate::app::actions::Go;
@@ -19,7 +18,7 @@ use crate::app::library_data::{Job, LibraryData};
 use crate::app::route::Route;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
-use crate::ui::widgets::leader;
+use crate::ui::widgets::{confirm, leader};
 
 /// Problems of one job that are listed by name.
 const SHOWN: usize = 20;
@@ -140,6 +139,7 @@ fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
     let library = job.library;
     let label = if error.label.is_empty() { job_text(job, cx) } else { error.label.clone() };
     let link = error.item.filter(|item| !matches!(item, ItemRef::MovieSet(_)) || library.is_some());
+    let cause = if is_damaged_nfo(job, error) { t("job.nfo_damaged") } else { code_text(error.code) };
     let name = match link {
         Some(item) => PushButton::new(
             ("problem", u64::try_from(job.progress.id.0).unwrap_or_default() * 1000 + index as u64),
@@ -156,7 +156,7 @@ fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
         .flex_col()
         .items_start()
         .child(name)
-        .child(div().px(px(9.)).text_color(theme.colors.error).child(code_text(error.code)))
+        .child(div().px(px(9.)).text_color(theme.colors.error).child(cause))
         .into_any_element()
 }
 
@@ -170,17 +170,17 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
         let stop = PushButton::new(("stop", key), t("activity.stop"));
         return Some(stop.on_click(move |_, _, cx| commands::cancel_job(id, cx)));
     }
+    let library = job.library;
+    let damaged: Vec<ItemRef> =
+        errors.iter().filter(|error| is_damaged_nfo(job, error)).filter_map(|error| error.item).collect();
+    if let Some(library) = library.filter(|_| !damaged.is_empty()) {
+        return Some(replace(library, damaged, key, cx));
+    }
     let items: Vec<ItemRef> = errors.iter().filter_map(|error| error.item).collect();
     let has_failed = state == JobState::Failed || !errors.is_empty();
-    let library = job.library;
     let (label, command) = match (job.progress.kind, library) {
         (JobKind::Scan, Some(library)) if state != JobState::Done => ("job.retry", Command::Scan(library)),
-        (JobKind::Artwork, Some(library)) if !items.is_empty() => {
-            ("job.retry", Command::GetArtwork(library, items, None))
-        }
-        (JobKind::Scrape, Some(library)) if !items.is_empty() => {
-            ("job.retry", Command::Match(library, items, ScrapeOptions::default()))
-        }
+        (JobKind::Artwork | JobKind::Scrape, _) if !items.is_empty() => ("job.retry", Command::Retry(id)),
         (JobKind::Rename, Some(library)) if !items.is_empty() => {
             return Some(go("job.preview_again", key, Route::Rename(library, Some(items.into()))));
         }
@@ -192,6 +192,24 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
         PushButton::new(("retry", key), t(label))
             .hint(reason)
             .on_click(move |_, window, cx| commands::run(command.clone(), window, cx)),
+    )
+}
+
+/// These jobs read nothing but the old NFO files.
+fn is_damaged_nfo(job: &Job, error: &ItemError) -> bool {
+    error.code == ErrorCode::InvalidData && matches!(job.progress.kind, JobKind::Nfo | JobKind::Change)
+}
+
+/// Writes NFO files over damaged ones, after a question.
+fn replace(library: LibraryId, items: Vec<ItemRef>, key: u64, cx: &App) -> PushButton {
+    let command = Command::ReplaceNfo(library, items);
+    PushButton::new(("replace", key), t("job.replace_nfo")).hint(commands::obstacle(&command, library, cx)).on_click(
+        move |_, window, cx| {
+            let command = command.clone();
+            let run = move |window: &mut Window, cx: &mut App| commands::run(command.clone(), window, cx);
+            let (title, text) = (t("job.replace_nfo_title"), t("job.replace_nfo_text"));
+            confirm(title, text, t("job.replace_nfo_do"), false, run, window, cx);
+        },
     )
 }
 

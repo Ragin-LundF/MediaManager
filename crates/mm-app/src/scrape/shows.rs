@@ -1,12 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use mm_domain::ids::{EpisodeId, ItemRef, SeasonId, ShowId};
+use mm_domain::ids::{EpisodeId, ItemRef, SeasonId};
+use mm_domain::jobs::ErrorCode;
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::UserState;
 use mm_domain::scraped::{ScrapedEpisode, ScrapedShow};
 use mm_domain::tv::{Episode, EpisodeOrder, Season, SeasonMetadata};
 
-use super::{Applied, ScrapeOptions, identify, is_other_title};
+use super::meanwhile::is_other_show;
+use super::{Applied, ScrapeOptions, Title, identify, is_other_title};
 use crate::app::{Core, now};
 use crate::artwork;
 use crate::edit::Fields;
@@ -14,21 +16,26 @@ use crate::items::{Picked, Scope};
 use crate::nfo::NfoMode;
 use crate::series::Series;
 
-/// Takes over what the provider said about the picked parts. `is_picked`: the user chose this title, so a locked id does
-/// not keep the old one.
+/// Takes over what the provider said about the picked parts. `asked` is the show as it was when the provider was asked:
+/// what the user changed since stays. `is_picked`: the user chose this title, so a locked id does not keep the old one.
 pub fn apply(
     core: &Core,
     scope: &Scope,
-    id: ShowId,
+    asked: &Series,
     picked: &Picked,
     mut scraped: ScrapedShow,
     options: &ScrapeOptions,
     is_picked: bool,
-) -> mm_store::Result<Option<Applied>> {
+) -> mm_store::Result<Result<Applied, ErrorCode>> {
     let _changes = core.change_items();
-    let Some(before) = Series::load(&core.store, id)? else { return Ok(None) };
+    let Some(before) = Series::load(&core.store, asked.show.id)? else { return Ok(Err(ErrorCode::NotFound)) };
+    if before.show.locked.all || !is_picked && is_other_show(&asked.show, &before.show) {
+        return Ok(Err(ErrorCode::ChangedMeanwhile));
+    }
     let mut series = before.clone();
+    let parts = Parts::new(asked, &before, options);
     let mut locks = options.locks(&series.show.locked);
+    locks.fields.extend(series.show.metadata.changed_since(&asked.show.metadata));
     if is_picked {
         locks.fields.remove(&LockableField::ExternalIds);
     }
@@ -37,18 +44,18 @@ pub fn apply(
         && !locks.contains(LockableField::ExternalIds)
         && is_other_title(&series.show.metadata.ids, &scraped.metadata.ids);
     if replaces {
-        forget_old_show(&mut series, options);
+        forget_old_show(&mut series, &parts);
     }
     if picked.show {
         let found = std::mem::take(&mut scraped.metadata);
         options.merge(&mut series.show.metadata, |metadata| metadata.merge(found, &locks));
     }
     let all = series.resolve(picked);
-    let used = merge_episodes(&mut series, &all, &scraped, options);
+    let used = merge_episodes(&mut series, &all, &scraped, options, &parts);
     if picked.show {
-        update_missing(&mut series, &scraped, &used);
+        update_missing(&mut series, &scraped, &used, &parts);
     }
-    merge_seasons(&mut series, picked, &scraped, options);
+    merge_seasons(&mut series, picked, &scraped, options, &parts);
 
     let gone: Vec<ItemRef> = before
         .episodes
@@ -58,34 +65,75 @@ pub fn apply(
         .collect();
     core.store.remove_items(&gone)?;
     let problems = series.save(core, scope, Some(&before), NfoMode::Auto, &Picked::default())?;
-    let item = ItemRef::Show(id);
+    let item = ItemRef::Show(asked.show.id);
+    if is_picked {
+        core.matches.remember(core, item, Title::Show(Box::new(before)))?;
+    }
     identify::set_review(core, item, false)?;
     core.suggestions.forget(item);
-    let orders = match Series::load(&core.store, id)?.filter(|_| options.artwork) {
+    let orders = match Series::load(&core.store, asked.show.id)?.filter(|_| options.artwork) {
         // New seasons have their ids now.
         Some(series) => artwork::for_series(scope, &series, &series.resolve(picked), &scraped, None, replaces),
         None => Vec::new(),
     };
-    Ok(Some(Applied { problems, orders }))
+    Ok(Ok(Applied { problems, orders }))
+}
+
+/// What the scrape leaves alone in seasons and episodes: locked and skipped fields, and those the user changed while the
+/// provider was asked.
+struct Parts {
+    seasons: HashMap<SeasonId, LockedFields>,
+    episodes: HashMap<EpisodeId, LockedFields>,
+    /// Changed while the provider was asked.
+    edited: HashSet<EpisodeId>,
+}
+
+impl Parts {
+    fn new(asked: &Series, now: &Series, options: &ScrapeOptions) -> Self {
+        let mut parts = Self { seasons: HashMap::new(), episodes: HashMap::new(), edited: HashSet::new() };
+        for season in &now.seasons {
+            let mut locks = options.locks(&season.locked);
+            if let Some(old) = asked.seasons.iter().find(|old| old.id == season.id) {
+                locks.fields.extend(season.metadata.changed_since(&old.metadata));
+            }
+            parts.seasons.insert(season.id, locks);
+        }
+        let asked: HashMap<EpisodeId, &Episode> = asked.episodes.iter().map(|old| (old.id, old)).collect();
+        for episode in &now.episodes {
+            let mut locks = options.locks(&episode.locked);
+            if let Some(old) = asked.get(&episode.id) {
+                let changed = episode.metadata.changed_since(&old.metadata);
+                if !changed.is_empty() || episode.numbers != old.numbers {
+                    parts.edited.insert(episode.id);
+                }
+                locks.fields.extend(changed);
+            }
+            parts.episodes.insert(episode.id, locks);
+        }
+        parts
+    }
+
+    /// Not in the library, and the user did nothing with it.
+    fn is_untouched(&self, episode: &Episode) -> bool {
+        episode.files.is_empty()
+            && episode.locked == LockedFields::default()
+            && episode.user == UserState::default()
+            && !self.edited.contains(&episode.id)
+    }
 }
 
 /// Seasons and episodes of the wrong show. They may have no id that tells them from those of the right one.
-fn forget_old_show(series: &mut Series, options: &ScrapeOptions) {
+fn forget_old_show(series: &mut Series, parts: &Parts) {
     for season in &mut series.seasons {
-        season.metadata.forget(&options.locks(&season.locked));
+        season.metadata.forget(&parts.seasons[&season.id]);
     }
-    series.episodes.retain(|episode| !is_untouched(episode));
+    series.episodes.retain(|episode| !parts.is_untouched(episode));
     for episode in &mut series.episodes {
         // The air date can be all that tells which episode a file is.
         let date = episode.metadata.first_aired.filter(|_| episode.numbers.in_order(series.show.order).is_none());
-        episode.metadata.forget(&options.locks(&episode.locked));
+        episode.metadata.forget(&parts.episodes[&episode.id]);
         episode.metadata.first_aired = episode.metadata.first_aired.or(date);
     }
-}
-
-/// Not in the library, and the user did nothing with it.
-fn is_untouched(episode: &Episode) -> bool {
-    episode.files.is_empty() && episode.locked == LockedFields::default() && episode.user == UserState::default()
 }
 
 /// Position of the provider's data for an episode: by absolute number if it has no other, by number, or by air date.
@@ -111,6 +159,7 @@ fn merge_episodes(
     picked: &Picked,
     scraped: &ScrapedShow,
     options: &ScrapeOptions,
+    parts: &Parts,
 ) -> BTreeSet<usize> {
     let order = series.show.order;
     let mut used = BTreeSet::new();
@@ -121,8 +170,8 @@ fn merge_episodes(
             continue;
         }
         let found = &scraped.episodes[position];
-        let locks = options.locks(&episode.locked);
-        options.merge(&mut episode.metadata, |metadata| metadata.merge(found.metadata.clone(), &locks));
+        let locks = &parts.episodes[&episode.id];
+        options.merge(&mut episode.metadata, |metadata| metadata.merge(found.metadata.clone(), locks));
         let (numbers, known) = (&mut episode.numbers, &found.numbers);
         numbers.aired = numbers.aired.or(known.aired);
         numbers.dvd = numbers.dvd.or(known.dvd);
@@ -133,12 +182,12 @@ fn merge_episodes(
 }
 
 /// Lists the regular episodes the library lacks, and no longer those the provider dropped.
-fn update_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<usize>) {
+fn update_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<usize>, parts: &Parts) {
     let order = series.show.order;
     if !scraped.episodes.is_empty() {
-        series
-            .episodes
-            .retain(|episode| !is_untouched(episode) || find_episode(episode, order, &scraped.episodes).is_some());
+        series.episodes.retain(|episode| {
+            !parts.is_untouched(episode) || find_episode(episode, order, &scraped.episodes).is_some()
+        });
     }
     for (position, found) in scraped.episodes.iter().enumerate() {
         let is_regular = found.numbers.in_order(order).is_some_and(|number| number.season > 0);
@@ -159,7 +208,7 @@ fn update_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<us
     }
 }
 
-fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, options: &ScrapeOptions) {
+fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, options: &ScrapeOptions, parts: &Parts) {
     if picked.show {
         let used: BTreeSet<u32> = series
             .episodes
@@ -180,7 +229,7 @@ fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, op
     for season in &mut series.seasons {
         let found = scraped.seasons.iter().find(|found| found.number == season.number);
         if let Some(found) = found.filter(|_| picked.show || picked.seasons.contains(&season.id)) {
-            let locks = options.locks(&season.locked);
+            let locks = parts.seasons.get(&season.id).cloned().unwrap_or_else(|| options.locks(&season.locked));
             options.merge(&mut season.metadata, |metadata| metadata.merge(found.metadata.clone(), &locks));
         }
     }

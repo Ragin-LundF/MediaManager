@@ -1,12 +1,12 @@
 //! Ends the app without losing anything: a job finishes the item it works on, and changes that wait are saved.
 
-use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _};
 
 use super::{Backend, saving};
+use crate::app::log;
 
 /// One item can be a large image on a slow network drive.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -44,13 +44,16 @@ pub fn quit(cx: &mut App) {
 
 /// For a quit that does not come from the app itself: the Dock, or the end of the session.
 pub fn observe(cx: &mut App) {
-    // The time GPUI gives the future is too short for this.
     cx.on_app_quit(|cx| {
         saving::flush(cx);
-        if !cx.global::<Backend>().app.finish(SYSTEM_LIMIT) {
-            tracing::warn!("the system ends the app although something is still in work");
+        let app = Arc::clone(&cx.global::<Backend>().app);
+        // Runs when all pages have saved what they hold, and blocks: GPUI does not wait long for a future.
+        async move {
+            if !app.finish(SYSTEM_LIMIT) {
+                tracing::warn!("the system ends the app although something is still in work");
+            }
+            log::flush();
         }
-        ready(())
     })
     .detach();
 }

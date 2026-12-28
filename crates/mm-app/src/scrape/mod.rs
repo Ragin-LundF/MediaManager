@@ -4,6 +4,7 @@
 //! one with [`App::apply_match`].
 
 mod identify;
+mod meanwhile;
 mod movies;
 mod sets;
 mod shows;
@@ -31,8 +32,11 @@ use crate::artwork::{self, Order};
 use crate::edit::Fields;
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
 use crate::jobs::{Connection, JobContext, Stop};
+use crate::retry::{self, Task};
+use crate::series::Series;
 use crate::{App, AppEvent, Error, Reply};
 use identify::Match;
+use meanwhile::Title;
 
 /// The providers have a rate limit anyway; this only bridges the time an answer takes.
 const THREADS: usize = 6;
@@ -73,8 +77,7 @@ impl App {
     /// [`ErrorCode::NoMatch`] and marked with `AttentionFlag::NeedsReview`. A show is scraped with its seasons and
     /// episodes; for a season or episode alone only this part changes. An artwork job follows.
     pub fn start_scrape(&self, library: LibraryId, items: Vec<ItemRef>, options: ScrapeOptions) -> JobId {
-        let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::Scrape, Some(library), move |job| run(&core, library, &items, &options, job))
+        start(&self.core, library, items, options, None)
     }
 
     /// Makes the movie, show or set the title with this id, whatever it was before, and gets its metadata at once.
@@ -91,28 +94,32 @@ impl App {
             let locale = ScrapeLocale::new(&scope.library.metadata_language, &scope.settings.scrape);
             let applied = match item {
                 ItemRef::Movie(movie) => {
+                    let asked = core.store.movie(movie)?.ok_or(Error::NotFound)?;
                     let provider = core.movie_provider(&scope.settings)?;
                     let scraped = runtime.block_on(provider.movie(&id, &locale))?;
-                    core.matches.remember(core, item)?;
-                    movies::apply(core, &scope, movie, scraped, &options, true)?
+                    movies::apply(core, &scope, &asked, scraped, &options, true)?
                 }
                 ItemRef::MovieSet(set) => {
+                    let asked = crate::sets::find(&core.store, set)?.ok_or(Error::NotFound)?;
                     let provider = core.set_provider(&scope.settings)?;
                     let scraped = runtime.block_on(provider.movie_set(&id, &locale))?;
-                    sets::apply(core, set, scraped, &options)?
+                    sets::apply(core, &asked, scraped, &options, true)?
                 }
                 ItemRef::Show(show) => {
+                    let asked = Series::load(&core.store, show)?.ok_or(Error::NotFound)?;
                     let provider = core.show_provider(&scope.settings)?;
                     let scraped = runtime.block_on(provider.show(&id, &locale))?;
-                    core.matches.remember(core, item)?;
                     let picked = Picked { show: true, ..Picked::default() };
-                    shows::apply(core, &scope, show, &picked, scraped, &options, true)?
+                    shows::apply(core, &scope, &asked, &picked, scraped, &options, true)?
                 }
                 ItemRef::Season(_) | ItemRef::Episode(_) => return Err(Error::NoMatch),
             };
             core.events.send(AppEvent::ItemsChanged(library));
-            let Applied { problems, orders } = applied.ok_or(Error::NotFound)?;
-            artwork::start_orders(&shared, library, orders);
+            let Applied { problems, orders } = applied.map_err(|code| match code {
+                ErrorCode::ChangedMeanwhile => Error::Locked,
+                _ => Error::NotFound,
+            })?;
+            artwork::start_found(&shared, library, orders);
             Ok(problems)
         })
     }
@@ -135,6 +142,23 @@ impl App {
 struct Applied {
     problems: Vec<ItemError>,
     orders: Vec<Order>,
+}
+
+/// `failed`: only those of `items` that had problems.
+pub(crate) fn start(
+    core: &Arc<Core>,
+    library: LibraryId,
+    items: Vec<ItemRef>,
+    options: ScrapeOptions,
+    failed: Option<Vec<ItemRef>>,
+) -> JobId {
+    let task = Task::Scrape(library, items.clone(), options.clone());
+    let shared = Arc::clone(core);
+    let id = core.jobs.start(JobKind::Scrape, Some(library), move |job| {
+        run(&shared, library, &retry::only(&shared.store, items, failed)?, &options, job)
+    });
+    core.jobs.keep_task(id, task);
+    id
 }
 
 fn run(
@@ -168,7 +192,8 @@ fn run(
         })
     });
     // Also for the items done before a cancel or a failure.
-    artwork::start_orders(core, library, orders.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let orders = orders.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    artwork::start_found(core, library, orders);
     result
 }
 
@@ -185,61 +210,55 @@ impl Scrape<'_> {
     fn item(&self, target: &Target, label: &str) -> std::result::Result<Option<Applied>, Stop> {
         let core = self.core;
         let item = target.item();
-        let applied = match target {
-            Target::Movie(id) => {
-                let Some(movie) = core.store.movie(*id)?.filter(|movie| movie.library_id == self.scope.library.id)
-                else {
-                    return Ok(self.gone(item, label));
-                };
-                if movie.locked.all {
-                    return Ok(None);
-                }
-                let source = Source::Movies(core.movie_provider(&self.scope.settings)?);
-                let query = identify::movie_query(&movie);
-                let Some(Fetched::Movie(scraped)) = self.fetch(item, label, &source, &movie.metadata.ids, query)?
-                else {
-                    return Ok(None);
-                };
-                movies::apply(core, self.scope, *id, *scraped, self.options, false)?
-            }
-            Target::Set(id) => return self.set(*id, label),
-            Target::Show(id, picked) => {
-                let Some(show) = core.store.show(*id)?.filter(|show| show.library_id == self.scope.library.id) else {
-                    return Ok(self.gone(item, label));
-                };
-                let source = Source::Shows(core.show_provider(&self.scope.settings)?);
-                let query = identify::show_query(&show);
-                let Some(Fetched::Show(scraped)) = self.fetch(item, label, &source, &show.metadata.ids, query)? else {
-                    return Ok(None);
-                };
-                shows::apply(core, self.scope, *id, picked, *scraped, self.options, false)?
-            }
-        };
-        if applied.is_none() {
-            return Ok(self.gone(item, label));
+        if let Target::Set(id) = target {
+            return self.set(*id, label);
         }
-        Ok(applied)
+        let asked = Title::load(&core.store, item)?.filter(|title| title.library() == self.scope.library.id);
+        let Some(asked) = asked else { return Ok(self.refused(item, label, ErrorCode::NotFound)) };
+        if asked.locked().all {
+            return Ok(None);
+        }
+        let Some(fetched) = self.fetch(item, label, &asked)? else { return Ok(None) };
+        let applied = match (target, &asked, fetched) {
+            (Target::Movie(_), Title::Movie(movie), Fetched::Movie(scraped)) => {
+                movies::apply(core, self.scope, movie, *scraped, self.options, false)?
+            }
+            (Target::Show(_, picked), Title::Show(series), Fetched::Show(scraped)) => {
+                shows::apply(core, self.scope, series, picked, *scraped, self.options, false)?
+            }
+            _ => Err(ErrorCode::Internal),
+        };
+        Ok(applied.map_or_else(|code| self.refused(item, label, code), Some))
     }
 
-    fn gone(&self, item: ItemRef, label: &str) -> Option<Applied> {
-        self.job.report(problem(item, label, ErrorCode::NotFound));
+    fn refused(&self, item: ItemRef, label: &str, code: ErrorCode) -> Option<Applied> {
+        self.job.report(problem(item, label, code));
         None
     }
 
-    fn fetch(
-        &self,
-        item: ItemRef,
-        label: &str,
-        source: &Source,
-        ids: &[ExternalId],
-        query: mm_providers::SearchQuery,
-    ) -> std::result::Result<Option<Fetched>, Stop> {
+    fn fetch(&self, item: ItemRef, label: &str, asked: &Title) -> std::result::Result<Option<Fetched>, Stop> {
+        let core = self.core;
+        let (source, ids, query) = match asked {
+            Title::Movie(movie) => {
+                let source = Source::Movies(core.movie_provider(&self.scope.settings)?);
+                (source, &movie.metadata.ids, identify::movie_query(movie))
+            }
+            Title::Show(series) => {
+                let source = Source::Shows(core.show_provider(&self.scope.settings)?);
+                (source, &series.show.metadata.ids, identify::show_query(&series.show))
+            }
+        };
         let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
         match self.connection.ask(|| source.find(ids, &query, &locale), is_offline)? {
             Ok(Match::Found(fetched)) => Ok(Some(fetched)),
             Ok(Match::Unclear(candidates)) => {
-                self.core.suggestions.keep(item, query, candidates);
-                identify::set_review(self.core, item, true)?;
+                let _changes = core.change_items();
+                if Title::load(&core.store, item)?.is_none_or(|now| asked.is_outdated(&now)) {
+                    self.job.report(problem(item, label, ErrorCode::ChangedMeanwhile));
+                    return Ok(None);
+                }
+                core.suggestions.keep(item, query, candidates);
+                identify::set_review(core, item, true)?;
                 self.job.items_changed(self.scope.library.id);
                 self.job.report(problem(item, label, ErrorCode::NoMatch));
                 Ok(None)
@@ -259,14 +278,19 @@ impl Scrape<'_> {
 
     fn set(&self, id: mm_domain::ids::MovieSetId, label: &str) -> std::result::Result<Option<Applied>, Stop> {
         let item = ItemRef::MovieSet(id);
-        let Some(set) = crate::sets::find(&self.core.store, id)? else { return Ok(self.gone(item, label)) };
+        let Some(set) = crate::sets::find(&self.core.store, id)? else {
+            return Ok(self.refused(item, label, ErrorCode::NotFound));
+        };
         if set.locked.all {
             return Ok(None);
         }
         let provider = self.core.set_provider(&self.scope.settings)?;
         let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
         match self.connection.ask(|| sets::find(&*provider, &set, &locale), is_offline)? {
-            Ok(Some(scraped)) => Ok(sets::apply(self.core, id, scraped, self.options)?),
+            Ok(Some(scraped)) => {
+                let applied = sets::apply(self.core, &set, scraped, self.options, false)?;
+                Ok(applied.map_or_else(|code| self.refused(item, label, code), Some))
+            }
             Ok(None) => {
                 self.job.report(problem(item, label, ErrorCode::NoMatch));
                 Ok(None)

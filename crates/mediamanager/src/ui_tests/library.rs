@@ -174,3 +174,20 @@ fn enter_belongs_to_the_focused_button_before_the_page(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(copied(cx).is_some());
 }
+
+#[gpui_kit::test]
+fn videos_without_a_title_have_a_list_of_their_own(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("lib/movies?state=unassigned", cx);
+    assert!(cx.debug_bounds("titles").is_some());
+    let home = workspace.read_with(cx, |workspace, _| workspace.route().clone());
+    click("gap-unassigned", Modifiers::default(), cx);
+    assert!(cx.debug_bounds("unassigned").is_some() && cx.debug_bounds("titles").is_none());
+    // Nothing happens to titles that are out of sight.
+    cx.simulate_keystrokes("down x enter");
+    cx.run_until_parked();
+    assert_eq!(counts(&workspace, cx).1, 0);
+    assert_eq!(workspace.read_with(cx, |workspace, _| workspace.route().clone()), home);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("unassigned").is_none() && cx.debug_bounds("titles").is_some());
+}

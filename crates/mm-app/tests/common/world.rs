@@ -31,6 +31,10 @@ struct State {
     downloads: Vec<String>,
     /// Downloads with this in their link wait.
     held: Option<&'static str>,
+    /// The title with this id is on its way until it is let go.
+    held_title: Option<String>,
+    /// Ids of the titles that were asked for.
+    asked: Vec<String>,
     /// Requests that get no answer before there is a connection again.
     offline: usize,
     trash: Vec<PathBuf>,
@@ -125,6 +129,28 @@ impl World {
     /// Downloads with this in their link wait until they may go on.
     pub fn hold_downloads(&self, held: Option<&'static str>) {
         self.0.lock().unwrap().held = held;
+    }
+
+    /// The answer about the title with this id, or to a search for this name, waits.
+    pub fn hold_title(&self, id: &str) {
+        self.0.lock().unwrap().held_title = Some(id.to_owned());
+    }
+
+    pub fn let_go(&self) {
+        self.0.lock().unwrap().held_title = None;
+    }
+
+    pub fn wait_for_title(&self, id: &str) {
+        while !self.0.lock().unwrap().asked.iter().any(|asked| asked == id) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    async fn on_its_way(&self, id: &str) {
+        self.0.lock().unwrap().asked.push(id.to_owned());
+        while self.0.lock().unwrap().held_title.as_deref() == Some(id) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 
     pub fn wait_for_download(&self) {
@@ -253,6 +279,7 @@ impl MovieProvider for Fake {
 
     async fn search_movies(&self, query: &SearchQuery, _: &ScrapeLocale) -> Answer<Vec<SearchResult>> {
         self.0.connect()?;
+        self.0.on_its_way(&query.title).await;
         let state = self.0.0.lock().unwrap();
         let movies = state.movies.iter().map(|movie| &movie.metadata);
         Ok(movies.filter_map(|movie| result(&movie.ids[0], &movie.title, movie.year, query)).collect())
@@ -265,8 +292,12 @@ impl MovieProvider for Fake {
 
     async fn movie(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedMovie> {
         self.0.connect()?;
-        let state = self.0.0.lock().unwrap();
-        state.movies.iter().find(|movie| movie.metadata.ids.contains(id)).cloned().ok_or(ProviderError::NotFound)
+        let movie = {
+            let state = self.0.0.lock().unwrap();
+            state.movies.iter().find(|movie| movie.metadata.ids.contains(id)).cloned()
+        };
+        self.0.on_its_way(&id.value).await;
+        movie.ok_or(ProviderError::NotFound)
     }
 
     async fn movie_artwork(&self, id: &ExternalId, locale: &ScrapeLocale) -> Answer<Vec<ArtworkCandidate>> {
@@ -282,8 +313,9 @@ impl MovieSetProvider for Fake {
     }
 
     async fn movie_set(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedMovieSet> {
-        let state = self.0.0.lock().unwrap();
-        state.sets.iter().find(|set| set.ids.contains(id)).cloned().ok_or(ProviderError::NotFound)
+        let set = self.0.0.lock().unwrap().sets.iter().find(|set| set.ids.contains(id)).cloned();
+        self.0.on_its_way(&id.value).await;
+        set.ok_or(ProviderError::NotFound)
     }
 }
 
@@ -304,7 +336,9 @@ impl ShowProvider for Fake {
     }
 
     async fn show(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedShow> {
-        self.shows().into_iter().find(|show| show.metadata.ids.contains(id)).ok_or(ProviderError::NotFound)
+        let show = self.shows().into_iter().find(|show| show.metadata.ids.contains(id));
+        self.0.on_its_way(&id.value).await;
+        show.ok_or(ProviderError::NotFound)
     }
 
     async fn show_artwork(&self, _: &ExternalId, _: ArtworkTarget, _: &ScrapeLocale) -> Answer<Vec<ArtworkCandidate>> {

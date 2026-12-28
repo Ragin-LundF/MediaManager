@@ -26,12 +26,13 @@ use mm_domain::settings::Settings;
 
 use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
+use super::log;
 pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_artwork};
 pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set};
 pub use errors::{code_text, error_text};
 use loading::Libraries;
 pub use loading::{has_ended, reload_libraries, show_jobs};
-pub use matching::{FileFacts, apply_match, file_facts, search, set_hidden, suggestions, undo_match};
+pub use matching::{Decision, FileFacts, Stored, decide, file_facts, search, suggestions};
 use online::Source;
 pub use quitting::quit;
 pub use tv::{assign_episode, episode, episodes, save_episode, save_season, save_show, show, show_of, show_of_season};
@@ -128,6 +129,11 @@ impl Backend {
     /// `None` in demo mode.
     pub fn app(cx: &App) -> Option<Arc<mm_app::App>> {
         cx.try_global::<Self>().map(|backend| Arc::clone(&backend.app))
+    }
+
+    /// Where the log is; `None` in demo mode.
+    pub fn log_file(cx: &App) -> Option<PathBuf> {
+        cx.try_global::<Self>().map(|backend| backend.folder.join(log::FILE_NAME))
     }
 }
 

@@ -153,3 +153,55 @@ fn a_renamed_set_does_not_take_the_folder_of_another_one() {
     assert_eq!(fixture.read("Movies/Sets/Space/poster.jpg"), "of someone else");
     assert!(fixture.path("Movies/Sets/Alien Collection").exists());
 }
+
+/// The folder for the files of sets is the root, and the movies lie in a folder with the name of their set.
+fn in_the_root() -> (Fixture, LibraryId, MovieSet) {
+    let fixture = common::fixture().with_key();
+    fixture.write("Movies/Alien Collection/Alien (1979)/a.mkv", "a");
+    fixture.write("Movies/Alien Collection/Aliens (1986)/b.mkv", "bb");
+    fixture.write("Movies/Alien Collection/notes.txt", "mine");
+    let mut movies = library("Movies", LibraryKind::Movies, &[&fixture.path("Movies")]);
+    movies.set_info_folder = Some(fixture.path("Movies"));
+    let library = wait(fixture.app.save_library(movies)).unwrap();
+    fixture.scan(library);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    fixture.world.add_set(scraped_set());
+    let items = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    fixture.finish(fixture.app.start_scrape(library, items, options));
+    let set = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    let scrape = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(set.id)], ScrapeOptions::default());
+    assert_eq!(fixture.finish(scrape), []);
+    let set = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    (fixture, library, set)
+}
+
+#[test]
+fn a_renamed_set_leaves_movies_and_other_files_where_they_are() {
+    let (fixture, library, set) = in_the_root();
+    let after = MovieSet { name: "Space".to_owned(), ..set.clone() };
+
+    let saved = wait(fixture.app.save_movie_set(set, after)).unwrap();
+
+    assert_eq!(saved.problems, []);
+    let alien = fixture.movie(library, "Alien");
+    assert_eq!(alien.folder, Path::new("Alien Collection/Alien (1979)"));
+    assert!(alien.files.iter().all(|file| fixture.path("Movies").join(&file.path).exists()), "{:?}", alien.files);
+    assert_eq!(fixture.read("Movies/Alien Collection/notes.txt"), "mine");
+    let own = fixture.files("Movies/Space");
+    assert!(own.contains(&"poster.jpg".to_owned()) && own.contains(&"collection.nfo".to_owned()), "{own:?}");
+    let left = fixture.files("Movies/Alien Collection");
+    assert!(!left.contains(&"poster.jpg".to_owned()) && !left.contains(&"collection.nfo".to_owned()), "{left:?}");
+    assert!(saved.item.files.iter().all(|file| file.path.starts_with("Space")), "{:?}", saved.item.files);
+}
+
+#[test]
+fn a_removed_set_leaves_all_files_where_they_are() {
+    let (fixture, library, set) = in_the_root();
+    let before = fixture.files("Movies");
+    wait(fixture.app.remove_movie_set(set.id)).unwrap();
+    assert_eq!(fixture.files("Movies"), before);
+    assert_eq!(fixture.world.trash().len(), 0);
+    assert_eq!(fixture.movies(library).len(), 2);
+}

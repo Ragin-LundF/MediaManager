@@ -19,6 +19,10 @@ pub enum Command {
     /// Reads the folders of a library again.
     Scan(LibraryId),
     WriteNfo(LibraryId, Vec<ItemRef>),
+    /// Like [`Self::WriteNfo`], also over files that cannot be read as a whole; those go to the trash. Ask first.
+    ReplaceNfo(LibraryId, Vec<ItemRef>),
+    /// Does the work of an ended job again, for what it had problems with.
+    Retry(JobId),
     /// Matches what is clear and gets the metadata. The rest waits for the user.
     Match(LibraryId, Vec<ItemRef>, ScrapeOptions),
     /// Downloads the best artwork: one kind, or all that the library lacks.
@@ -65,6 +69,14 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
         }
         Command::WriteNfo(library, items) => {
             app.start_nfo_write(library, items, false);
+        }
+        Command::ReplaceNfo(library, items) => {
+            app.start_nfo_write(library, items, true);
+        }
+        Command::Retry(job) => {
+            if app.retry_job(job).is_none() {
+                toast(t("error.not_found"), window, cx);
+            }
         }
         Command::Match(library, items, options) => {
             app.start_scrape(library, items, options);

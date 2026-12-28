@@ -25,6 +25,20 @@ pub const TEXTS: &[Text] = &[
     ("job.error_one", "{n} problem", "{n} Problem"),
     ("job.more", "And {n} more.", "Und {n} weitere."),
     ("job.retry", "Try again", "Noch einmal"),
+    (
+        "job.nfo_damaged",
+        "The old NFO file is damaged, so it was left alone.",
+        "Die alte NFO-Datei ist beschädigt und blieb deshalb unverändert.",
+    ),
+    ("job.replace_nfo", "Replace…", "Ersetzen …"),
+    ("job.replace_nfo_title", "Replace the damaged NFO files?", "Beschädigte NFO-Dateien ersetzen?"),
+    (
+        "job.replace_nfo_text",
+        "The app writes new files with what it knows. The old files go to the Trash, so you can still look into them.",
+        "Die App schreibt neue Dateien mit dem, was sie weiß. Die alten kommen in den Papierkorb, du kannst also noch \
+         hineinsehen.",
+    ),
+    ("job.replace_nfo_do", "Replace files", "Dateien ersetzen"),
     ("job.preview_again", "Preview again", "Neue Vorschau"),
     ("activity.open", "Open", "Öffnen"),
 ];

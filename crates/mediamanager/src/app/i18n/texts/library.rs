@@ -7,6 +7,7 @@ pub const TEXTS: &[Text] = &[
     ("gap.nfo", "No NFO", "Ohne NFO"),
     ("gap.name", "Name differs", "Name weicht ab"),
     ("gap.backdrop", "No backdrop", "Ohne Hintergrund"),
+    ("gap.unassigned", "No title", "Ohne Titel"),
     ("gap.episodes", "Missing episodes", "Fehlende Folgen"),
     (
         "fix.match",
@@ -142,6 +143,23 @@ pub const TEXTS: &[Text] = &[
         "library.empty_text",
         "No videos were found in {path}. Add a folder that holds your files, or check the path.",
         "In {path} wurden keine Videos gefunden. Füge einen Ordner mit deinen Dateien hinzu oder prüfe den Pfad.",
+    ),
+    ("unassigned.reason_shows", "Lies outside of any series folder", "Liegt außerhalb eines Serienordners"),
+    ("unassigned.reason_movies", "Extra without its movie", "Extra ohne zugehörigen Film"),
+    (
+        "unassigned.help_shows",
+        "Nothing says which series these videos belong to. Move each into a folder named after its series, for example \
+         Dark/Season 1, then scan again.",
+        "Bei diesen Videos ist unklar, zu welcher Serie sie gehören. Verschiebe jedes in einen Ordner mit dem Namen der \
+         Serie, zum Beispiel Dark/Season 1, und lies dann neu ein.",
+    ),
+    (
+        "unassigned.help_movies",
+        "These videos lie in a folder for extras, but no movie next to it fits. If one is a movie, move it into a \
+         folder named after it. If it belongs to a movie, let its name start like that of the movie. Then scan again.",
+        "Diese Videos liegen in einem Ordner für Extras, aber kein Film daneben passt dazu. Ist eines ein Film, \
+         verschiebe es in einen Ordner mit dessen Namen. Gehört es zu einem Film, lass den Namen wie beim Film \
+         beginnen. Lies dann neu ein.",
     ),
     ("library.loading", "Loading the shelf", "Das Regal wird geladen"),
 ];

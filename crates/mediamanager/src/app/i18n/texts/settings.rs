@@ -366,6 +366,14 @@ pub const TEXTS: &[Text] = &[
         "Nothing is ever deleted for good. Files go to the Trash.",
         "Nichts wird endgültig gelöscht. Dateien kommen in den Papierkorb.",
     ),
+    ("settings.log", "Log file", "Protokolldatei"),
+    (
+        "settings.log_detail",
+        "Notes what went wrong, for a report about a problem. It names files and folders, but never your keys.",
+        "Hält fest, was nicht geklappt hat, für einen Fehlerbericht. Sie nennt Dateien und Ordner, aber nie deine \
+         Schlüssel.",
+    ),
+    ("settings.show_log", "Show log", "Protokoll zeigen"),
     ("settings.version", "Version", "Version"),
     // Only for the search: what else people call these.
     ("settings.words_library", "library collection directory path", "bibliothek sammlung verzeichnis pfad"),
@@ -380,5 +388,6 @@ pub const TEXTS: &[Text] = &[
     ("settings.words_theme", "design colour color skin style", "design farbe farben stil"),
     ("settings.words_text_size", "font zoom scale", "schrift zoom skalierung"),
     ("settings.words_shortcut", "key keyboard hotkey", "taste tastatur kürzel"),
+    ("settings.words_log", "error report problem crash", "fehler bericht problem absturz log"),
     ("settings.words_ffprobe", "ffmpeg media info resolution codec", "ffmpeg auflösung codec medieninfo"),
 ];

@@ -12,6 +12,7 @@ mod states;
 mod strip;
 mod table;
 mod titles;
+mod unassigned;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -63,6 +64,8 @@ pub struct LibraryView {
     arranging: Option<Task<()>>,
     /// Show the first title once the titles are arranged.
     starts_at_top: bool,
+    /// Instead of the titles.
+    wants_unassigned: bool,
     selection: Selection,
     /// Position in the shown titles that the arrow keys start from.
     cursor: usize,
@@ -107,6 +110,7 @@ impl LibraryView {
             order: Looks::of(library, cx).order,
             arranging: None,
             starts_at_top: false,
+            wants_unassigned: false,
             selection: Selection::default(),
             cursor: 0,
             rows: None,
@@ -134,6 +138,9 @@ impl LibraryView {
     }
 
     fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.wants_unassigned) {
+            cx.notify();
+        }
         if self.filter != filter {
             self.filter = filter;
             self.starts_at_top = true;
@@ -142,6 +149,7 @@ impl LibraryView {
     }
 
     fn data_changed(&mut self, cx: &mut Context<Self>) {
+        self.wants_unassigned &= !self.unassigned(cx).is_empty();
         let current = LibraryData::global(cx).shelf(self.library).map(|shelf| &shelf.titles);
         // Other libraries and jobs report here as well.
         if current.is_some_and(|titles| !self.is_arranged || !Arc::ptr_eq(titles, &self.titles)) {
@@ -213,6 +221,9 @@ impl LibraryView {
     }
 
     fn content(&mut self, library: &Library, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.lists_unassigned(cx) {
+            return self.unassigned_list(library, cx);
+        }
         if self.arranged.shown.is_empty() || LibraryData::global(cx).shelf(self.library).is_none() {
             return self.nothing(library, cx);
         }
@@ -293,31 +304,35 @@ impl Render for LibraryView {
         };
         self.shows_cursor = self.titles_focus.is_focused(window);
         let is_table = Looks::of(self.library, cx).layout == Layout::Table;
+        let lists_unassigned = self.lists_unassigned(cx);
         div()
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step(-1, 0, false, window, cx)))
-            .on_action(cx.listener(|view, _: &MoveRight, window, cx| view.step(1, 0, false, window, cx)))
-            .on_action(cx.listener(|view, _: &MoveUp, window, cx| view.step(0, -1, false, window, cx)))
-            .on_action(cx.listener(|view, _: &MoveDown, window, cx| view.step(0, 1, false, window, cx)))
-            .on_action(cx.listener(|view, _: &ExtendLeft, window, cx| view.step(-1, 0, true, window, cx)))
-            .on_action(cx.listener(|view, _: &ExtendRight, window, cx| view.step(1, 0, true, window, cx)))
-            .on_action(cx.listener(|view, _: &ExtendUp, window, cx| view.step(0, -1, true, window, cx)))
-            .on_action(cx.listener(|view, _: &ExtendDown, window, cx| view.step(0, 1, true, window, cx)))
-            .on_action(cx.listener(|view, _: &Open, window, cx| view.open(window, cx)))
-            .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| view.toggle(view.cursor, cx)))
-            .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
             .on_action(cx.listener(|view, _: &OpenFilter, window, cx| view.open_filter(true, window, cx)))
-            .on_action(cx.listener(|view, _: &Primary, window, cx| view.primary(window, cx)))
             .on_action(cx.listener(|view, _: &Back, _, cx| view.back(cx)))
+            // They mean titles that nobody sees then.
+            .when(!lists_unassigned, |page| {
+                page.on_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step(-1, 0, false, window, cx)))
+                    .on_action(cx.listener(|view, _: &MoveRight, window, cx| view.step(1, 0, false, window, cx)))
+                    .on_action(cx.listener(|view, _: &MoveUp, window, cx| view.step(0, -1, false, window, cx)))
+                    .on_action(cx.listener(|view, _: &MoveDown, window, cx| view.step(0, 1, false, window, cx)))
+                    .on_action(cx.listener(|view, _: &ExtendLeft, window, cx| view.step(-1, 0, true, window, cx)))
+                    .on_action(cx.listener(|view, _: &ExtendRight, window, cx| view.step(1, 0, true, window, cx)))
+                    .on_action(cx.listener(|view, _: &ExtendUp, window, cx| view.step(0, -1, true, window, cx)))
+                    .on_action(cx.listener(|view, _: &ExtendDown, window, cx| view.step(0, 1, true, window, cx)))
+                    .on_action(cx.listener(|view, _: &Open, window, cx| view.open(window, cx)))
+                    .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| view.toggle(view.cursor, cx)))
+                    .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
+                    .on_action(cx.listener(|view, _: &Primary, window, cx| view.primary(window, cx)))
+            })
             .children(self.notice(cx))
             .child(self.strip(&library, window, cx))
-            .children(self.chosen_filters(cx))
-            .when(is_table && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))
+            .children(if lists_unassigned { None } else { self.chosen_filters(cx) })
+            .when(is_table && !lists_unassigned && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))
             .child(self.content(&library, window, cx))
-            .children(self.bar(window, cx))
+            .children(if lists_unassigned { None } else { self.bar(window, cx) })
     }
 }
 

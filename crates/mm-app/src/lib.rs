@@ -21,6 +21,7 @@ mod nfo;
 mod probe;
 mod query;
 mod rename;
+mod retry;
 mod scan;
 mod scrape;
 mod series;

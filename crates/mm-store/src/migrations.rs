@@ -8,6 +8,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/002_damaged_files_and_shared_renames.sql"),
     include_str!("schema/003_items_by_folder.sql"),
     include_str!("schema/004_hidden_titles.sql"),
+    include_str!("schema/005_unassigned_videos.sql"),
 ];
 
 pub fn run(connection: &mut Connection) -> Result<()> {

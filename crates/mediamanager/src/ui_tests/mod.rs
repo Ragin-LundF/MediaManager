@@ -4,6 +4,7 @@ mod artwork;
 mod backend;
 mod firstrun;
 mod harness;
+mod jobs;
 mod library;
 mod movie;
 #[cfg(target_os = "macos")]

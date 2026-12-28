@@ -22,7 +22,6 @@ use tokio::task::JoinHandle;
 use crate::events::Events;
 use crate::jobs::{JobQueue, JobStatus};
 use crate::rename::{WrongNames, open_runs};
-use crate::scan::Unassigned;
 use crate::scrape::{Matches, Suggestions};
 use crate::services::{Online, Services};
 use crate::settings::{Keychain, SecretStore};
@@ -48,7 +47,6 @@ pub(crate) struct Core {
     pub jobs: JobQueue,
     pub events: Events,
     pub services: Box<dyn Services>,
-    pub unassigned: Unassigned,
     pub suggestions: Suggestions,
     pub matches: Matches,
     pub wrong_names: WrongNames,
@@ -63,6 +61,22 @@ impl Core {
     /// To be held from loading items until they are saved, so that nobody saves an outdated copy.
     pub fn change_items(&self) -> MutexGuard<'_, ()> {
         self.item_changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Counts as unfinished work for as long as it lives.
+struct Call(Arc<Core>);
+
+impl Call {
+    fn new(core: &Arc<Core>) -> Self {
+        core.calls.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(core))
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        self.0.calls.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -119,7 +133,6 @@ impl App {
             jobs,
             events,
             services,
-            unassigned: Unassigned::default(),
             suggestions: Suggestions::default(),
             matches: Matches::default(),
             wrong_names: WrongNames::default(),
@@ -132,14 +145,26 @@ impl App {
 
     /// Runs blocking work on a thread of the app.
     pub(crate) fn run<T: Send + 'static>(&self, work: impl FnOnce(&Core) -> Result<T> + Send + 'static) -> Reply<T> {
-        let core = Arc::clone(&self.core);
-        let runtime = self.runtime.as_ref().expect("the runtime lives as long as the app");
-        core.calls.fetch_add(1, Ordering::AcqRel);
-        Reply(runtime.spawn_blocking(move || {
-            let result = catch_unwind(AssertUnwindSafe(|| work(&core))).unwrap_or(Err(Error::Internal));
-            core.calls.fetch_sub(1, Ordering::AcqRel);
+        let call = Call::new(&self.core);
+        Reply(
+            self.runtime().spawn_blocking(move || {
+                catch_unwind(AssertUnwindSafe(|| work(&call.0))).unwrap_or(Err(Error::Internal))
+            }),
+        )
+    }
+
+    /// Several calls in one. They go on without the UI, and [`Self::finish`] waits for all of them.
+    pub fn together<T: Send + 'static>(&self, work: impl Future<Output = Result<T>> + Send + 'static) -> Reply<T> {
+        let call = Call::new(&self.core);
+        Reply(self.runtime().spawn(async move {
+            let result = work.await;
+            drop(call);
             result
         }))
+    }
+
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().expect("the runtime lives as long as the app")
     }
 
     /// Before the app ends: takes no more jobs, and waits until the running ones are done with their item and all calls

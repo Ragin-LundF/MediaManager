@@ -225,6 +225,24 @@ fn an_interrupted_rename_is_found_and_undone() {
 }
 
 #[test]
+fn an_undo_after_a_scan_found_the_new_names_gives_the_library_the_old_ones() {
+    let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
+    let before = fixture.movie(library, "heat");
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    let run = fixture.store().begin_rename(&plan, mm_domain::ids::Timestamp(1)).unwrap();
+    std::fs::rename(fixture.path("Media/heat.1995"), fixture.path("Media/heat (1995)")).unwrap();
+    let fixture = fixture.reopen();
+    fixture.scan(library);
+    assert_eq!(fixture.movie(library, "heat").folder.to_str(), Some("heat (1995)"));
+
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+
+    assert_eq!(fixture.files("Media"), ["heat.1995/heat.mkv"]);
+    let after = fixture.movie(library, "heat");
+    assert_eq!((after.id, &after.folder, &after.files[0].path), (before.id, &before.folder, &before.files[0].path));
+}
+
+#[test]
 fn an_interrupted_rename_that_is_kept_is_not_asked_about_again() {
     let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
     let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();

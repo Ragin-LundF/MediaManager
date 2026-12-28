@@ -50,6 +50,8 @@ pub enum ErrorCode {
     InvalidPath,
     /// Not what it was when the user looked at it.
     Changed,
+    /// The user changed the item while its new data was on the way; the item stays as the user left it.
+    ChangedMeanwhile,
     /// Files the library does not know, or those of other items, stayed where they are.
     OthersLeft,
     /// A file or an answer that cannot be read.

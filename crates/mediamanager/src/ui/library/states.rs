@@ -87,7 +87,13 @@ impl LibraryView {
         }
     }
 
-    fn scan_button(&self, id: &'static str, label: &'static str, large: bool, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn scan_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        large: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let scan = Command::Scan(self.library);
         PushButton::new(id, label)
             .with_icon("refresh-cw")

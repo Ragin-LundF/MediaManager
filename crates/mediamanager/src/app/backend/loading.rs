@@ -197,7 +197,7 @@ async fn shelf(app: &Arc<mm_app::App>, id: LibraryId, kind: LibraryKind) -> mm_a
             titles(rows.await?, texts.await?, |row| row.id, TitleRow::Show)
         }
     };
-    let shelf = Shelf::new(titles);
+    let shelf = Shelf::new(titles).with_unassigned(app.unassigned_videos(id).await?);
     tracing::debug!(?id, titles = shelf.titles.len(), elapsed = ?start.elapsed(), "titles loaded");
     Ok(shelf)
 }

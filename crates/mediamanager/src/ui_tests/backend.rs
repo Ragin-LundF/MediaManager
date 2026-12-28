@@ -9,6 +9,7 @@ use mm_domain::library::LibraryKind;
 use mm_domain::settings::ColorMode;
 
 use super::harness::{start_real, wait};
+use super::movie::wait_for;
 use crate::app::actions::{AddLibrary, Quit};
 use crate::app::backend::{self, Backend};
 use crate::app::commands::{Command, obstacle};
@@ -85,6 +86,24 @@ fn a_folder_becomes_a_library_that_follows_the_files(cx: &mut TestAppContext) {
     drop(app.remove_library(id));
     wait(cx, "the library is gone", |_, cx| LibraryData::global(cx).libraries().is_empty());
     assert_eq!(workspace.read_with(cx, |workspace, _| workspace.route().clone()), Route::FirstRun);
+}
+
+#[gpui_kit::test]
+fn episodes_without_a_folder_are_listed_instead_of_an_empty_shelf(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let series = temp.path().join("Series");
+    fs::create_dir(&series).unwrap();
+    fs::write(series.join("Dark.S01E01.mkv"), b"not a video").unwrap();
+    let (_, cx) = start_real(&temp.path().join("data"), cx);
+    add(&series, "Series", cx);
+    wait_for("unassigned", cx);
+
+    movie(&series, "Dark");
+    fs::remove_file(series.join("Dark.S01E01.mkv")).unwrap();
+    fs::rename(series.join("Dark/Dark.mkv"), series.join("Dark/Dark.S01E01.mkv")).unwrap();
+    cx.simulate_keystrokes("cmd-r");
+    wait(cx, "the show arrives", |_, cx| titles(cx) == 1);
+    assert!(cx.debug_bounds("unassigned").is_none());
 }
 
 #[gpui_kit::test]

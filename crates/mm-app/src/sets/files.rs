@@ -2,18 +2,31 @@
 
 use std::path::{Path, PathBuf};
 
+use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, MovieSetId, RootId};
 use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::movies::MovieSet;
+use mm_domain::profile::{MediaServer, Profile};
 use mm_files::{FileError, LibraryRoot};
-use mm_naming::names::{set_folder, set_nfo};
+use mm_naming::names::{Image, set_artwork, set_folder, set_nfo};
 use mm_nfo::sets::{MovieSetNfo, read, write};
 use mm_store::Store;
 
 use super::find;
 use crate::app::Core;
-use crate::items::{Scope, problem};
+use crate::items::{Scope, is_ignored, problem};
 use crate::nfo::{NfoMode, Writer};
+
+/// The kinds a set can have an image of.
+const IMAGES: [ArtworkKind; 7] = [
+    ArtworkKind::Poster,
+    ArtworkKind::Fanart,
+    ArtworkKind::Banner,
+    ArtworkKind::Clearlogo,
+    ArtworkKind::Clearart,
+    ArtworkKind::Disc,
+    ArtworkKind::Landscape,
+];
 
 /// Where the files of a set belong.
 pub struct SetFolder {
@@ -49,7 +62,8 @@ impl SetFolder {
     }
 }
 
-/// Gives the folder of a renamed set its new name. `set` is stored already.
+/// Gives the folder of a renamed set its new name. `set` is stored already. The folder can also be one the user keeps
+/// movies in: then only the files of the set move.
 pub fn follow_name(core: &Core, before: &MovieSet, set: &MovieSet) -> mm_store::Result<Vec<ItemError>> {
     let store = &core.store;
     let old_name = set_folder(&before.name);
@@ -68,23 +82,70 @@ pub fn follow_name(core: &Core, before: &MovieSet, set: &MovieSet) -> mm_store::
     if !is_same_place || is_shared()? {
         return Ok(Vec::new());
     }
-    match old.root.rename(&old.folder, &new.folder) {
-        Ok(()) => {
-            let mut set = set.clone();
-            for file in &mut set.files {
-                if let Ok(name) = file.path.strip_prefix(&old.folder) {
-                    file.path = new.folder.join(name);
+    let own = own_files(store, &old, set)?;
+    let moves = match old.root.others_in(&old.folder, own.iter().map(PathBuf::as_path), is_ignored) {
+        Ok(others) if others.is_empty() => vec![(old.folder.clone(), new.folder.clone())],
+        Ok(_) => {
+            let target = |path: &PathBuf| Some((path.clone(), new.folder.join(path.strip_prefix(&old.folder).ok()?)));
+            own.iter().filter_map(target).collect()
+        }
+        Err(FileError::NotFound) => return Ok(Vec::new()),
+        Err(error) => return Ok(kept(set, &error)),
+    };
+    let mut problems = Vec::new();
+    let mut renamed = set.clone();
+    for (from, to) in moves {
+        let is_folder = from == old.folder;
+        let result = if is_folder { Ok(()) } else { old.root.create_folders(&new.folder) };
+        match result.and_then(|()| old.root.rename(&from, &to)) {
+            Ok(()) => {
+                for file in &mut renamed.files {
+                    match file.path.strip_prefix(&from) {
+                        Ok(name) if name.as_os_str().is_empty() => file.path.clone_from(&to),
+                        Ok(name) => file.path = to.join(name),
+                        Err(_) => {}
+                    }
                 }
             }
-            store.save_movie_sets(&[set])?;
-            Ok(Vec::new())
-        }
-        Err(FileError::NotFound) => Ok(Vec::new()),
-        Err(error) => {
-            tracing::warn!(%error, "the folder of a set keeps its old name");
-            Ok(vec![problem(ItemRef::MovieSet(set.id), &set.name, error.code())])
+            Err(FileError::NotFound) => {}
+            Err(error) => problems = kept(set, &error),
         }
     }
+    if renamed != *set {
+        store.save_movie_sets(&[renamed])?;
+    }
+    Ok(problems)
+}
+
+fn kept(set: &MovieSet, error: &FileError) -> Vec<ItemError> {
+    tracing::warn!(%error, "files of a set keep their old place");
+    vec![problem(ItemRef::MovieSet(set.id), &set.name, error.code())]
+}
+
+/// The files in the folder that are of the set: those the library knows as such, and those with the name of one that no
+/// other item has.
+fn own_files(store: &Store, place: &SetFolder, set: &MovieSet) -> mm_store::Result<Vec<PathBuf>> {
+    let mut own: Vec<PathBuf> = set.files.iter().map(|file| file.path.clone()).collect();
+    own.retain(|path| path.starts_with(&place.folder));
+    let known = store.known_files(place.scope.library.id)?;
+    let is_of_others = |path: &Path| {
+        let mut same = known.iter().filter(|file| Some(file.root_id) == place.root_id && file.path == path);
+        same.any(|file| file.owners.iter().any(|owner| *owner != ItemRef::MovieSet(set.id)))
+    };
+    // The servers may have been others when the files were written.
+    let servers = [MediaServer::Kodi, MediaServer::Emby].into();
+    let profile = Profile { servers, ..place.scope.profile().clone() };
+    let images = IMAGES.into_iter().flat_map(|kind| {
+        ["jpg", "png", "webp"].map(|extension| set_artwork(&profile, Image { kind, extension, number: 1 }))
+    });
+    for name in images.flatten().chain(set_nfo(&profile)) {
+        let path = place.folder.join(name);
+        let exists = place.root.resolve(&path).is_ok_and(|path| path.is_file());
+        if exists && !own.contains(&path) && !is_of_others(&path) {
+            own.push(path);
+        }
+    }
+    Ok(own)
 }
 
 /// Writes the NFO files of a set where a server of the profile reads one.

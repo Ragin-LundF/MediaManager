@@ -104,6 +104,8 @@ impl LibraryView {
         if !self.selection.is_empty() {
             self.selection.clear();
             cx.notify();
+        } else if self.wants_unassigned {
+            self.show_unassigned(false, cx);
         } else if self.filter.is_empty() {
             cx.propagate();
         } else {

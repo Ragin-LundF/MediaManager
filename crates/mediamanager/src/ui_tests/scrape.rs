@@ -9,7 +9,7 @@ use mm_domain::ids::{ItemRef, LibraryId};
 use super::harness::{start, wait};
 use super::movie::{click, go, movie_named, route, stored, titles, wait_for};
 use super::providers::matching_library;
-use crate::app::backend::has_ended;
+use crate::app::backend::{Backend, has_ended};
 use crate::app::demo::link::Link;
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
@@ -203,7 +203,7 @@ fn closing_the_window_waits_for_the_last_choice(cx: &mut TestAppContext) {
     wait_for("PushButton one-by-one", cx);
     click("PushButton one-by-one", cx);
     wait_for("candidate-1", cx);
-    let app = cx.update(|_, cx| crate::app::backend::Backend::app(cx)).unwrap();
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     cx.simulate_keystrokes("2 cmd-w");
     for _ in 0..500 {
         cx.run_until_parked();
@@ -231,4 +231,62 @@ fn a_job_matches_the_clear_cases(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait(cx, "all have a title", move |_, cx| titles(library, cx).iter().all(|title| !title.has(Gap::Match)));
     assert_eq!(stored(id, cx).metadata.title, "Salt Road");
+}
+
+/// The title that is stored after `keys`, which come while the first choice is still being saved.
+fn stored_after(keys: &str, cx: &mut TestAppContext) -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, world, cx) = matching_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let id = movie_named(library, "Salt Road", cx);
+    let items = [ItemRef::Movie(id), ItemRef::Movie(movie_named(library, "Tin Moon", cx))];
+    go(&workspace, Route::Match(library, Some(items.into())), cx);
+    wait_for("PushButton one-by-one", cx);
+    click("PushButton one-by-one", cx);
+    wait_for("candidate-1", cx);
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+
+    world.is_slow.store(true, Ordering::Relaxed);
+    cx.simulate_keystrokes("2");
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+    assert!(!matches!(route(&workspace, cx), Route::Match(..)));
+    world.is_slow.store(false, Ordering::Relaxed);
+    assert!(app.finish(Duration::from_secs(10)));
+    let movie = cx.foreground_executor.block_test(app.movie(id)).unwrap().unwrap();
+    if movie.metadata.ids.is_empty() { "no match".to_owned() } else { movie.metadata.title }
+}
+
+#[gpui_kit::test]
+fn an_undo_counts_although_the_page_closes_while_the_choice_is_saved(cx: &mut TestAppContext) {
+    assert_eq!(stored_after("z escape", cx), "no match");
+}
+
+#[gpui_kit::test]
+fn the_last_choice_wins_although_the_page_closes_while_the_first_is_saved(cx: &mut TestAppContext) {
+    assert_eq!(stored_after("z 1 escape", cx), "Salt Road");
+}
+
+#[gpui_kit::test]
+fn the_end_of_the_session_waits_for_the_last_choice(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, world, cx) = matching_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let id = movie_named(library, "Salt Road", cx);
+    let items = [ItemRef::Movie(id), ItemRef::Movie(movie_named(library, "Tin Moon", cx))];
+    go(&workspace, Route::Match(library, Some(items.into())), cx);
+    wait_for("PushButton one-by-one", cx);
+    click("PushButton one-by-one", cx);
+    wait_for("candidate-1", cx);
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+    world.is_slow.store(true, Ordering::Relaxed);
+    cx.simulate_keystrokes("2");
+    let answer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        world.is_slow.store(false, Ordering::Relaxed);
+    });
+    cx.app.borrow_mut().shutdown();
+    let movie = cx.foreground_executor.block_test(app.movie(id)).unwrap().unwrap();
+    assert_eq!(movie.metadata.title, "Salt Road Again");
+    answer.join().unwrap();
 }

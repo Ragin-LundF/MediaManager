@@ -1,6 +1,6 @@
 //! Files of all items, and what scan, probe and thumbnails need to know about them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use mm_domain::files::{KnownFile, MediaFile};
@@ -77,6 +77,41 @@ impl Store {
             let files = statement
                 .query_map(params![library.0, VIDEO], |row| Ok((MediaFileId(row.get("id")?), absolute_path(row)?)))?;
             Ok(files.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// Videos that belong to no item, with their absolute paths, sorted by root and path.
+    pub fn unassigned_videos(&self, library: LibraryId) -> Result<Vec<PathBuf>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT r.path AS root, v.path
+                 FROM library_roots r JOIN unassigned_videos v ON v.root_id = r.id
+                 WHERE r.library_id = ?1
+                 ORDER BY r.id, v.path",
+            )?;
+            let videos = statement.query_map([library.0], absolute_path)?;
+            Ok(videos.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// Replaces those of one root; the paths are relative to it. `true` when others were stored before.
+    pub fn set_unassigned_videos(&self, root: RootId, videos: &BTreeSet<PathBuf>) -> Result<bool> {
+        self.write(|tx| {
+            let stored: BTreeSet<String> = tx
+                .prepare_cached("SELECT path FROM unassigned_videos WHERE root_id = ?1")?
+                .query_map([root.0], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            // Only for people to read, so a name that is no Unicode does not stop the scan.
+            let videos: BTreeSet<String> = videos.iter().map(|video| video.to_string_lossy().into_owned()).collect();
+            if stored == videos {
+                return Ok(false);
+            }
+            tx.execute("DELETE FROM unassigned_videos WHERE root_id = ?1", [root.0])?;
+            let mut statement = tx.prepare_cached("INSERT INTO unassigned_videos (root_id, path) VALUES (?1, ?2)")?;
+            for video in &videos {
+                statement.execute(params![root.0, video])?;
+            }
+            Ok(true)
         })
     }
 

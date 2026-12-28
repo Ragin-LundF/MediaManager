@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 
 use super::word_list::WordList;
+use crate::app::backend::Backend;
 use crate::app::i18n::t;
 use crate::ui::settings::edits::{change_settings, settings};
 use crate::ui::settings::row::{SettingRow, section};
@@ -51,6 +52,7 @@ impl Render for SystemPane {
             .child(ffprobe(cx))
             .child(section(t("settings.about"), cx))
             .child(SettingRow::new("settings.deleted_files").detail(t("settings.deleted_files_detail")))
+            .child(log(cx))
             .child(SettingRow::new("settings.version").control(env!("CARGO_PKG_VERSION")))
     }
 }
@@ -75,6 +77,18 @@ fn ffprobe(cx: &App) -> SettingRow {
         None => t("settings.ffprobe_detail").to_owned(),
     };
     SettingRow::new("settings.ffprobe").detail(detail).control(div().flex().gap(px(8.)).children(reset).child(choose))
+}
+
+fn log(cx: &App) -> SettingRow {
+    let file = Backend::log_file(cx);
+    let show = PushButton::new("show-log", t("settings.show_log"))
+        .hint(file.is_none().then(|| t("command.demo")))
+        .on_click(move |_, _, cx| {
+            if let Some(file) = &file {
+                cx.reveal_path(file);
+            }
+        });
+    SettingRow::new("settings.log").detail(t("settings.log_detail")).control(show)
 }
 
 fn choose_ffprobe(cx: &mut App) {

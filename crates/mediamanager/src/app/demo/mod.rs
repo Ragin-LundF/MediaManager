@@ -81,6 +81,7 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
                 data.set_shelf(library, Shelf::new(rows));
                 data.set_trouble(library, Some(missing));
             }
+            Some("unassigned") => data.set_shelf(library, Shelf::new(rows).with_unassigned(unassigned())),
             _ => data.set_shelf(library, Shelf::new(rows)),
         }
     }
@@ -90,6 +91,11 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     Looks::note_scan(MOVIES, Timestamp(now), cx);
     Looks::note_scan(DOCUMENTARIES, Timestamp(now - 3 * 86_400), cx);
     cx.set_global(scrape::State(state.map(str::to_owned)));
+}
+
+fn unassigned() -> Vec<PathBuf> {
+    let names = ["Night Ferry making of.mkv", "Interview.mp4", "Lighthouse Keepers deleted scenes.mkv"];
+    names.into_iter().map(|name| PathBuf::from("/Volumes/Archive/Movies/Extras").join(name)).collect()
 }
 
 #[cfg(test)]
@@ -124,14 +130,16 @@ fn libraries(german: bool) -> Vec<Library> {
     ]
 }
 
-/// What went wrong in the failed job.
+/// What went wrong in a job.
 pub fn job_errors(id: JobId) -> Vec<ItemError> {
     let error = |index, label: &str, code| ItemError {
         item: Some(ItemRef::Show(ShowId(titles::item_id(KIDS, index)))),
         label: label.to_owned(),
         code,
     };
-    if id != JobId(3) {
+    if id == JobId(5) {
+        return vec![error(3, "Paper Boats", ErrorCode::InvalidData)];
+    } else if id != JobId(3) {
         return Vec::new();
     }
     vec![
@@ -151,5 +159,6 @@ fn jobs() -> Vec<Job> {
         job(2, JobKind::Artwork, JobState::Queued, 0, 112, 0, MOVIES),
         job(3, JobKind::Scrape, JobState::Failed, 12, 86, 3, KIDS),
         job(4, JobKind::Rename, JobState::Done, 41, 41, 0, MOVIES),
+        job(5, JobKind::Nfo, JobState::Done, 86, 86, 1, KIDS),
     ]
 }

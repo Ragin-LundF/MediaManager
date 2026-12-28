@@ -1,7 +1,9 @@
 //! Finding out which title a file is. Demo mode answers with invented titles and stores nothing.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use async_channel::Receiver;
 use gpui_kit::{App, AppContext as _, Task};
 use mm_app::{Error, Result, ScrapeOptions, SearchQuery};
 use mm_domain::files::{FileRole, MediaFile};
@@ -31,25 +33,78 @@ pub fn search(library: LibraryId, query: SearchQuery, cx: &App) -> Task<Result<V
     }
 }
 
-/// Makes `item` this title. Gives the files that could not be written. The work goes on when the task is dropped.
-pub fn apply_match(item: ItemRef, id: ExternalId, options: ScrapeOptions, cx: &App) -> Task<Result<Vec<ItemError>>> {
-    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
-    let applied = app.apply_match(item, id, options);
-    cx.background_spawn(applied)
+/// What the user decided about a title.
+#[derive(Debug, Clone)]
+pub enum Decision {
+    /// It is this one.
+    Match(ExternalId, ScrapeOptions),
+    /// It is no movie or series: nobody asks for its name again.
+    Hide,
+    /// Nothing, or not any more.
+    Open,
 }
 
-/// Takes back the last [`apply_match`]. Gives the files that could not be written.
-pub fn undo_match(item: ItemRef, cx: &App) -> Task<Result<Vec<ItemError>>> {
-    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
-    let undone = app.undo_match(item);
-    cx.background_spawn(undone)
+/// A decision that was stored, or is just being stored.
+#[derive(Debug, Clone)]
+pub struct Stored {
+    decision: Decision,
+    /// Tells once whether it worked.
+    worked: Receiver<bool>,
 }
 
-/// A hidden title is no movie or series: nobody asks for its name again.
-pub fn set_hidden(item: ItemRef, hidden: bool, cx: &App) -> Task<Result<Vec<ItemError>>> {
-    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
-    let done = app.set_hidden(vec![item], hidden);
-    cx.background_spawn(async move { done.await.map(|()| Vec::new()) })
+impl Stored {
+    /// `false` once a newer decision waits for this one or took it back.
+    pub fn is_last(&self) -> bool {
+        self.worked.receiver_count() == 1 && !self.worked.is_empty()
+    }
+}
+
+/// Waits for `before`, takes it back, and stores `decision`. The steps never overtake each other and go on when the task
+/// is dropped or the app is about to quit. Gives the files that could not be written.
+pub fn decide(
+    item: ItemRef,
+    before: Option<Stored>,
+    decision: Decision,
+    cx: &App,
+) -> (Stored, Task<Result<Vec<ItemError>>>) {
+    let (sender, worked) = async_channel::bounded(1);
+    let stored = Stored { decision: decision.clone(), worked };
+    let Some(app) = Backend::app(cx) else {
+        let _ = sender.try_send(true);
+        return (stored, Task::ready(Ok(Vec::new())));
+    };
+    let calls = Arc::clone(&app);
+    let done = app.together(async move {
+        let result = replace(&calls, item, before, decision).await;
+        let _ = sender.try_send(result.is_ok());
+        result
+    });
+    (stored, cx.background_spawn(done))
+}
+
+async fn replace(
+    app: &mm_app::App,
+    item: ItemRef,
+    before: Option<Stored>,
+    decision: Decision,
+) -> Result<Vec<ItemError>> {
+    let mut undone = Vec::new();
+    if let Some(Stored { decision, worked }) = before
+        && worked.recv().await == Ok(true)
+    {
+        match decision {
+            Decision::Match(..) => undone = app.undo_match(item).await?,
+            Decision::Hide => app.set_hidden(vec![item], false).await?,
+            Decision::Open => {}
+        }
+    }
+    let mut problems = match decision {
+        Decision::Match(id, options) => app.apply_match(item, id, options).await?,
+        Decision::Hide => app.set_hidden(vec![item], true).await.map(|()| Vec::new())?,
+        Decision::Open => Vec::new(),
+    };
+    problems.append(&mut undone);
+    Ok(problems)
 }
 
 /// What helps to recognise a title: where it is, and a video to look at.

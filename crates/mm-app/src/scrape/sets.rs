@@ -1,4 +1,4 @@
-use mm_domain::ids::MovieSetId;
+use mm_domain::jobs::ErrorCode;
 use mm_domain::locks::LockableField;
 use mm_domain::movies::MovieSet;
 use mm_domain::scraped::ScrapedMovieSet;
@@ -31,20 +31,34 @@ pub async fn find(
     }
 }
 
+/// Takes over what the provider said, like [`super::movies::apply`].
 pub fn apply(
     core: &Core,
-    id: MovieSetId,
+    asked: &MovieSet,
     scraped: ScrapedMovieSet,
     options: &ScrapeOptions,
-) -> mm_store::Result<Option<Applied>> {
+    is_picked: bool,
+) -> mm_store::Result<Result<Applied, ErrorCode>> {
     let _changes = core.change_items();
-    let Some(mut set) = sets::find(&core.store, id)? else { return Ok(None) };
+    let Some(mut set) = sets::find(&core.store, asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
+    let is_other = || (&set.name, &set.ids, &set.locked) != (&asked.name, &asked.ids, &asked.locked);
+    if set.locked.all || !is_picked && is_other() {
+        return Ok(Err(ErrorCode::ChangedMeanwhile));
+    }
     let locks = options.locks(&set.locked);
     let is_free = |is_empty: bool| is_empty || !options.only_empty;
-    if is_free(set.name.is_empty()) && !locks.contains(LockableField::Title) && !scraped.name.trim().is_empty() {
+    if is_free(set.name.is_empty())
+        && set.name == asked.name
+        && !locks.contains(LockableField::Title)
+        && !scraped.name.trim().is_empty()
+    {
         set.name = scraped.name;
     }
-    if is_free(set.plot.is_none()) && !locks.contains(LockableField::Plot) && scraped.plot.is_some() {
+    if is_free(set.plot.is_none())
+        && set.plot == asked.plot
+        && !locks.contains(LockableField::Plot)
+        && scraped.plot.is_some()
+    {
         set.plot = scraped.plot;
     }
     if is_free(set.ids.is_empty()) && !scraped.ids.is_empty() {
@@ -53,5 +67,5 @@ pub fn apply(
     let artwork = scraped.artwork;
     let (set, problems) = sets::store(core, set)?;
     let orders = if options.artwork { artwork::for_set(core, &set, &artwork, None)? } else { Vec::new() };
-    Ok(Some(Applied { problems, orders }))
+    Ok(Ok(Applied { problems, orders }))
 }

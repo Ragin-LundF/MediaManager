@@ -15,3 +15,4 @@ First version.
 - Editing of movies, sets, series, seasons and episodes, also of several titles at once, with locked fields.
 - Renaming by templates with preview, history and undo.
 - Posters, spines and table with search and filters; five themes, light and dark; German and English; command palette.
+- A list of the videos that the scan could not give to a title, and a log file (Settings, System).

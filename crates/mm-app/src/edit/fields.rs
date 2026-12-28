@@ -1,5 +1,7 @@
 //! Which lock protects which field.
 
+use std::collections::BTreeSet;
+
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::movies::MovieMetadata;
 use mm_domain::tv::{EpisodeMetadata, SeasonMetadata, ShowMetadata};
@@ -7,6 +9,12 @@ use mm_domain::tv::{EpisodeMetadata, SeasonMetadata, ShowMetadata};
 pub trait Fields: Sized + Default {
     /// Takes over what is different between `before` and `after`.
     fn take_changes(&mut self, before: &Self, after: &Self);
+
+    /// The locks of the fields that are different from `before`.
+    fn changed_since(&self, before: &Self) -> BTreeSet<LockableField>;
+
+    /// Gives every field that is still as in `after` its value of `before`.
+    fn put_back(&mut self, before: Self, after: &Self);
 
     /// Forgets everything but the tags and what is locked: it is about another title.
     fn forget(&mut self, locked: &LockedFields);
@@ -23,6 +31,20 @@ macro_rules! fields {
                 let Self { $($field),+ } = after;
                 $(if before.$field != *$field {
                     self.$field = $field.clone();
+                })+
+            }
+
+            fn changed_since(&self, before: &Self) -> BTreeSet<LockableField> {
+                let mut changed = BTreeSet::new();
+                $(if self.$field != before.$field {
+                    changed.insert(LockableField::$lock);
+                })+
+                changed
+            }
+
+            fn put_back(&mut self, before: Self, after: &Self) {
+                $(if self.$field == after.$field {
+                    self.$field = before.$field;
                 })+
             }
 

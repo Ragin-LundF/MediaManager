@@ -5,13 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Action, AnyWindowHandle, App, Context, Task, WeakEntity, Window};
-use mm_app::ScrapeOptions;
-use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ItemError;
 
 use super::page::MatchPage;
 use super::queue::{Entry, Fate};
-use crate::app::backend::{self, code_text, error_text};
+use crate::app::backend::{self, Decision, Stored, code_text, error_text};
 use crate::app::i18n::{t, tr};
 use crate::ui::widgets::{toast, toast_anywhere, undo_anywhere};
 
@@ -22,8 +20,8 @@ const PATIENCE: Duration = Duration::from_secs(8);
 pub(super) struct Saving {
     /// Decided, but nothing has happened yet.
     held: Option<(usize, Task<()>)>,
-    /// What the library knows of, to take it back.
-    stored: HashMap<usize, Fate>,
+    /// What was saved last, to take it back.
+    stored: HashMap<usize, Stored>,
     /// Being saved.
     busy: HashSet<usize>,
     /// Decided anew while the decision before was being saved: one after the other, so the last one wins.
@@ -91,17 +89,13 @@ impl MatchPage {
     /// Makes the library match the decision. For an open file that means to take back what was stored.
     pub(super) fn save(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.saving.busy.insert(index) {
-            let stored = self.saving.stored.remove(&index);
-            start(index, self.queue.entry(index), stored, &self.options, cx.weak_entity(), cx);
+            self.start(index, cx.weak_entity(), cx);
         } else {
             self.saving.again.insert(index);
         }
     }
 
-    fn saved(&mut self, index: usize, fate: Fate, result: mm_app::Result<Vec<ItemError>>, cx: &mut Context<Self>) {
-        if result.is_ok() && matches!(fate, Fate::Taken(_) | Fate::Dismissed) {
-            self.saving.stored.insert(index, fate);
-        }
+    fn saved(&mut self, index: usize, result: mm_app::Result<Vec<ItemError>>, cx: &mut Context<Self>) {
         self.saving.busy.remove(&index);
         let is_outdated = self.saving.again.remove(&index);
         let entry = self.queue.entry(index);
@@ -155,77 +149,55 @@ impl MatchPage {
         });
     }
 
-    /// The page is gone: what was held back is saved without it.
+    /// The page is gone: what was held back is saved without it, after what is being saved.
     pub(super) fn let_go(&mut self, cx: &mut App) {
         let held = self.saving.held.take().map(|(index, _)| index);
-        for index in held.into_iter().chain(self.saving.again.drain()) {
-            let stored = self.saving.stored.remove(&index);
-            start(index, self.queue.entry(index), stored, &self.options, WeakEntity::new_invalid(), cx);
+        let mut open = std::mem::take(&mut self.saving.again);
+        open.extend(held);
+        for index in open {
+            self.start(index, WeakEntity::new_invalid(), cx);
         }
     }
-}
 
-/// Takes back what is `stored`, then stores the decision.
-fn start(
-    index: usize,
-    entry: &Entry,
-    stored: Option<Fate>,
-    options: &ScrapeOptions,
-    page: WeakEntity<MatchPage>,
-    cx: &mut App,
-) {
-    let item = entry.title.item();
-    let (fate, options) = (entry.fate.clone(), options.clone());
-    let store = move |cx: &mut App| match fate {
-        Fate::Taken(result) => backend::apply_match(item, result.id, options, cx),
-        Fate::Dismissed => backend::set_hidden(item, true, cx),
-        Fate::Open | Fate::Skipped | Fate::Matched => Task::ready(Ok(Vec::new())),
-    };
-    let work = match stored {
-        Some(stored) => {
-            let undone = take_back(item, &stored, cx);
-            cx.spawn(async move |cx| {
-                let problems = undone.await?;
-                let mut more = cx.update(store).await?;
-                more.extend(problems);
-                Ok(more)
-            })
-        }
-        None => store(cx),
-    };
-    let entry = Entry { title: entry.title.clone(), fate: entry.fate.clone(), problem: None, was_unknown: true };
-    cx.spawn(async move |cx| {
-        let result = work.await;
-        cx.update(|cx| match page.upgrade() {
-            Some(page) => page.update(cx, |page, cx| page.saved(index, entry.fate, result, cx)),
-            None => match result {
-                Err(error) => toast_anywhere(failure(&entry, &error_text(&error)), cx),
-                Ok(problems) if problems.is_empty() => offer_undo(&entry, cx),
-                result => report_files(&entry, result, cx),
-            },
-        });
-    })
-    .detach();
-}
-
-fn take_back(item: ItemRef, stored: &Fate, cx: &App) -> Task<mm_app::Result<Vec<ItemError>>> {
-    match stored {
-        Fate::Taken(_) => backend::undo_match(item, cx),
-        Fate::Dismissed => backend::set_hidden(item, false, cx),
-        Fate::Open | Fate::Skipped | Fate::Matched => Task::ready(Ok(Vec::new())),
+    /// Takes back what was stored, then stores the decision.
+    fn start(&mut self, index: usize, page: WeakEntity<Self>, cx: &mut App) {
+        let Entry { title, fate, .. } = self.queue.entry(index);
+        let entry = Entry { title: title.clone(), fate: fate.clone(), problem: None, was_unknown: true };
+        let decision = match fate {
+            Fate::Taken(result) => Decision::Match(result.id.clone(), self.options.clone()),
+            Fate::Dismissed => Decision::Hide,
+            Fate::Open | Fate::Skipped | Fate::Matched => Decision::Open,
+        };
+        let before = self.saving.stored.remove(&index);
+        let (stored, work) = backend::decide(title.item(), before, decision, cx);
+        self.saving.stored.insert(index, stored.clone());
+        cx.spawn(async move |cx| {
+            let result = work.await;
+            cx.update(|cx| match page.upgrade() {
+                Some(page) => page.update(cx, |page, cx| page.saved(index, result, cx)),
+                // The decision after it has the last word.
+                None if result.is_ok() && !stored.is_last() => {}
+                None => match result {
+                    Err(error) => toast_anywhere(failure(&entry, &error_text(&error)), cx),
+                    Ok(problems) if problems.is_empty() => offer_undo(&entry, stored, cx),
+                    result => report_files(&entry, result, cx),
+                },
+            });
+        })
+        .detach();
     }
 }
 
 /// The page is gone, so its Undo is as well.
-fn offer_undo(entry: &Entry, cx: &mut App) {
+fn offer_undo(entry: &Entry, stored: Stored, cx: &mut App) {
     let text = match &entry.fate {
         Fate::Taken(result) => tr("match.taken", &[("name", &result.title)]),
         Fate::Dismissed => tr("match.dismissed", &[("name", &entry.title.name())]),
         Fate::Open | Fate::Skipped | Fate::Matched => return,
     };
-    let (title, fate) = (entry.title.clone(), entry.fate.clone());
+    let title = entry.title.clone();
     let undo = move |_: &mut Window, cx: &mut App| {
-        let undone = take_back(title.item(), &fate, cx);
+        let (_, undone) = backend::decide(title.item(), Some(stored.clone()), Decision::Open, cx);
         let name = title.name().to_owned();
         cx.spawn(async move |cx| {
             if let Err(error) = undone.await {

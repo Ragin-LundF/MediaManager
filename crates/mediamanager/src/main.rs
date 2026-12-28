@@ -24,10 +24,10 @@ use app::route::Route;
 use ui::shell::window::{DEFAULT_SIZE, open_main_window};
 
 fn main() {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("MEDIAMANAGER_LOG").unwrap_or_else(|_| "warn".into());
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    let demo = Link::from_env();
+    app::log::start(demo.is_none().then(backend::data_folder));
 
-    gpui_kit::application().with_assets(assets::Assets).run(|cx| {
+    gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -35,7 +35,7 @@ fn main() {
             }
         })
         .detach();
-        if let Some(link) = Link::from_env() {
+        if let Some(link) = demo {
             show_demo(link, cx);
             return;
         }

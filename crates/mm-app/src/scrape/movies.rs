@@ -1,26 +1,36 @@
-use mm_domain::ids::{ItemRef, MovieId};
+use mm_domain::ids::ItemRef;
+use mm_domain::jobs::ErrorCode;
 use mm_domain::locks::LockableField;
+use mm_domain::movies::Movie;
 use mm_domain::scraped::ScrapedMovie;
 
-use super::{Applied, ScrapeOptions, identify, is_other_title};
+use super::meanwhile::is_other_movie;
+use super::{Applied, ScrapeOptions, Title, identify, is_other_title};
 use crate::app::Core;
 use crate::artwork;
+use crate::edit::Fields;
 use crate::items::Scope;
 use crate::nfo::{NfoMode, save_movie};
 use crate::sets::Sets;
 
-/// Takes over what the provider said. `is_picked`: the user chose this title, so a locked id does not keep the old one.
+/// Takes over what the provider said. `asked` is the movie as it was when the provider was asked: what the user changed
+/// since stays. `is_picked`: the user chose this title, so a locked id does not keep the old one.
 pub fn apply(
     core: &Core,
     scope: &Scope,
-    id: MovieId,
+    asked: &Movie,
     scraped: ScrapedMovie,
     options: &ScrapeOptions,
     is_picked: bool,
-) -> mm_store::Result<Option<Applied>> {
+) -> mm_store::Result<Result<Applied, ErrorCode>> {
     let _changes = core.change_items();
-    let Some(mut movie) = core.store.movie(id)? else { return Ok(None) };
+    let Some(mut movie) = core.store.movie(asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
+    if movie.locked.all || !is_picked && is_other_movie(asked, &movie) {
+        return Ok(Err(ErrorCode::ChangedMeanwhile));
+    }
+    let before = is_picked.then(|| movie.clone());
     let mut locks = options.locks(&movie.locked);
+    locks.fields.extend(movie.metadata.changed_since(&asked.metadata));
     if is_picked {
         locks.fields.remove(&LockableField::ExternalIds);
     }
@@ -32,8 +42,11 @@ pub fn apply(
     let orders =
         if options.artwork { artwork::for_movie(scope, &movie, &scraped.artwork, None, replaces) } else { Vec::new() };
     let problems = save_movie(core, scope, movie, NfoMode::Auto)?;
-    let item = ItemRef::Movie(id);
+    let item = ItemRef::Movie(asked.id);
+    if let Some(before) = before {
+        core.matches.remember(core, item, Title::Movie(Box::new(before)))?;
+    }
     identify::set_review(core, item, false)?;
     core.suggestions.forget(item);
-    Ok(Some(Applied { problems, orders }))
+    Ok(Ok(Applied { problems, orders }))
 }

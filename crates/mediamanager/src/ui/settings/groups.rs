@@ -106,6 +106,7 @@ impl Group {
                 plain("settings.bad_words"),
                 ("settings.ffprobe", "settings.words_ffprobe"),
                 plain("settings.deleted_files"),
+                ("settings.log", "settings.words_log"),
                 plain("settings.version"),
             ],
         }

@@ -19,7 +19,7 @@ RustRover has run configurations for this, demo mode, a test library, the checks
 |---|---|
 | `MEDIAMANAGER_DATA=<folder>` | Another folder for the database, thumbnails and settings. Use it for every try-out. |
 | `MEDIAMANAGER_DEMO=lib/movies` | Demo mode: invented titles, nothing is read or written. `app/demo/link.rs` lists what a link can say. |
-| `MEDIAMANAGER_LOG=debug` | More of the log, on the standard error output. |
+| `MEDIAMANAGER_LOG=debug` | More of the log. It goes to the standard error output and to `mediamanager.log` in the data folder. |
 
 A library with real, tiny videos to try everything on, in a new folder (needs `ffmpeg`; sizes are movies, series and
 episodes):

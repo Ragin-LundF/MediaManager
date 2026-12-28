@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -25,6 +26,8 @@ use crate::ui::shell::Workspace;
 pub struct World {
     /// Searching works, but nothing can be fetched.
     pub is_broken: Arc<AtomicBool>,
+    /// Fetching takes until this is `false` again.
+    pub is_slow: Arc<AtomicBool>,
 }
 
 /// A library of movies that nobody has matched yet, and the source for them.
@@ -121,6 +124,9 @@ impl MovieProvider for World {
     async fn movie(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<ScrapedMovie, ProviderError> {
         if self.is_broken.load(Ordering::Relaxed) {
             return Err(ProviderError::Offline);
+        }
+        while self.is_slow.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
         }
         let metadata = MovieMetadata { title: id.value.clone(), ids: vec![id.clone()], ..MovieMetadata::default() };
         Ok(ScrapedMovie { metadata, artwork: self.movie_artwork(id, locale).await? })

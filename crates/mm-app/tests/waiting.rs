@@ -12,6 +12,7 @@ use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, JobState};
 use mm_domain::library::LibraryKind;
+use mm_domain::locks::LockableField;
 use mm_domain::metadata::Provider;
 
 /// The images of a scrape of "Heat" wait.
@@ -93,4 +94,45 @@ fn ending_the_app_waits_for_the_item_in_work_only() {
     assert_ne!(fixture.end_of(write), JobState::Failed);
     let late = fixture.app.start_scan(library);
     assert_eq!(fixture.end_of(late), JobState::Cancelled);
+}
+
+#[test]
+fn another_try_keeps_the_options_of_the_first_one() {
+    let nfo = "<movie><title>Heat</title><year>1995</year><plot>Imported</plot></movie>";
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video"), ("Heat (1995)/Heat.nfo", nfo)]);
+    let mut found = movie("949", "Heat", 1995);
+    (found.metadata.tagline, found.metadata.runtime_minutes) = (Some("Theirs".to_owned()), Some(170));
+    fixture.world.add_movie(found);
+    let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
+    fixture.world.go_offline(3);
+    let skipped = [LockableField::Tagline].into();
+    let options = ScrapeOptions { skipped, only_empty: true, artwork: false };
+    let job = fixture.app.start_scrape(library, vec![item], options);
+    assert_eq!(fixture.finish(job), [("Heat".to_owned(), ErrorCode::Network)]);
+
+    assert_eq!(fixture.finish(fixture.app.retry_job(job).unwrap()), []);
+
+    let metadata = fixture.movie(library, "Heat").metadata;
+    assert_eq!(
+        (metadata.plot.as_deref(), metadata.tagline, metadata.runtime_minutes),
+        (Some("Imported"), None, Some(170))
+    );
+    assert_eq!(fixture.world.downloads().len(), 0);
+}
+
+#[test]
+fn another_try_for_artwork_gets_the_same_kinds() {
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
+    fixture.world.add_movie(movie("949", "Heat", 1995));
+    let items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+    let job = fixture.app.start_artwork(library, items, Some(vec![ArtworkKind::Fanart]));
+    assert_eq!(fixture.finish(job).len(), 2);
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
+    fixture.finish(fixture.app.start_scrape(library, vec![item], options));
+
+    assert_eq!(fixture.finish(fixture.app.retry_job(job).unwrap()).len(), 1);
+
+    let files = fixture.files("Movies/Heat (1995)");
+    assert!(files.contains(&"fanart.jpg".to_owned()) && !files.contains(&"poster.jpg".to_owned()), "{files:?}");
 }

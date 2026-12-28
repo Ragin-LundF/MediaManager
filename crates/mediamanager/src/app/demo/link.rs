@@ -19,7 +19,7 @@ pub struct Link {
     pub appearance: AppearanceSettings,
     pub layout: Layout,
     pub sort: Field,
-    /// `loading`, `empty`, `error` or `offline`, for the movies; `none`, `key`, `offline` or `limit` for matching and
+    /// `loading`, `empty`, `error`, `offline` or `unassigned`, for the movies; `none`, `key`, `offline` or `limit` for matching and
     /// artwork.
     pub state: Option<String>,
     pub cover_width: Option<f32>,

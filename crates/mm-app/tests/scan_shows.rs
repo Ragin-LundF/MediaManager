@@ -154,3 +154,19 @@ fn an_episode_moved_to_another_show_keeps_its_data() {
     assert!(after.show_id != show && after.user.watched);
     assert_eq!(store.episodes(show).unwrap().len(), 1);
 }
+
+#[test]
+fn a_video_without_a_show_is_remembered_until_it_has_one() {
+    let (fixture, library) = scanned(&[("Dark.S01E01.mkv", "first")]);
+    assert_eq!(wait(fixture.app.shows(Some(library))).unwrap(), []);
+    let unassigned = |fixture: &Fixture| wait(fixture.app.unassigned_videos(library)).unwrap();
+    let fixture = fixture.reopen();
+    let videos = unassigned(&fixture);
+    assert!(videos.len() == 1 && videos[0].ends_with("Series/Dark.S01E01.mkv"), "{videos:?}");
+
+    fs::create_dir(fixture.path("Series/Dark")).unwrap();
+    fs::rename(fixture.path("Series/Dark.S01E01.mkv"), fixture.path("Series/Dark/Dark.S01E01.mkv")).unwrap();
+    fixture.scan(library);
+    assert_eq!(unassigned(&fixture).len(), 0);
+    assert_eq!(wait(fixture.app.shows(Some(library))).unwrap().len(), 1);
+}

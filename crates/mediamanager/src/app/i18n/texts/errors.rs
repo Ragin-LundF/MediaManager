@@ -43,6 +43,11 @@ pub const TEXTS: &[Text] = &[
         "Es hat sich seit der Vorschau geändert. Bitte neu ansehen.",
     ),
     (
+        "error.changed_meanwhile",
+        "You changed this title while its data was on the way. It stays as you left it.",
+        "Du hast den Titel geändert, während seine Daten unterwegs waren. Er bleibt, wie du ihn hast.",
+    ),
+    (
         "error.others_left",
         "Files that do not belong to the title stayed there.",
         "Dateien, die nicht zum Titel gehören, sind dort geblieben.",

@@ -10,6 +10,7 @@ use tokio::runtime::Handle;
 use super::{JobContext, JobStatus, Stop};
 use crate::AppEvent;
 use crate::events::Events;
+use crate::retry::Task;
 
 /// Jobs of one kind that run at once, over all libraries.
 const RUNNING_PER_KIND: usize = 2;
@@ -41,6 +42,8 @@ struct Job {
     cancel: Arc<AtomicBool>,
     /// `None` once it runs.
     work: Option<Work>,
+    /// For another try.
+    task: Option<Task>,
 }
 
 impl JobQueue {
@@ -83,6 +86,20 @@ impl JobQueue {
 
     pub fn errors(&self, id: JobId) -> Vec<ItemError> {
         self.lock().find(id).map_or_default(|job| job.errors.clone())
+    }
+
+    /// Remembers what the job does, for [`Self::task`].
+    pub fn keep_task(&self, id: JobId, task: Task) {
+        if let Some(job) = self.lock().find(id) {
+            job.task = Some(task);
+        }
+    }
+
+    /// What an ended job did, and its errors.
+    pub fn task(&self, id: JobId) -> Option<(Task, Vec<ItemError>)> {
+        let mut state = self.lock();
+        let job = state.find(id).filter(|job| !is_active(job))?;
+        Some((job.task.clone()?, job.errors.clone()))
     }
 
     pub fn cancel(&self, id: JobId) {
@@ -160,7 +177,7 @@ impl JobQueue {
         let status = JobStatus { progress, library };
         self.0.events.send(AppEvent::Job(status.clone()));
         let work = (!state.is_closed).then_some(work);
-        state.jobs.push(Job { status, errors: Vec::new(), cancel: Arc::default(), work });
+        state.jobs.push(Job { status, errors: Vec::new(), cancel: Arc::default(), work, task: None });
         id
     }
 
@@ -196,6 +213,9 @@ impl JobQueue {
         };
         context.finish(end);
         let mut state = self.lock();
+        if let Some(job) = state.find(context.id()).filter(|job| end == JobState::Done && job.errors.is_empty()) {
+            job.task = None;
+        }
         state.forget_old();
         self.run_next(&mut state);
     }

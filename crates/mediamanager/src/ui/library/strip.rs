@@ -5,7 +5,10 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
+};
 use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
@@ -32,12 +35,26 @@ impl LibraryView {
         let counts: Vec<(Gap, usize)> = gaps_of(library.kind).iter().map(|gap| (*gap, count(*gap))).collect();
 
         let total = data.shelf(self.library).map_or(0, Shelf::count);
-        let all = gap_label("gap-all", total, t("gap.all"), self.filter.gap.is_none(), !wide, cx)
-            .on_click(cx.listener(|view, _, _, cx| view.filter_by(None, cx)));
+        let all = gap_label(
+            "gap-all",
+            total,
+            t("gap.all"),
+            self.filter.gap.is_none() && !self.lists_unassigned(cx),
+            !wide,
+            cx,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.filter_by(None, cx)));
+        let lists_unassigned = self.lists_unassigned(cx);
+        let unassigned = self.unassigned(cx).len();
+        let unassigned = (unassigned > 0).then(|| {
+            gap_label("gap-unassigned", unassigned, t("gap.unassigned"), lists_unassigned, !wide, cx)
+                .debug_selector(|| "gap-unassigned".into())
+                .on_click(cx.listener(move |view, _, _, cx| view.show_unassigned(!lists_unassigned, cx)))
+        });
         let labels: Vec<_> = counts
             .into_iter()
             .map(|(gap, count)| {
-                let active = self.filter.gap == Some(gap);
+                let active = self.filter.gap == Some(gap) && !lists_unassigned;
                 let next = (!active).then_some(gap);
                 gap_label(SharedString::from(format!("gap-{gap:?}")), count, gap_text(gap), active, !wide, cx)
                     .on_click(cx.listener(move |view, _, _, cx| view.filter_by(next, cx)))
@@ -53,8 +70,18 @@ impl LibraryView {
             .gap(px(5.))
             .px(px(16.))
             .bg(theme.colors.bg)
-            .child(all)
-            .children(labels)
+            .child(
+                // A narrow window has no room for all of them.
+                div()
+                    .id("gaps")
+                    .flex()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .overflow_x_scroll()
+                    .child(all)
+                    .children(unassigned)
+                    .children(labels),
+            )
             .child(filter)
             .child(div().flex_1())
             .child(self.sort_menu(wide, cx))

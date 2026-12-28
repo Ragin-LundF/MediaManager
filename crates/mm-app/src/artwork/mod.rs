@@ -21,6 +21,7 @@ use rayon::prelude::*;
 use crate::app::Core;
 use crate::items::{Picked, Scope, label_of, problem, targets, videos};
 use crate::jobs::{Connection, JobContext, Stop};
+use crate::retry::{self, Task};
 use crate::scrape::{find_episode, is_other_title};
 use crate::series::Series;
 use crate::sets::{self, SetFolder};
@@ -141,35 +142,62 @@ impl App {
     /// Downloads the best images for items that lack them: of `kinds`, or of those the profile wants. A show includes
     /// its seasons and episodes. Items with locked artwork are left alone.
     pub fn start_artwork(&self, library: LibraryId, items: Vec<ItemRef>, kinds: Option<Vec<ArtworkKind>>) -> JobId {
-        let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::Artwork, Some(library), move |job| {
-            let scope = Scope::load(&core.store, library)?;
-            let targets = targets(&core.store, &items)?;
-            let connection = Connection::new(job);
-            in_parallel(&targets, job, |target| {
-                let label = label_of(&core.store, target.item());
-                let work = || match fetch::orders(&core, &scope, target, kinds.as_deref(), &connection)? {
-                    Ok(orders) => orders.iter().try_for_each(|order| download(&core, library, order, job)),
-                    Err(reason) => {
-                        job.report(problem(target.item(), &label, reason));
-                        Ok(())
-                    }
-                };
-                job.guard(&label, work).transpose()?;
-                job.advance(|| label);
-                Ok(())
-            })
-        })
+        start(&self.core, library, items, kinds, None)
     }
 }
 
-/// Starts the download of what a scrape found, if there is any.
-pub(crate) fn start_orders(core: &Arc<Core>, library: LibraryId, orders: Vec<Order>) {
-    if orders.is_empty() {
-        return;
-    }
+/// `failed`: only those of `items` that had problems.
+pub(crate) fn start(
+    core: &Arc<Core>,
+    library: LibraryId,
+    items: Vec<ItemRef>,
+    kinds: Option<Vec<ArtworkKind>>,
+    failed: Option<Vec<ItemRef>>,
+) -> JobId {
+    let task = Task::Artwork(library, items.clone(), kinds.clone());
     let shared = Arc::clone(core);
-    core.jobs.start(JobKind::Artwork, Some(library), move |job| {
+    let id = core.jobs.start(JobKind::Artwork, Some(library), move |job| {
+        let core = &shared;
+        let scope = Scope::load(&core.store, library)?;
+        let targets = targets(&core.store, &retry::only(&core.store, items, failed)?)?;
+        let connection = Connection::new(job);
+        in_parallel(&targets, job, |target| {
+            let label = label_of(&core.store, target.item());
+            let work = || match fetch::orders(core, &scope, target, kinds.as_deref(), &connection)? {
+                Ok(orders) => orders.iter().try_for_each(|order| download(core, library, order, job)),
+                Err(reason) => {
+                    job.report(problem(target.item(), &label, reason));
+                    Ok(())
+                }
+            };
+            job.guard(&label, work).transpose()?;
+            job.advance(|| label);
+            Ok(())
+        })
+    });
+    core.jobs.keep_task(id, task);
+    id
+}
+
+/// Starts the download of what a scrape found, if there is any.
+pub(crate) fn start_found(core: &Arc<Core>, library: LibraryId, orders: Vec<Order>) {
+    if !orders.is_empty() {
+        start_orders(core, library, orders.into(), None);
+    }
+}
+
+/// `failed`: only the images of items that had problems.
+pub(crate) fn start_orders(
+    core: &Arc<Core>,
+    library: LibraryId,
+    orders: Arc<[Order]>,
+    failed: Option<Vec<ItemRef>>,
+) -> JobId {
+    let task = Task::Orders(library, Arc::clone(&orders));
+    let shared = Arc::clone(core);
+    let id = core.jobs.start(JobKind::Artwork, Some(library), move |job| {
+        let is_wanted = |order: &&Order| failed.as_ref().is_none_or(|failed| failed.contains(&order.item));
+        let orders: Vec<&Order> = orders.iter().filter(is_wanted).collect();
         in_parallel(&orders, job, |order| {
             let label = label_of(&shared.store, order.item);
             job.guard(&label, || download(&shared, library, order, job)).transpose()?;
@@ -177,6 +205,8 @@ pub(crate) fn start_orders(core: &Arc<Core>, library: LibraryId, orders: Vec<Ord
             Ok(())
         })
     });
+    core.jobs.keep_task(id, task);
+    id
 }
 
 fn in_parallel<T: Sync>(

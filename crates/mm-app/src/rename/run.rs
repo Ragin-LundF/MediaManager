@@ -84,6 +84,11 @@ pub fn undo(core: &Arc<Core>, run: RenameRunId, job: &JobContext) -> Result<(), 
     job.set_progress(0, Some(known.item_count), String::new);
     let mut observer =
         Observer::new(core, job, &roots, libraries, Way::Back { started: known.started, operations: &operations });
+    if is_interrupted {
+        // A scan may have found files under names the journal does not know of.
+        let touched = operations.iter().filter_map(|operation| observer.libraries.get(&operation.root_id));
+        observer.to_scan = touched.copied().collect();
+    }
     undo_rename(&operations, &roots, is_interrupted, &mut observer, job.cancel_flag());
     let is_complete = observer.finish()?;
     job.check()?;

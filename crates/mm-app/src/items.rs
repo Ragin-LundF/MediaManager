@@ -122,9 +122,12 @@ pub(crate) fn others_in(
     folder: &Path,
     own: &[MediaFile],
 ) -> Result<Vec<std::path::PathBuf>, FileError> {
-    root.others_in(folder, own.iter().map(|file| file.path.as_path()), |name, is_folder| {
-        if is_folder { mm_scan::is_ignored_folder(name) } else { mm_scan::is_ignored(name) }
-    })
+    root.others_in(folder, own.iter().map(|file| file.path.as_path()), is_ignored)
+}
+
+/// Whether a scan does not look at a file or folder with this name.
+pub(crate) fn is_ignored(name: &str, is_folder: bool) -> bool {
+    if is_folder { mm_scan::is_ignored_folder(name) } else { mm_scan::is_ignored(name) }
 }
 
 /// Writes a file of an item and lists it in `files`. The folder of the item must exist, or a movie that was moved away

@@ -9,19 +9,19 @@ mod movies;
 mod nfo;
 mod shows;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, Timestamp};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::library::{Library, LibraryRoot};
 use mm_domain::profile::Profile;
 use mm_domain::settings::Settings;
-use mm_scan::{ScanError, ScanRequest, scan_root};
+use mm_scan::{FileChange, ScanError, ScanRequest, scan_root};
 
 use crate::app::{Core, now};
 use crate::jobs::{JobContext, Stop};
+use crate::retry::Task;
 use crate::{App, AppEvent, Reply, probe};
 use index::FileIndex;
 pub(crate) use nfo::{offset_at, read_bytes};
@@ -32,38 +32,17 @@ impl App {
         start(&self.core, library)
     }
 
-    /// Videos that belong to no movie or show, with their absolute paths, as the last scan since the start of the app
-    /// found them.
+    /// Videos that belong to no movie or show, with their absolute paths, as the last scan found them.
     pub fn unassigned_videos(&self, library: LibraryId) -> Reply<Vec<PathBuf>> {
-        self.run(move |core| {
-            let library = core.store.libraries()?.into_iter().find(|stored| stored.id == library);
-            Ok(library.map_or_default(|library| core.unassigned.of(&library)))
-        })
+        self.run(move |core| Ok(core.store.unassigned_videos(library)?))
     }
 }
 
 pub(crate) fn start(core: &Arc<Core>, library: LibraryId) -> JobId {
     let shared = Arc::clone(core);
-    core.jobs.start_once(JobKind::Scan, library, move |job| run(&shared, library, job))
-}
-
-/// Videos without an item by root.
-// shortcut: kept in memory only, so it is empty until the first scan; needs a table when it must survive a restart.
-#[derive(Default)]
-pub(crate) struct Unassigned(Mutex<HashMap<RootId, Vec<PathBuf>>>);
-
-impl Unassigned {
-    fn set(&self, root: RootId, videos: Vec<PathBuf>) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(root, videos);
-    }
-
-    pub fn of(&self, library: &Library) -> Vec<PathBuf> {
-        let videos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let of_root = |root: &LibraryRoot| {
-            videos.get(&root.id).into_iter().flatten().map(|path| root.path.join(path)).collect::<Vec<_>>()
-        };
-        library.roots.iter().flat_map(of_root).collect()
-    }
+    let id = core.jobs.start_once(JobKind::Scan, library, move |job| run(&shared, library, job));
+    core.jobs.keep_task(id, Task::Scan(library));
+    id
 }
 
 /// The import of what a scan found in one root folder.
@@ -115,7 +94,11 @@ fn scan(core: &Core, library: &Library, root: &LibraryRoot, settings: &Settings,
         job.report(error);
     }
 
-    core.unassigned.set(root.id, found.unassigned.into_iter().map(|video| video.path).collect());
+    // What the library knows has a place already.
+    let unassigned = found.unassigned.into_iter().filter(|video| video.change == FileChange::New);
+    if core.store.set_unassigned_videos(root.id, &unassigned.map(|video| video.path).collect())? {
+        job.items_changed(library.id);
+    }
     let index = FileIndex::new(&known, &found.missing, &found.movies, &found.shows);
     let profile = library.effective_profile(&settings.default_profile);
     let import = Import { core, job, library, root, profile, index, now: now() };

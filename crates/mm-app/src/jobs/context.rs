@@ -42,6 +42,10 @@ impl JobContext {
         Self { id, queue, cancel, live: Mutex::default() }
     }
 
+    pub(super) fn id(&self) -> JobId {
+        self.id
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }

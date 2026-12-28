@@ -33,6 +33,8 @@ pub struct Shelf {
     pub titles: Arc<[Title]>,
     /// What the titles can be filtered by.
     pub facets: Vec<FacetValues>,
+    /// Videos that belong to no title, with their absolute paths.
+    pub unassigned: Vec<PathBuf>,
     gaps: HashMap<Gap, usize>,
     /// Without the hidden ones.
     count: usize,
@@ -47,7 +49,11 @@ impl Shelf {
             gaps.insert(gap, titles.iter().filter(|title| title.has(gap)).count());
         }
         let count = titles.iter().filter(|title| !title.is_hidden()).count();
-        Self { facets: facets(&titles), titles: titles.into(), gaps, count }
+        Self { facets: facets(&titles), titles: titles.into(), unassigned: Vec::new(), gaps, count }
+    }
+
+    pub fn with_unassigned(self, unassigned: Vec<PathBuf>) -> Self {
+        Self { unassigned, ..self }
     }
 
     /// How many titles there are, without the hidden ones.
