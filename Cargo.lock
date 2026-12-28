@@ -4472,8 +4472,12 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "gpui-kit",
+ "image",
  "mm-app",
  "mm-domain",
+ "resvg",
+ "serde",
+ "serde_json",
  "sys-locale",
  "tempfile",
  "tracing",
@@ -4592,13 +4596,13 @@ dependencies = [
  "image",
  "mm-domain",
  "reqwest 0.13.5",
- "serde",
- "serde_json",
+ "rustix",
  "tempfile",
  "thiserror 2.0.26",
  "tokio",
  "tracing",
  "trash",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4606,9 +4610,9 @@ name = "mm-naming"
 version = "0.1.0"
 dependencies = [
  "mm-domain",
- "regex",
- "serde_json",
+ "mm-parser",
  "thiserror 2.0.26",
+ "time",
  "unicode-normalization",
 ]
 
@@ -4659,6 +4663,8 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4668,9 +4674,11 @@ dependencies = [
  "mm-domain",
  "mm-parser",
  "rayon",
+ "regex",
  "tempfile",
  "thiserror 2.0.26",
  "tracing",
+ "unicode-normalization",
  "walkdir 3.1.1",
 ]
 

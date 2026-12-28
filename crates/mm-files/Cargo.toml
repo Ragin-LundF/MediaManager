@@ -9,13 +9,15 @@ description = "Safe writes, journalled rename and undo, OS trash, image download
 mm-domain.workspace = true
 image.workspace = true
 reqwest.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 trash.workspace = true
+unicode-normalization.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [lints]
 workspace = true

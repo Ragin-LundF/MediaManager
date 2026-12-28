@@ -29,6 +29,10 @@ quick-xml = "0.43"
 rayon = "1.12"
 regex = "1.13"
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "query", "rustls", "stream"] }
+# Same version and features as GPUI uses. GPUI's own SVG renderer does not know our fonts.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+# Renames that fail when the target exists; std only has the replacing one.
+rustix = { version = "1.1", features = ["fs"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
