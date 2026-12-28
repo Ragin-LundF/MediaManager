@@ -11,6 +11,8 @@ use crate::error::NfoError;
 /// Real files stay below 1 MB, even with hundreds of actors and image links.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
+/// Per element. Real files use fewer than ten.
+const MAX_ATTRIBUTES: usize = 64;
 
 /// The content of a file: several root elements are fine, and so is text around them.
 #[derive(Debug, Default)]
@@ -80,6 +82,9 @@ impl Tree {
             };
             let key = valid_name(attribute.key.as_ref());
             if !element.attributes.iter().any(|(known, _)| *known == key) {
+                if element.attributes.len() == MAX_ATTRIBUTES {
+                    return Err(NfoError::TooLarge);
+                }
                 element.attributes.push((key.into_owned(), decode_entities(&attribute.value)));
             }
         }
@@ -272,5 +277,7 @@ mod tests {
     fn size_and_depth_are_limited() {
         assert_eq!(parse(&vec![b' '; MAX_BYTES + 1]).unwrap_err(), NfoError::TooLarge);
         assert_eq!(parse("<a>".repeat(100_000).as_bytes()).unwrap_err(), NfoError::TooDeep);
+        let attributes = (0..=MAX_ATTRIBUTES).map(|number| format!("a{number}=''")).collect::<Vec<_>>().join(" ");
+        assert_eq!(parse(format!("<movie {attributes}/>").as_bytes()).unwrap_err(), NfoError::TooLarge);
     }
 }

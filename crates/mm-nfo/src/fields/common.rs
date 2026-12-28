@@ -15,10 +15,11 @@ pub fn split_list(text: &str) -> impl Iterator<Item = &str> {
 }
 
 pub fn read_list(root: &Element, name: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     let mut values: Vec<String> = Vec::new();
     for text in root.child_texts(name) {
         for value in split_list(&text) {
-            if !values.iter().any(|known| known == value) {
+            if seen.insert(value.to_owned()) {
                 values.push(value.to_owned());
             }
         }

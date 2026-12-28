@@ -68,18 +68,22 @@ fn read_person(element: &Element, role: PersonRole, character: Option<String>) -
 fn read_names(root: &Element, tag: &str, role: PersonRole) -> Vec<Person> {
     let mut people = Vec::new();
     for element in root.children_named(tag) {
-        let mut found = Vec::new();
-        for (name, provider) in PERSON_IDS {
-            ids::add(&mut found, provider, element.attribute(name).unwrap_or_default().to_owned());
-        }
-        let image_url = element.attribute("thumb").map(str::to_owned);
-        people.extend(common::split_list(&element.text()).map(|name| Person {
+        let text = element.text();
+        let start = people.len();
+        people.extend(common::split_list(&text).map(|name| Person {
             name: name.to_owned(),
             role,
             character: None,
-            image_url: image_url.clone(),
-            ids: found.clone(),
+            image_url: None,
+            ids: Vec::new(),
         }));
+        // The attributes describe one person, so they say nothing about a list of names.
+        if let [person] = &mut people[start..] {
+            for (name, provider) in PERSON_IDS {
+                ids::add(&mut person.ids, provider, element.attribute(name).unwrap_or_default().to_owned());
+            }
+            person.image_url = element.attribute("thumb").map(str::to_owned);
+        }
     }
     people
 }

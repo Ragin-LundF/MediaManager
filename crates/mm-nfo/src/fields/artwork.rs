@@ -26,6 +26,10 @@ const ASPECTS: [(&str, ArtworkKind); 9] = [
 
 pub const OWN: &[&str] = &["thumb", "fanart"];
 
+/// The base address is repeated for every link, so both are limited.
+const MAX_BASE_BYTES: usize = 2048;
+const MAX_FANART_LINKS: usize = 1000;
+
 /// `plain` is the kind of a `<thumb>` that does not name one.
 pub fn read(root: &Element, plain: ArtworkKind) -> Vec<ArtworkUrl> {
     let mut found: Vec<ArtworkUrl> = root
@@ -36,13 +40,12 @@ pub fn read(root: &Element, plain: ArtworkKind) -> Vec<ArtworkUrl> {
         })
         .collect();
     for fanart in root.children_named("fanart") {
-        let base = fanart.attribute("url").unwrap_or_default();
-        let links = fanart.children_named("thumb").map(|thumb| {
-            let link = thumb.text();
-            if link.contains("://") { link } else { format!("{base}{link}") }
-        });
+        let base = fanart.attribute("url").filter(|base| base.len() <= MAX_BASE_BYTES).unwrap_or_default();
+        let links = fanart.children_named("thumb").map(Element::text).filter(|link| !link.is_empty());
+        let links = links.map(|link| if link.contains("://") { link } else { format!("{base}{link}") });
         let links = links.chain([fanart.text()]).filter_map(web_url);
-        found.extend(links.map(|url| ArtworkUrl { kind: ArtworkKind::Fanart, season: None, url }));
+        let left = MAX_FANART_LINKS.saturating_sub(found.len());
+        found.extend(links.take(left).map(|url| ArtworkUrl { kind: ArtworkKind::Fanart, season: None, url }));
     }
     found
 }
