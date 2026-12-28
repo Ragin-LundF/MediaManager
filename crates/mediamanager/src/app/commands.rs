@@ -4,7 +4,8 @@
 use gpui_kit::{App, Window};
 use mm_app::{BulkChange, ScrapeOptions};
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, RenameRunId};
+use mm_domain::rename::RenamePlan;
 
 use super::backend::{Backend, error_text};
 use super::i18n::t;
@@ -81,5 +82,20 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }
+    }
+}
+
+/// Runs exactly this preview; only the rename page calls it, with the preview on screen. `None` in demo mode.
+pub fn start_rename(library: LibraryId, plan: RenamePlan, cx: &App) -> Option<JobId> {
+    Some(Backend::app(cx)?.start_rename(library, plan))
+}
+
+pub fn undo_rename(run: RenameRunId, cx: &App) -> Option<JobId> {
+    Some(Backend::app(cx)?.undo_rename(run))
+}
+
+pub fn cancel_job(job: JobId, cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        app.cancel_job(job);
     }
 }

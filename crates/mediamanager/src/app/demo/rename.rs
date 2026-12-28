@@ -1,0 +1,63 @@
+//! An invented rename preview and history.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui_kit::App;
+use mm_domain::ids::{ItemRef, RenameRunId, RootId, Timestamp};
+use mm_domain::rename::{
+    ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan, RenameRun, RenameRunState,
+};
+
+use crate::app::backend::rename::Planned;
+use crate::app::library_data::LibraryData;
+use crate::app::title::Gap;
+
+/// Every item that differs, or those asked for; the third one has a conflict.
+pub fn preview(items: &[ItemRef], cx: &App) -> Planned {
+    let data = LibraryData::global(cx);
+    let titles = items.iter().filter_map(|item| Some(data.find(*item)?.1));
+    // Asked for one title, it is shown even if its name is right.
+    let titles = titles.filter(|title| items.len() == 1 || title.has(Gap::Name));
+    let items = titles.enumerate().map(|(index, title)| item(index, title.item(), title.name(), title.year()));
+    Planned { plan: RenamePlan { items: items.collect(), asked: Vec::new() }, shows: HashMap::new() }
+}
+
+fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRename {
+    let year = year.unwrap_or(1984);
+    let old = name.to_lowercase().replace(' ', ".");
+    let folder = PathBuf::from(format!("{old}.{year}.1080p.BluRay-GRP"));
+    let new = PathBuf::from(format!("{name} ({year})"));
+    let file = |from: String, to: String| RenameOperation::Move { from: new.join(from), to: new.join(to) };
+    let mut operations = vec![RenameOperation::Move { from: folder, to: new.clone() }];
+    operations.push(file(format!("{old}.{year}.1080p.mkv"), format!("{name} ({year}) - 1080p.mkv")));
+    operations.push(file(format!("{old}.{year}.1080p.de.srt"), format!("{name} ({year}) - 1080p.de.srt")));
+    operations.push(file("folder.jpg".to_owned(), "poster.jpg".to_owned()));
+    let conflicts = (index == 2).then(|| RenameConflict {
+        path: new.join(format!("{name} ({year}) - 1080p.mkv")),
+        reason: ConflictReason::DuplicateTarget,
+    });
+    ItemRename {
+        item,
+        also: Vec::new(),
+        root_id: RootId(1),
+        operations,
+        conflicts: conflicts.into_iter().collect(),
+        stamp: 0,
+    }
+}
+
+pub fn runs() -> Vec<RenameRun> {
+    let run = |id, days: i64, state, item_count| RenameRun {
+        id: RenameRunId(id),
+        started: Timestamp(1_798_416_000 - days * 86_400),
+        state,
+        item_count,
+    };
+    vec![
+        run(4, 0, RenameRunState::Finished, 118),
+        run(3, 1, RenameRunState::Open, 41),
+        run(2, 2, RenameRunState::Undone, 1),
+        run(1, 16, RenameRunState::Finished, 260),
+    ]
+}

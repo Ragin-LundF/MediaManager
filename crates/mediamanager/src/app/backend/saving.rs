@@ -2,6 +2,7 @@
 
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Subscription};
@@ -53,6 +54,28 @@ fn save_looks(cx: &mut App) {
         }
     });
     cx.global_mut::<Backend>().saving_looks = Some(task);
+}
+
+/// Saves at once what still waits. The settings are stored when [`mm_app::App::finish`] is done.
+pub fn flush(cx: &mut App) {
+    let backend = cx.global_mut::<Backend>();
+    let (settings, looks) = (backend.saving_settings.take(), backend.saving_looks.take());
+    let (app, folder) = (Arc::clone(&backend.app), backend.folder.clone());
+    if settings.is_some() {
+        let saved = app.save_settings(cx.global::<SettingsModel>().0.clone());
+        cx.background_spawn(async move {
+            if let Err(error) = saved.await {
+                tracing::error!(%error, "settings not saved");
+            }
+        })
+        .detach();
+    }
+    if looks.is_some() {
+        let looks = serde_json::to_vec_pretty(cx.global::<Looks>()).map_err(std::io::Error::from);
+        if let Err(error) = looks.and_then(|looks| write(&folder, &looks)) {
+            tracing::warn!(%error, "looks not saved");
+        }
+    }
 }
 
 /// Replaces the file as a whole, so that a crash leaves the old or the new one.

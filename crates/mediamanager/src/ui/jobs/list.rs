@@ -1,0 +1,213 @@
+//! The list behind the leader: every job with its progress, its problems and what can be done about them.
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use mm_app::ScrapeOptions;
+use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::jobs::{ItemError, JobKind, JobState};
+
+use super::{job_text, percent};
+use crate::app::actions::Go;
+use crate::app::backend::{self, Backend, code_text};
+use crate::app::commands::{self, Command};
+use crate::app::demo;
+use crate::app::i18n::{number, t, tr};
+use crate::app::library_data::{Job, LibraryData};
+use crate::app::route::Route;
+use crate::ui::theme::theme;
+use crate::ui::widgets::controls::{PushButton, icon};
+use crate::ui::widgets::leader;
+
+/// Problems of one job that are listed by name.
+const SHOWN: usize = 20;
+
+pub fn activity(cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let theme = theme(cx);
+    let jobs = LibraryData::global(cx).jobs();
+    let count = jobs.len();
+    div()
+        .id("activity")
+        .debug_selector(|| "activity".into())
+        .flex()
+        .flex_col()
+        .max_h(px(520.))
+        .overflow_y_scroll()
+        .child(
+            div()
+                .font_family(theme.font_title.clone())
+                .font_weight(theme.title_weight)
+                .text_size(theme.text.h3 * theme.title_scale)
+                .child(theme.title_case(t("activity.title"))),
+        )
+        .when(jobs.is_empty(), |list| list.child(div().py(px(10.)).child(t("activity.none"))))
+        .children(jobs.iter().enumerate().map(|(index, job)| {
+            job_row(job, cx).when(index + 1 < count, |row| row.border_b_1().border_color(theme.colors.line))
+        }))
+}
+
+fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
+    let theme = theme(cx);
+    let progress = &job.progress;
+    let mark = match progress.state {
+        JobState::Running | JobState::Queued => leader(percent(job), cx).into_any_element(),
+        JobState::Failed => icon("circle-alert", px(16.)).text_color(theme.colors.error).into_any_element(),
+        JobState::Done => icon("circle-check", px(16.)).text_color(theme.colors.ok).into_any_element(),
+        JobState::Cancelled => icon("x", px(16.)).text_color(theme.colors.text_muted).into_any_element(),
+    };
+    let state = match progress.state {
+        JobState::Running => match progress.total {
+            Some(total) => tr("common.of", &[("a", &number(progress.done as usize)), ("b", &number(total as usize))]),
+            None => number(progress.done as usize),
+        },
+        JobState::Queued => t("job.queued").to_owned(),
+        JobState::Done => t("job.done").to_owned(),
+        JobState::Cancelled => t("job.cancelled").to_owned(),
+        JobState::Failed => t("job.failed").to_owned(),
+    };
+    let problems = (progress.error_count > 0).then(|| {
+        tr(if progress.error_count == 1 { "job.error_one" } else { "job.errors" }, &[("n", &progress.error_count)])
+    });
+    let errors = if progress.error_count > 0 { errors(job, cx) } else { Vec::new() };
+    let action = action(job, &errors, cx);
+    let hidden = errors.len().saturating_sub(SHOWN);
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(10.))
+        .py(px(10.))
+        .child(div().flex().flex_none().justify_center().w(px(34.)).child(mark))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(job_text(job, cx)))
+                                .child(
+                                    div()
+                                        .text_color(theme.colors.text_muted)
+                                        .child(problems.map_or(state.clone(), |found| format!("{state}, {found}"))),
+                                ),
+                        )
+                        .children(action),
+                )
+                .children(errors.iter().take(SHOWN).enumerate().map(|(index, error)| problem(job, index, error, cx)))
+                .when(hidden > 0, |column| {
+                    column.child(
+                        div().text_color(theme.colors.text_muted).child(tr("job.more", &[("n", &number(hidden))])),
+                    )
+                }),
+        )
+}
+
+fn errors(job: &Job, cx: &App) -> Vec<ItemError> {
+    let id = job.progress.id;
+    Backend::app(cx).map_or_else(|| demo::job_errors(id), |app| app.job_errors(id))
+}
+
+fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
+    let theme = theme(cx);
+    let library = job.library;
+    let label = if error.label.is_empty() { job_text(job, cx) } else { error.label.clone() };
+    let link = error.item.filter(|item| !matches!(item, ItemRef::MovieSet(_)) || library.is_some());
+    let name = match link {
+        Some(item) => PushButton::new(
+            ("problem", u64::try_from(job.progress.id.0).unwrap_or_default() * 1000 + index as u64),
+            label,
+        )
+        .quiet()
+        .on_click(move |_, window, cx| open(item, library, window, cx))
+        .into_any_element(),
+        None => div().px(px(9.)).truncate().child(label).into_any_element(),
+    };
+    div()
+        .debug_selector(move || format!("problem {index}"))
+        .flex()
+        .flex_col()
+        .items_start()
+        .child(name)
+        .child(div().px(px(9.)).text_color(theme.colors.error).child(code_text(error.code)))
+        .into_any_element()
+}
+
+/// Stop while it waits or runs, afterwards another try where one makes sense. Renames are tried again from their
+/// preview only.
+fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
+    let id = job.progress.id;
+    let key = u64::try_from(id.0).unwrap_or_default();
+    let state = job.progress.state;
+    if matches!(state, JobState::Queued | JobState::Running) {
+        let stop = PushButton::new(("stop", key), t("activity.stop"));
+        return Some(stop.on_click(move |_, _, cx| commands::cancel_job(id, cx)));
+    }
+    let items: Vec<ItemRef> = errors.iter().filter_map(|error| error.item).collect();
+    let has_failed = state == JobState::Failed || !errors.is_empty();
+    let library = job.library;
+    let (label, command) = match (job.progress.kind, library) {
+        (JobKind::Scan, Some(library)) if state != JobState::Done => ("job.retry", Command::Scan(library)),
+        (JobKind::Artwork, Some(library)) if !items.is_empty() => {
+            ("job.retry", Command::GetArtwork(library, items, None))
+        }
+        (JobKind::Scrape, Some(library)) if !items.is_empty() => {
+            ("job.retry", Command::Match(library, items, ScrapeOptions::default()))
+        }
+        (JobKind::Rename, Some(library)) if !items.is_empty() => {
+            return Some(go("job.preview_again", key, Route::Rename(library, Some(items.into()))));
+        }
+        (JobKind::UndoRename, _) if has_failed => return Some(go("rename.history", key, Route::RenameHistory)),
+        _ => return None,
+    };
+    let reason = commands::obstacle(&command, library?, cx);
+    Some(
+        PushButton::new(("retry", key), t(label))
+            .hint(reason)
+            .on_click(move |_, window, cx| commands::run(command.clone(), window, cx)),
+    )
+}
+
+fn go(label: &'static str, key: u64, route: Route) -> PushButton {
+    PushButton::new(("go", key), t(label))
+        .on_click(move |_, window, cx| window.dispatch_action(Box::new(Go(route.clone())), cx))
+}
+
+/// The page of the title that `item` belongs to.
+pub fn open(item: ItemRef, library: Option<LibraryId>, window: &mut Window, cx: &mut App) {
+    let route = match item {
+        ItemRef::Movie(id) => Some(Route::Movie(id)),
+        ItemRef::Show(id) => Some(Route::Show(id)),
+        ItemRef::MovieSet(id) => library.map(|library| Route::Set(library, id)),
+        ItemRef::Season(_) | ItemRef::Episode(_) => None,
+    };
+    if let Some(route) = route {
+        window.dispatch_action(Box::new(Go(route)), cx);
+        return;
+    }
+    let show = match item {
+        ItemRef::Episode(id) => {
+            let episode = backend::episode(id, cx);
+            cx.spawn(async move |_| Ok(episode.await?.map(|episode| episode.show_id)))
+        }
+        ItemRef::Season(id) => {
+            let detail = backend::show_of_season(id, cx);
+            cx.spawn(async move |_| Ok::<_, mm_app::Error>(detail.await?.map(|detail| detail.show.id)))
+        }
+        _ => return,
+    };
+    window
+        .spawn(cx, async move |cx| {
+            if let Ok(Some(show)) = show.await {
+                let _ = cx.update(|window, cx| window.dispatch_action(Box::new(Go(Route::Show(show))), cx));
+            }
+        })
+        .detach();
+}

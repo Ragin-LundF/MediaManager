@@ -71,7 +71,7 @@ fn setup(library: LibraryId, set: MovieSet) -> Setup {
         saved: "form.saved",
         save: Rc::new(move |changes, locked, _, cx| {
             let after = apply(&set, changes, locked)?;
-            let saving = backend::save_movie_set(after, cx);
+            let saving = backend::save_movie_set(set.clone(), after, cx);
             Ok(cx.spawn(async move |_| {
                 let saved = saving.await?;
                 let next = is_new.then_some(Route::Set(library, saved.item.id));

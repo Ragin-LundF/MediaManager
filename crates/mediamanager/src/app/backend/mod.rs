@@ -9,6 +9,8 @@ mod errors;
 mod loading;
 mod matching;
 pub mod online;
+mod quitting;
+pub mod rename;
 mod saving;
 mod tv;
 
@@ -31,6 +33,7 @@ use loading::Libraries;
 pub use loading::reload_libraries;
 pub use matching::{FileFacts, apply_match, dismiss_review, file_facts, search, suggestions};
 use online::Source;
+pub use quitting::quit;
 pub use tv::{episode, episodes, joined_episodes, save_episode, save_season, save_show, show, show_of_season};
 
 /// Another folder for the data of the app, for trying things out without touching the real library.
@@ -47,6 +50,7 @@ pub struct Backend {
     announced: HashSet<JobId>,
     saving_settings: Option<Task<()>>,
     saving_looks: Option<Task<()>>,
+    is_quitting: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -111,10 +115,13 @@ pub fn connect(opened: Opened, cx: &mut App) {
         announced: HashSet::new(),
         saving_settings: None,
         saving_looks: None,
+        is_quitting: false,
         _subscriptions: subscriptions,
     });
     loading::show_libraries(libraries, cx);
     loading::follow(events, cx);
+    quitting::observe(cx);
+    crate::ui::rename::check_interrupted(cx);
 }
 
 impl Backend {

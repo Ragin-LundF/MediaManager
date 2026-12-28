@@ -9,6 +9,7 @@ mod movie;
 #[cfg(target_os = "macos")]
 mod pictures;
 mod providers;
+mod rename;
 mod scrape;
 mod sets;
 mod settings;

@@ -20,4 +20,9 @@ pub const TEXTS: &[Text] = &[
     ("job.failed_because", "{job}: {cause}", "{job}: {cause}"),
     ("job.ended_with_problems", "{job}: {n} problems, see Activity", "{job}: {n} Probleme, siehe Aktivität"),
     ("job.errors", "{n} problems", "{n} Probleme"),
+    ("job.error_one", "{n} problem", "{n} Problem"),
+    ("job.more", "And {n} more.", "Und {n} weitere."),
+    ("job.retry", "Try again", "Noch einmal"),
+    ("job.preview_again", "Preview again", "Neue Vorschau"),
+    ("activity.open", "Open", "Öffnen"),
 ];

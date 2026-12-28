@@ -9,7 +9,7 @@ use mm_domain::library::LibraryKind;
 use mm_domain::settings::ColorMode;
 
 use super::harness::{start_real, wait};
-use crate::app::actions::AddLibrary;
+use crate::app::actions::{AddLibrary, Quit};
 use crate::app::backend::{self, Backend};
 use crate::app::commands::{Command, obstacle};
 use crate::app::library_data::{LibraryData, Trouble};
@@ -139,4 +139,23 @@ fn settings_and_looks_survive_a_restart(cx: &mut TestAppContext) {
         cx.set_global(opened.looks);
         assert_eq!(Looks::of(id, cx).layout, Layout::Shelf);
     });
+}
+
+#[gpui_kit::test]
+fn quitting_saves_what_was_just_changed(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let (_, cx) = start_real(&data, cx);
+    cx.update(|_, cx| {
+        cx.global_mut::<SettingsModel>().0.appearance.color_mode = ColorMode::Dark;
+        cx.global_mut::<Looks>().cover_width = 211.;
+    });
+    cx.run_until_parked();
+    // No time passes, so nothing is saved yet.
+    cx.dispatch_action(Quit);
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+    let opened = cx.foreground_executor.block_test(backend::open(data)).unwrap();
+    assert_eq!(opened.settings.appearance.color_mode, ColorMode::Dark);
+    assert!((opened.looks.cover_width - 211.).abs() < 0.1);
 }

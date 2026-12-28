@@ -45,6 +45,8 @@ pub(super) struct SetPage {
     /// Runs while a change is being saved; one that follows meanwhile is saved after it.
     saving: Option<Task<()>>,
     changed_again: bool,
+    /// The set before the first change that is not saved yet.
+    basis: Option<MovieSet>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -77,6 +79,7 @@ impl SetPage {
             loading: Task::ready(()),
             saving: None,
             changed_again: false,
+            basis: None,
             _subscriptions: subscriptions,
         };
         page.movies.update(library, cx);
@@ -114,6 +117,9 @@ impl SetPage {
         if commands::no_changes(self.library, cx).is_some() {
             return;
         }
+        if self.basis.is_none() {
+            self.basis = self.set().cloned();
+        }
         let id = self.id;
         for set in &mut self.sets {
             if set.id == id {
@@ -132,8 +138,8 @@ impl SetPage {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(set) = self.set().cloned() else { return };
-        let saved = backend::save_movie_set(set, cx);
+        let Some((after, before)) = self.set().cloned().zip(self.basis.take()) else { return };
+        let saved = backend::save_movie_set(before, after.clone(), cx);
         self.saving = Some(cx.spawn_in(window, async move |page, cx| {
             let saved = saved.await;
             let _ = page.update_in(cx, |page, window, cx| {
@@ -142,10 +148,14 @@ impl SetPage {
                     Err(error) => {
                         toast(error_text(&error), window, cx);
                         page.changed_again = false;
+                        page.basis = None;
                         // Back to what is stored.
                         page.load(cx);
                     }
                     Ok(saved) => {
+                        if page.changed_again {
+                            page.basis = Some(after);
+                        }
                         if let Some(first) = saved.problems.first() {
                             let values: [(&str, &dyn std::fmt::Display); 2] =
                                 [("n", &saved.problems.len()), ("cause", &code_text(first.code))];

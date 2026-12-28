@@ -34,10 +34,10 @@ pub fn save_movie(before: Movie, after: Movie, cx: &App) -> Task<Result<Saved<Mo
     }
 }
 
-/// Creates the set if its id is [`MovieSetId::NEW`].
-pub fn save_movie_set(set: MovieSet, cx: &App) -> Task<Result<Saved<MovieSet>>> {
+/// Stores what is different in `after`. Creates the set if the id of `before` is [`MovieSetId::NEW`].
+pub fn save_movie_set(before: MovieSet, after: MovieSet, cx: &App) -> Task<Result<Saved<MovieSet>>> {
     match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.save_movie_set(set).await }),
+        Some(app) => cx.background_spawn(async move { app.save_movie_set(before, after).await }),
         None => Task::ready(Err(Error::Internal)),
     }
 }

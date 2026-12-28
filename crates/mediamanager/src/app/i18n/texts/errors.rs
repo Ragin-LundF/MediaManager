@@ -37,6 +37,16 @@ pub const TEXTS: &[Text] = &[
     ),
     ("error.disk_full", "The drive is full.", "Das Laufwerk ist voll."),
     ("error.target_exists", "A file with this name exists already.", "Eine Datei mit diesem Namen gibt es schon."),
+    (
+        "error.changed",
+        "It has changed since the preview. Look at a new one.",
+        "Es hat sich seit der Vorschau geändert. Bitte neu ansehen.",
+    ),
+    (
+        "error.others_left",
+        "Files that do not belong to the title stayed there.",
+        "Dateien, die nicht zum Titel gehören, sind dort geblieben.",
+    ),
     ("error.invalid_path", "This path cannot be used.", "Dieser Pfad ist nicht benutzbar."),
     ("error.invalid_data", "The content cannot be read.", "Der Inhalt ist nicht lesbar."),
     (

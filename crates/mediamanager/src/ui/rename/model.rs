@@ -1,0 +1,256 @@
+//! A rename plan as the preview shows it: one entry per movie or show, with old and new paths.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use mm_domain::ids::{EpisodeId, ItemRef, ShowId};
+use mm_domain::rename::{ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan};
+
+use crate::app::title::fold;
+
+/// Endings of files; a path without one of them is a folder. A folder name often has dots, so any ending is not enough.
+const FILES: [&str; 40] = [
+    "mkv", "mp4", "m4v", "avi", "mov", "wmv", "mpg", "mpeg", "ts", "m2ts", "iso", "img", "vob", "ifo", "bup", "webm",
+    "flv", "divx", "ogm", "strm", "disc", "nfo", "xml", "jpg", "jpeg", "png", "gif", "tbn", "webp", "bmp", "srt",
+    "sub", "idx", "ass", "ssa", "sup", "vtt", "smi", "mp3", "txt",
+];
+
+/// One old and new path, both relative to the folder of the library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathChange {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub is_folder: bool,
+    /// Part of an item that cannot be renamed.
+    pub conflicted: bool,
+}
+
+pub struct TitleChange {
+    pub name: String,
+    /// Places in the plan.
+    items: Vec<usize>,
+    pub changes: Vec<PathChange>,
+    pub conflicts: Vec<RenameConflict>,
+}
+
+/// Titles with a conflict come first, then by name. A show and its episodes are one title, so taking it out never
+/// leaves episodes behind that count on the new folder of their show.
+pub fn titles(
+    plan: &RenamePlan,
+    shows: &HashMap<EpisodeId, ShowId>,
+    names: &HashMap<ItemRef, String>,
+) -> Vec<TitleChange> {
+    let title_of = |item: ItemRef| match item {
+        ItemRef::Episode(id) => shows.get(&id).map_or(item, |show| ItemRef::Show(*show)),
+        item => item,
+    };
+    let mut places: HashMap<ItemRef, usize> = HashMap::new();
+    let mut groups: Vec<(ItemRef, Vec<usize>)> = Vec::new();
+    for (index, item) in plan.items.iter().enumerate() {
+        let title = title_of(item.item);
+        let place = *places.entry(title).or_insert_with(|| {
+            groups.push((title, Vec::new()));
+            groups.len() - 1
+        });
+        groups[place].1.push(index);
+    }
+    let mut titles: Vec<TitleChange> = groups
+        .into_iter()
+        .map(|(title, items)| {
+            let mut owners = vec![title];
+            owners.extend(items.iter().flat_map(|index| &plan.items[*index].also).map(|item| title_of(*item)));
+            let mut seen = HashSet::new();
+            owners.retain(|owner| seen.insert(*owner));
+            let changes = changes(items.iter().map(|index| &plan.items[*index]));
+            let name = owners.iter().filter_map(|owner| names.get(owner).map(String::as_str)).collect::<Vec<_>>();
+            let name = if name.is_empty() {
+                changes.first().map_or_default(|change| change.to.display().to_string())
+            } else {
+                name.join(", ")
+            };
+            let mut conflicts: Vec<RenameConflict> = Vec::new();
+            for conflict in items.iter().flat_map(|index| &plan.items[*index].conflicts) {
+                if !conflicts.contains(conflict) {
+                    conflicts.push(conflict.clone());
+                }
+            }
+            TitleChange { name, items, changes, conflicts }
+        })
+        .collect();
+    titles.sort_by_cached_key(|title| (title.conflicts.is_empty(), fold(&title.name)));
+    titles
+}
+
+/// The moves of `items`, each from where the file is now to where it ends up, without the steps between.
+fn changes<'a>(items: impl Iterator<Item = &'a ItemRename>) -> Vec<PathChange> {
+    let mut changes: Vec<PathChange> = Vec::new();
+    // Where a change has its file at this point of the plan.
+    let mut at: HashMap<PathBuf, usize> = HashMap::new();
+    let mut folders: Vec<usize> = Vec::new();
+    for item in items {
+        let conflicted = !item.conflicts.is_empty();
+        for operation in &item.operations {
+            let RenameOperation::Move { from, to } = operation else { continue };
+            let index = if let Some(index) = at.remove(from) {
+                changes[index].to.clone_from(to);
+                index
+            } else {
+                let moved = folders.iter().find_map(|folder| {
+                    let folder = &changes[*folder];
+                    let rest = from.strip_prefix(&folder.to).ok()?;
+                    Some(folder.from.join(rest))
+                });
+                let original = moved.unwrap_or_else(|| from.clone());
+                let is_folder = !is_file(from);
+                changes.push(PathChange { from: original, to: to.clone(), is_folder, conflicted });
+                if is_folder {
+                    folders.push(changes.len() - 1);
+                }
+                changes.len() - 1
+            };
+            at.insert(to.clone(), index);
+            if changes[index].is_folder {
+                for (other, change) in changes.iter_mut().enumerate() {
+                    if other != index
+                        && let Ok(rest) = change.to.strip_prefix(from)
+                        && !rest.as_os_str().is_empty()
+                    {
+                        at.remove(&change.to);
+                        change.to = to.join(rest);
+                        at.insert(change.to.clone(), other);
+                    }
+                }
+            }
+        }
+    }
+    changes.retain(|change| change.from != change.to);
+    changes
+}
+
+fn is_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ending| ending.to_str())
+        .is_some_and(|ending| FILES.iter().any(|known| ending.eq_ignore_ascii_case(known)))
+}
+
+impl TitleChange {
+    /// How the two sides of `change` read: names alone while the file stays in its folder, else whole paths.
+    pub fn sides(&self, change: &PathChange) -> (String, String) {
+        let folder = change.from.parent().unwrap_or(Path::new(""));
+        let moved = self
+            .changes
+            .iter()
+            .filter(|other| other.is_folder)
+            .find_map(|other| Some(other.to.join(folder.strip_prefix(&other.from).ok()?)));
+        let stays = moved.as_deref().unwrap_or(folder) == change.to.parent().unwrap_or(Path::new(""));
+        match (change.from.file_name(), change.to.file_name()) {
+            (Some(from), Some(to)) if stays && !change.is_folder => {
+                (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned())
+            }
+            _ => (change.from.display().to_string(), change.to.display().to_string()),
+        }
+    }
+
+    /// Whether any part of it can be renamed.
+    pub fn can_run(&self, plan: &RenamePlan) -> bool {
+        self.items.iter().any(|index| plan.items[*index].conflicts.is_empty())
+    }
+
+    /// Files that get a new name or place when it runs.
+    pub fn file_count(&self) -> usize {
+        self.changes.iter().filter(|change| !change.is_folder && !change.conflicted).count()
+    }
+}
+
+/// `plan` without the titles in `left_out` and without what has a conflict, in its order.
+pub fn wanted(plan: &RenamePlan, titles: &[TitleChange], left_out: &HashSet<usize>) -> RenamePlan {
+    let kept: HashSet<usize> = titles
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !left_out.contains(index))
+        .flat_map(|(_, title)| title.items.iter().copied())
+        .collect();
+    let items = plan.items.iter().enumerate();
+    let items = items.filter(|(index, item)| kept.contains(index) && item.conflicts.is_empty());
+    RenamePlan { items: items.map(|(_, item)| item.clone()).collect(), asked: plan.asked.clone() }
+}
+
+/// The key of the sentence that says why something cannot be renamed.
+pub fn reason_key(reason: ConflictReason) -> &'static str {
+    match reason {
+        ConflictReason::TargetExists => "rename.why_exists",
+        ConflictReason::DuplicateTarget => "rename.why_duplicate",
+        ConflictReason::EmptyName => "rename.why_empty",
+        ConflictReason::SourceMissing => "rename.why_missing",
+        ConflictReason::PathTooLong => "rename.why_long",
+        ConflictReason::OutsideRoot => "rename.why_outside",
+        ConflictReason::CannotMove => "rename.why_stuck",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mm_domain::ids::{MovieId, RootId};
+
+    use super::*;
+
+    fn step(from: &str, to: &str) -> RenameOperation {
+        RenameOperation::Move { from: from.into(), to: to.into() }
+    }
+
+    fn item(item: ItemRef, operations: Vec<RenameOperation>, conflicts: Vec<RenameConflict>) -> ItemRename {
+        ItemRename { item, also: Vec::new(), root_id: RootId(1), operations, conflicts, stamp: 0 }
+    }
+
+    #[test]
+    fn detours_and_folder_moves_read_as_one_step_from_the_old_name() {
+        let plan = RenamePlan {
+            asked: Vec::new(),
+            items: vec![
+                item(
+                    ItemRef::Show(ShowId(1)),
+                    vec![step("dark.2017", "Dark (2017)"), step("Dark (2017)/s1", "Dark (2017)/Season 1")],
+                    Vec::new(),
+                ),
+                item(
+                    ItemRef::Episode(EpisodeId(7)),
+                    vec![
+                        step("Dark (2017)/Season 1/a.mkv", "Dark (2017)/Season 1/tmp.mkv"),
+                        step("Dark (2017)/Season 1/tmp.mkv", "Dark (2017)/Season 1/b.mkv"),
+                    ],
+                    Vec::new(),
+                ),
+            ],
+        };
+        let shows = HashMap::from([(EpisodeId(7), ShowId(1))]);
+        let names = HashMap::from([(ItemRef::Show(ShowId(1)), "Dark".to_owned())]);
+        let titles = titles(&plan, &shows, &names);
+        assert_eq!(titles.len(), 1);
+        let sides: Vec<_> = titles[0].changes.iter().map(|change| titles[0].sides(change)).collect();
+        let pair = |from: &str, to: &str| (from.to_owned(), to.to_owned());
+        assert_eq!(
+            sides,
+            [pair("dark.2017", "Dark (2017)"), pair("dark.2017/s1", "Dark (2017)/Season 1"), pair("a.mkv", "b.mkv")]
+        );
+        assert_eq!(titles[0].file_count(), 1);
+    }
+
+    #[test]
+    fn conflicts_come_first_and_never_run() {
+        let conflict = RenameConflict { path: "b.mkv".into(), reason: ConflictReason::TargetExists };
+        let plan = RenamePlan {
+            asked: Vec::new(),
+            items: vec![
+                item(ItemRef::Movie(MovieId(1)), vec![step("x.mkv", "Alpha.mkv")], Vec::new()),
+                item(ItemRef::Movie(MovieId(2)), vec![step("y.mkv", "b.mkv")], vec![conflict]),
+                item(ItemRef::Movie(MovieId(3)), vec![step("z.mkv", "Gamma.mkv")], Vec::new()),
+            ],
+        };
+        let titles = titles(&plan, &HashMap::new(), &HashMap::new());
+        let order: Vec<_> = titles.iter().map(|title| title.name.as_str()).collect();
+        assert_eq!(order, ["b.mkv", "Alpha.mkv", "Gamma.mkv"]);
+        assert!(!titles[0].can_run(&plan));
+        let left_out = HashSet::from([2]);
+        assert_eq!(wanted(&plan, &titles, &left_out).items, [plan.items[0].clone()]);
+    }
+}

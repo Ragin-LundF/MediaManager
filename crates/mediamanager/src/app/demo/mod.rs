@@ -5,6 +5,7 @@
 mod art;
 pub mod link;
 pub mod movie;
+pub mod rename;
 pub mod scrape;
 mod titles;
 pub mod tv;
@@ -14,8 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::App;
-use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
-use mm_domain::jobs::{JobKind, JobProgress, JobState};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, ShowId};
+use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
 use super::backend::online;
@@ -116,6 +117,23 @@ fn libraries(german: bool) -> Vec<Library> {
             "globe",
             "/Volumes/Archive/Docs",
         ),
+    ]
+}
+
+/// What went wrong in the failed job.
+pub fn job_errors(id: JobId) -> Vec<ItemError> {
+    let error = |index, label: &str, code| ItemError {
+        item: Some(ItemRef::Show(ShowId(titles::item_id(KIDS, index)))),
+        label: label.to_owned(),
+        code,
+    };
+    if id != JobId(3) {
+        return Vec::new();
+    }
+    vec![
+        error(0, "Pip and the Kite", ErrorCode::NoMatch),
+        error(1, "Moss Hollow", ErrorCode::Network),
+        error(2, "The Button Boat", ErrorCode::RateLimited),
     ]
 }
 

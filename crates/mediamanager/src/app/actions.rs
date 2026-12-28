@@ -120,7 +120,7 @@ pub fn init(cx: &mut App) {
     let libraries = libraries.into_iter().enumerate();
     cx.bind_keys(libraries.map(|(place, keys)| KeyBinding::new(keys, OpenLibrary(place), Some("Workspace"))));
 
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::app::backend::quit(cx));
     // Deferred: during dispatch the window is leased and cannot be updated.
     cx.on_action(|_: &CloseWindow, cx| {
         cx.defer(|cx| {
