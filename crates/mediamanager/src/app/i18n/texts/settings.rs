@@ -337,6 +337,23 @@ pub const TEXTS: &[Text] = &[
         "Looks for new and changed files in all libraries.",
         "Sucht in allen Bibliotheken nach neuen und geänderten Dateien.",
     ),
+    ("settings.watch_folders", "Watch folders", "Ordner beobachten"),
+    (
+        "settings.watch_folders_detail",
+        "Scans a library shortly after its files change. On network drives, macOS only reports changes made on this Mac.",
+        "Liest eine Bibliothek ein, kurz nachdem sich Dateien ändern. Bei Netzlaufwerken meldet macOS nur Änderungen \
+         von diesem Mac.",
+    ),
+    ("settings.scan_interval", "Scan regularly", "Regelmäßig einlesen"),
+    (
+        "settings.scan_interval_detail",
+        "Also finds what other computers changed on a network drive.",
+        "Findet auch, was andere Computer auf einem Netzlaufwerk geändert haben.",
+    ),
+    ("settings.interval_off", "Off", "Aus"),
+    ("settings.interval_hour", "Every hour", "Stündlich"),
+    ("settings.interval_six_hours", "Every 6 hours", "Alle 6 Stunden"),
+    ("settings.interval_day", "Once a day", "Täglich"),
     ("settings.skipped_folders", "Skipped folders", "Übersprungene Ordner"),
     (
         "settings.skipped_folders_detail",

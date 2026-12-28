@@ -80,6 +80,12 @@ pub fn is_ignore_marker(name: &str) -> bool {
     IGNORE_MARKERS.contains(&name)
 }
 
+/// Whether a scan has a use for a file of this type. It also keeps the others in the folder of a title, but only to know
+/// that they are there.
+pub fn is_useful(name: &str) -> bool {
+    is_ignore_marker(name) || role_of_type(name, "poster") != FileRole::Other
+}
+
 /// Accents composed: macOS returns them decomposed on some volumes.
 pub fn composed(text: &str) -> Cow<'_, str> {
     if is_nfc(text) { Cow::Borrowed(text) } else { Cow::Owned(text.nfc().collect()) }

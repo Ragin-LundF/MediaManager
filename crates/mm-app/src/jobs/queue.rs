@@ -7,6 +7,7 @@ use mm_domain::ids::{JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use tokio::runtime::Handle;
 
+use super::conflict::{conflict, key};
 use super::{JobContext, JobStatus, Stop};
 use crate::AppEvent;
 use crate::events::Events;
@@ -60,28 +61,40 @@ impl JobQueue {
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
         let mut state = self.lock();
-        let id = self.add(&mut state, kind, library, Box::new(work));
+        let id = self.add(&mut state, kind, library, false, Box::new(work));
         self.run_next(&mut state);
         id
     }
 
-    /// Like [`Self::start`], but a job of the same kind for the library that still waits is enough.
+    /// Like [`Self::start`], but a job of the same kind for the library that still waits is enough. It is
+    /// quiet as long as nobody asks for it without `is_quiet`.
     pub fn start_once(
         &self,
         kind: JobKind,
         library: LibraryId,
+        is_quiet: bool,
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
-        let is_same = |job: &&Job| {
+        let is_same = |job: &&mut Job| {
             let progress = &job.status.progress;
             progress.state == JobState::Queued && progress.kind == kind && job.status.library == Some(library)
         };
-        let waiting = self.lock().jobs.iter().find(is_same).map(|job| job.status.progress.id);
-        waiting.unwrap_or_else(|| self.start(kind, Some(library), work))
+        let mut state = self.lock();
+        if let Some(waiting) = state.jobs.iter_mut().find(is_same) {
+            waiting.status.is_quiet &= is_quiet;
+            return waiting.status.progress.id;
+        }
+        let id = self.add(&mut state, kind, Some(library), is_quiet, Box::new(work));
+        self.run_next(&mut state);
+        id
     }
 
     pub fn statuses(&self) -> Vec<JobStatus> {
         self.lock().jobs.iter().map(|job| job.status.clone()).collect()
+    }
+
+    pub(super) fn is_quiet(&self, id: JobId) -> bool {
+        self.lock().find(id).is_some_and(|job| job.status.is_quiet)
     }
 
     pub fn errors(&self, id: JobId) -> Vec<ItemError> {
@@ -152,6 +165,12 @@ impl JobQueue {
         }
     }
 
+    /// Whether a job of this kind would have to wait for another one of the library.
+    pub fn is_blocked(&self, kind: JobKind, library: LibraryId) -> bool {
+        let wanted = (kind, Some(library));
+        self.lock().jobs.iter().any(|job| is_active(job) && conflict(key(&job.status), wanted))
+    }
+
     pub fn is_running(&self) -> bool {
         self.lock().jobs.iter().any(|job| job.status.progress.state == JobState::Running)
     }
@@ -169,12 +188,12 @@ impl JobQueue {
         self.0.events.send(event);
     }
 
-    fn add(&self, state: &mut State, kind: JobKind, library: Option<LibraryId>, work: Work) -> JobId {
+    fn add(&self, state: &mut State, kind: JobKind, library: Option<LibraryId>, is_quiet: bool, work: Work) -> JobId {
         state.last_id += 1;
         let id = JobId(state.last_id);
         let job_state = if state.is_closed { JobState::Cancelled } else { JobState::Queued };
         let progress = JobProgress { id, kind, state: job_state, done: 0, total: None, current: None, error_count: 0 };
-        let status = JobStatus { progress, library };
+        let status = JobStatus { progress, library, is_quiet };
         self.0.events.send(AppEvent::Job(status.clone()));
         let work = (!state.is_closed).then_some(work);
         state.jobs.push(Job { status, errors: Vec::new(), cancel: Arc::default(), work, task: None });
@@ -238,43 +257,27 @@ impl State {
         status.progress.state == JobState::Queued
             && self.jobs.iter().filter(running).filter(|job| job.status.progress.kind == kind).count()
                 < RUNNING_PER_KIND
-            && !self.jobs[..index].iter().any(|job| is_active(job) && conflict(&job.status, status))
-            && !self.jobs.iter().filter(running).any(|job| conflict(&job.status, status))
+            && !self.jobs[..index].iter().any(|job| is_active(job) && conflict(key(&job.status), key(status)))
+            && !self.jobs.iter().filter(running).any(|job| conflict(key(&job.status), key(status)))
     }
 
     fn forget_old(&mut self) {
         let mut surplus = self.jobs.iter().filter(|job| !is_active(job)).count().saturating_sub(ENDED_JOBS);
-        self.jobs.retain(|job| {
-            let is_surplus = surplus > 0 && !is_active(job);
-            surplus -= usize::from(is_surplus);
-            !is_surplus
-        });
+        // What nobody asked for goes first, before failed jobs that the user may want to try again.
+        let groups: [fn(&Job) -> bool; 3] =
+            [|job| job.status.is_quiet && job.errors.is_empty(), |job| job.status.is_quiet, |_| true];
+        for is_meant in groups {
+            self.jobs.retain(|job| {
+                let is_surplus = surplus > 0 && !is_active(job) && is_meant(job);
+                surplus -= usize::from(is_surplus);
+                !is_surplus
+            });
+        }
     }
 }
 
 fn is_active(job: &Job) -> bool {
     matches!(job.status.progress.state, JobState::Queued | JobState::Running)
-}
-
-/// A scan would take a file on its way for a missing one, and a rename leaves behind what is written meanwhile: they and
-/// the trash have the files of a library for themselves. The others lock single items, so they can run side by side, but
-/// two of the same kind would do the same work twice.
-fn conflict(a: &JobStatus, b: &JobStatus) -> bool {
-    let (kind_a, kind_b) = (a.progress.kind, b.progress.kind);
-    let share_library = a.library.is_none() || b.library.is_none() || a.library == b.library;
-    share_library
-        && (kind_a == kind_b
-            || needs_all_files(kind_a) && uses_files(kind_b)
-            || needs_all_files(kind_b) && uses_files(kind_a))
-}
-
-fn needs_all_files(kind: JobKind) -> bool {
-    matches!(kind, JobKind::Scan | JobKind::Trash | JobKind::Rename | JobKind::UndoRename)
-}
-
-/// `ffprobe` only reads, and looks again when a file has moved.
-fn uses_files(kind: JobKind) -> bool {
-    kind != JobKind::Probe
 }
 
 pub(super) fn panic_text(panic: &(dyn Any + Send)) -> &str {
@@ -374,15 +377,51 @@ mod tests {
             job.check()?;
             std::thread::yield_now();
         };
-        let running = queue.start_once(JobKind::Scan, A, work);
-        let waiting = queue.start_once(JobKind::Scan, A, work);
-        assert_eq!(queue.start_once(JobKind::Scan, A, work), waiting);
+        let running = queue.start_once(JobKind::Scan, A, false, work);
+        let waiting = queue.start_once(JobKind::Scan, A, false, work);
+        assert_eq!(queue.start_once(JobKind::Scan, A, false, work), waiting);
 
         queue.cancel(waiting);
         assert_eq!([running, waiting].map(|id| state(&queue, id)), [JobState::Running, JobState::Cancelled]);
         queue.close();
         wait_for(&queue, running, JobState::Cancelled);
         assert_eq!(state(&queue, queue.start(JobKind::Scan, None, |_| Ok(()))), JobState::Cancelled);
+    }
+
+    #[test]
+    fn scans_of_many_libraries_take_turns_and_are_quiet_until_somebody_asks() {
+        let (_runtime, queue, _events) = queue();
+        let (_first, end) = blocked(&queue, JobKind::Scan, LibraryId(8));
+        let (_second, _end) = blocked(&queue, JobKind::Scan, LibraryId(9));
+        let start = |is_quiet| queue.start_once(JobKind::Scan, A, is_quiet, |_| Ok(()));
+        let is_quiet = |id| queue.statuses().iter().any(|job| job.progress.id == id && job.is_quiet);
+        let third = start(true);
+        assert_eq!((state(&queue, third), is_quiet(third)), (Queued, true));
+        assert_eq!((start(false), start(true)), (third, third));
+        assert!(!is_quiet(third));
+        drop(end);
+        wait_for(&queue, third, JobState::Done);
+    }
+
+    #[test]
+    fn scans_that_nobody_asked_for_do_not_push_out_failed_jobs() {
+        let (_runtime, queue, _events) = queue();
+        let failed = queue.start(JobKind::Scrape, Some(A), |_| Err(Stop::failed("Heat", ErrorCode::Network)));
+        wait_for(&queue, failed, JobState::Failed);
+        for number in 0..2 * ENDED_JOBS {
+            let scan = queue.start_once(JobKind::Scan, A, true, move |job| {
+                if number % 2 == 0 { Err(Stop::failed("", ErrorCode::PermissionDenied)) } else { job.check() }
+            });
+            while queue.statuses().iter().any(|job| job.progress.id == scan && !has_ended(job)) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(queue.errors(failed).len(), 1);
+        assert!(queue.statuses().len() <= ENDED_JOBS + 1);
+    }
+
+    fn has_ended(job: &JobStatus) -> bool {
+        !matches!(job.progress.state, Queued | Running)
     }
 
     #[test]

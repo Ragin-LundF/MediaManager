@@ -174,6 +174,7 @@ impl App {
     #[must_use]
     pub fn finish(&self, limit: Duration) -> bool {
         let start = Instant::now();
+        self.core.events.watch().stop();
         self.core.jobs.close();
         while self.core.jobs.is_running() || self.core.calls.load(Ordering::Acquire) > 0 {
             if start.elapsed() >= limit {
@@ -209,6 +210,7 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.core.events.watch().stop();
         self.core.jobs.close();
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_timeout(SHUTDOWN);

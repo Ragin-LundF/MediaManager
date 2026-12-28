@@ -1,7 +1,8 @@
 //! What the library remembers of a root, compared with what is there.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Bound;
 use std::path::Path;
 
 use mm_domain::files::KnownFile;
@@ -12,8 +13,11 @@ use crate::result::FileChange;
 use crate::walk::{Folder, Problem};
 
 pub struct Snapshot<'a> {
-    files: HashMap<Cow<'a, str>, &'a KnownFile>,
+    files: ByPath<'a, &'a KnownFile>,
 }
+
+/// Sorted, so that everything below a folder lies side by side.
+pub type ByPath<'a, T> = BTreeMap<Cow<'a, str>, T>;
 
 /// Files that are gone, and the folders this touches.
 pub struct Vanished {
@@ -40,6 +44,12 @@ impl<'a> Snapshot<'a> {
         let is_same =
             !known.missing && known.size == size && known.modified == modified && known.path.as_os_str() == path;
         if is_same { FileChange::Unchanged(known.id) } else { FileChange::Changed(known.id) }
+    }
+
+    /// Whether the library has files at or below `path` that are not among `seen`.
+    pub fn has_others_in(&self, path: &Path, seen: &HashSet<MediaFileId>) -> bool {
+        let Some(path) = key(path) else { return false };
+        at_or_below(&self.files, &path).any(|file| !file.missing && !seen.contains(&file.id))
     }
 
     /// Files that were there and are not any more. What lies behind an unreadable path is unknown, not gone.
@@ -75,15 +85,21 @@ impl Vanished {
     }
 }
 
-fn key(path: &Path) -> Option<Cow<'_, str>> {
+pub fn at_or_below<'m, T>(files: &'m ByPath<'_, T>, path: &str) -> impl Iterator<Item = &'m T> {
+    let folder = format!("{path}/");
+    let below = files.range::<str, _>((Bound::Included(folder.as_str()), Bound::Unbounded));
+    files
+        .get(path)
+        .into_iter()
+        .chain(below.take_while(move |(path, _)| path.starts_with(&folder)).map(|(_, file)| file))
+}
+
+pub fn key(path: &Path) -> Option<Cow<'_, str>> {
     path.to_str().map(composed)
 }
 
-fn collect_ids(folder: &Folder, seen: &mut HashSet<MediaFileId>) {
-    seen.extend(folder.files.iter().filter_map(|file| match file.change {
-        FileChange::New => None,
-        FileChange::Changed(id) | FileChange::Unchanged(id) => Some(id),
-    }));
+pub fn collect_ids(folder: &Folder, seen: &mut HashSet<MediaFileId>) {
+    seen.extend(folder.files.iter().filter_map(|file| file.change.known()));
     for child in &folder.folders {
         collect_ids(child, seen);
     }

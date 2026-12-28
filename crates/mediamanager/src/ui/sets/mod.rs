@@ -4,6 +4,7 @@ mod add;
 mod edit;
 mod overview;
 mod set;
+mod slots;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,22 +24,23 @@ use crate::ui::theme::theme;
 /// The movies of a library by their id.
 #[derive(Default)]
 struct Movies {
+    /// The titles of all libraries, to notice changes: a movie is not missing wherever it is.
+    seen: Vec<Arc<[Title]>>,
     titles: Option<Arc<[Title]>>,
     positions: HashMap<MovieId, usize>,
 }
 
 impl Movies {
-    /// Whether the library has other titles now.
+    /// Whether any library has other titles now.
     fn update(&mut self, library: LibraryId, cx: &App) -> bool {
-        let titles = LibraryData::global(cx).shelf(library).map(|shelf| Arc::clone(&shelf.titles));
-        let is_same = match (&titles, &self.titles) {
-            (Some(new), Some(old)) => Arc::ptr_eq(new, old),
-            (None, None) => true,
-            _ => false,
-        };
-        if is_same {
+        let data = LibraryData::global(cx);
+        let titles_of = |library| data.shelf(library).map(|shelf| Arc::clone(&shelf.titles));
+        let seen: Vec<_> = data.libraries().iter().filter_map(|library| titles_of(library.id)).collect();
+        if seen.len() == self.seen.len() && seen.iter().zip(&self.seen).all(|(new, old)| Arc::ptr_eq(new, old)) {
             return false;
         }
+        self.seen = seen;
+        let titles = titles_of(library);
         let positions = titles.iter().flat_map(|titles| titles.iter()).enumerate();
         self.positions = positions
             .filter_map(|(position, title)| match title.item() {

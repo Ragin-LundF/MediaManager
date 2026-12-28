@@ -44,7 +44,7 @@ pub struct Walker<'a> {
     problems: Mutex<Vec<Problem>>,
 }
 
-enum Node {
+pub enum Node {
     Files(Vec<File>),
     Folder(Folder),
 }
@@ -164,11 +164,16 @@ impl<'a> Walker<'a> {
         self.read_subfolder(path, name, &real_roots)
     }
 
-    fn read_subfolder(&self, path: &Path, name: String, real_roots: &[PathBuf]) -> io::Result<Option<Node>> {
-        if names::is_ignored_folder(&name) || self.skipped_folders.contains(&names::folded(&name)) {
+    pub fn is_skipped(&self, folder: &str) -> bool {
+        names::is_ignored_folder(folder) || self.skipped_folders.contains(&names::folded(folder))
+    }
+
+    /// `None` for a folder that is not scanned.
+    pub fn read_subfolder(&self, path: &Path, name: String, real_roots: &[PathBuf]) -> io::Result<Option<Node>> {
+        if self.is_skipped(&name) {
             return Ok(None);
         }
-        if DISC_FOLDERS.iter().any(|disc| name.eq_ignore_ascii_case(disc)) {
+        if is_disc_folder(&name) {
             return self.read_disc(path, name).map(|files| Some(Node::Files(files)));
         }
         Ok(Some(Node::Folder(self.read_folder(path.to_owned(), name, real_roots))))
@@ -229,6 +234,10 @@ impl<'a> Walker<'a> {
     fn add_problem(&self, path: PathBuf, code: ErrorCode) {
         self.problems.lock().unwrap_or_else(PoisonError::into_inner).push(Problem { path, code });
     }
+}
+
+pub fn is_disc_folder(name: &str) -> bool {
+    DISC_FOLDERS.iter().any(|disc| name.eq_ignore_ascii_case(disc))
 }
 
 /// Time of the last change as the library stores it.

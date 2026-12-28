@@ -10,12 +10,13 @@ use mm_domain::files::{FileRole, SubtitleTags};
 use mm_domain::ids::{ItemRef, MovieId, MovieSetId, Timestamp};
 use mm_domain::library::{Library, LibraryKind};
 use mm_domain::locks::{LockableField, LockedFields};
-use mm_domain::metadata::{Certification, PersonRole, Provider, UserState};
-use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::metadata::{Certification, ExternalId, PersonRole, Provider, UserState};
+use mm_domain::movies::{Movie, MovieSet, SetMovie};
 use mm_domain::release::{Edition, MediaSource, Resolution};
 use mm_domain::rows::AttentionFlag as Flag;
 use mm_domain::streams::HdrFormat;
 use mm_store::{Error, Store};
+use time::Date;
 use time::macros::date;
 
 fn with_library() -> (Fixture, Library) {
@@ -213,6 +214,87 @@ fn sets_keep_their_order_and_outlive_only_themselves() {
     store.save_movie_sets(&[set.clone()]).unwrap();
     assert_eq!(store.movie_sets().unwrap(), [set.clone()]);
 
+    let numbers = [set_movie("1", "One", Some(date!(2001 - 01 - 01))), set_movie("4", "Four", None)];
+    store.save_set_list(set.id, &id(Provider::Tmdb, "9"), &numbers).unwrap();
     store.remove_items(&[ItemRef::MovieSet(set.id)]).unwrap();
+    assert_eq!(store.set_lists().unwrap().len(), 0);
     assert!(store.movie_rows(None).unwrap().iter().all(|row| row.set_id.is_none()));
+}
+
+fn set_movie(tmdb: &str, title: &str, release_date: Option<Date>) -> SetMovie {
+    SetMovie { id: id(Provider::Tmdb, tmdb), title: title.to_owned(), release_date }
+}
+
+#[test]
+fn a_set_keeps_its_list_until_it_is_another_collection() {
+    let (fixture, library) = with_library();
+    let store = &fixture.store;
+    let mut one = movie(&library, "One", vec![]);
+    one.metadata.ids = vec![id(Provider::Imdb, "tt1"), id(Provider::Tmdb, "1")];
+    let one = save(store, &one).id;
+    let mut set = MovieSet {
+        id: MovieSetId::NEW,
+        name: "Numbers".to_owned(),
+        sort_name: None,
+        plot: None,
+        ids: vec![id(Provider::Tmdb, "9")],
+        locked: LockedFields::default(),
+        movies: vec![],
+        files: vec![],
+    };
+    set.id = store.save_movie_sets(&[set.clone()]).unwrap()[0];
+    let numbers = id(Provider::Tmdb, "9");
+    let listed = [set_movie("1", "One", Some(date!(2001 - 01 - 01))), set_movie("4", "Four", None)];
+    store.save_set_list(set.id, &numbers, &listed).unwrap();
+
+    set.ids.push(id(Provider::Imdb, "ls1"));
+    store.save_movie_sets(&[set.clone()]).unwrap();
+    store.save_set_list(set.id, &numbers, &[]).unwrap();
+    store.save_set_list(set.id, &id(Provider::Tmdb, "8"), &listed[..1]).unwrap();
+    let lists = store.set_lists().unwrap();
+    let found: Vec<_> = lists[&set.id].iter().map(|listed| (listed.movie.clone(), listed.owners.clone())).collect();
+    assert_eq!(found, [(listed[0].clone(), vec![one]), (listed[1].clone(), vec![])]);
+
+    set.ids = vec![id(Provider::Tmdb, "8")];
+    store.save_movie_sets(&[set]).unwrap();
+    assert_eq!(store.set_lists().unwrap().len(), 0);
+}
+
+#[test]
+fn a_movie_that_tmdb_does_not_know_is_found_in_its_set_by_name() {
+    let (fixture, library) = with_library();
+    let store = &fixture.store;
+    let named = |title: &str, original: Option<&str>, year: u16, ids: Vec<ExternalId>| {
+        let mut movie = movie(&library, title, vec![]);
+        movie.metadata.original_title = original.map(str::to_owned);
+        movie.metadata.year = Some(year);
+        movie.metadata.ids = ids;
+        save(store, &movie).id
+    };
+    let one = named("mission impossible", None, 1996, vec![id(Provider::Imdb, "tt1")]);
+    let two = named("Zwei", Some("Two"), 2000, vec![]);
+    let remake = named("Three", None, 2020, vec![]);
+    let identified = named("Four", None, 2011, vec![id(Provider::Tmdb, "99")]);
+    let elsewhere = named("Five", None, 2015, vec![]);
+    let set = MovieSet {
+        id: MovieSetId::NEW,
+        name: "Missions".to_owned(),
+        sort_name: None,
+        plot: None,
+        ids: vec![id(Provider::Tmdb, "9")],
+        locked: LockedFields::default(),
+        movies: vec![one, two, remake, identified],
+        files: vec![],
+    };
+    let set = store.save_movie_sets(&[set]).unwrap()[0];
+    let listed = [
+        set_movie("1", "Mission: Impossible", Some(date!(1996 - 05 - 22))),
+        set_movie("2", "Two", Some(date!(2000 - 05 - 24))),
+        set_movie("3", "Three", Some(date!(2006 - 05 - 03))),
+        set_movie("4", "Four", Some(date!(2011 - 12 - 16))),
+        set_movie("5", "Five", Some(date!(2015 - 07 - 30))),
+    ];
+    store.save_set_list(set, &id(Provider::Tmdb, "9"), &listed).unwrap();
+    let owners: Vec<_> = store.set_lists().unwrap().remove(&set).unwrap().into_iter().map(|one| one.owners).collect();
+    assert_eq!(owners, [vec![one], vec![two], vec![], vec![], vec![]], "{elsewhere:?} is in no set");
 }

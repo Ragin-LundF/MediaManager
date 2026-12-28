@@ -28,7 +28,7 @@ use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
 use super::log;
 pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_artwork};
-pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set};
+pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set, set_lists};
 pub use errors::{code_text, error_text};
 use loading::Libraries;
 pub use loading::{has_ended, reload_libraries, show_jobs};

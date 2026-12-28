@@ -8,8 +8,9 @@ use gpui_kit::{
     Task, Window, div, px, relative,
 };
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId};
-use mm_domain::movies::MovieSet;
+use mm_domain::movies::{ListedMovie, MovieSet};
 
+use super::slots::{Slot, hole_with_state, missing_count, missing_text, slots};
 use super::{Movies, color, count_text};
 use crate::app::actions::{Back, EditTitle, Go};
 use crate::app::backend::{self, code_text, error_text};
@@ -43,6 +44,8 @@ pub(super) struct SetPage {
     pub(super) movies: Movies,
     /// All of them: a movie that is added leaves its old one.
     pub(super) sets: Vec<MovieSet>,
+    /// What the provider knows of this one, also the movies nobody owns.
+    list: Vec<ListedMovie>,
     problem: Option<SharedString>,
     pub(super) search: Entity<InputState>,
     focus: FocusHandle,
@@ -78,6 +81,7 @@ impl SetPage {
             id,
             movies: Movies::default(),
             sets: Vec::new(),
+            list: Vec::new(),
             problem: None,
             search,
             focus,
@@ -98,12 +102,13 @@ impl SetPage {
         if self.saving.is_some() {
             return;
         }
-        let sets = backend::movie_sets(cx);
+        let (sets, lists) = (backend::movie_sets(cx), backend::set_lists(cx));
         self.loading = cx.spawn(async move |page, cx| {
-            let sets = sets.await;
+            let loaded = async { mm_app::Result::Ok((sets.await?, lists.await?)) }.await;
             let _ = page.update(cx, |page, cx| {
-                match sets {
-                    Ok(sets) => {
+                match loaded {
+                    Ok((sets, mut lists)) => {
+                        page.list = lists.remove(&page.id).unwrap_or_default();
                         page.problem = sets.iter().all(|set| set.id != page.id).then(|| t("error.gone").into());
                         page.sets = sets;
                     }
@@ -207,6 +212,7 @@ impl SetPage {
         let hint = commands::no_changes(self.library, cx);
         let page = cx.entity();
         let name = set.name.clone();
+        let missing = missing_text(missing_count(&self.list));
         div()
             .flex()
             .flex_col()
@@ -220,7 +226,14 @@ impl SetPage {
                     .line_height(relative(1.1))
                     .child(theme.title_case(&set.name)),
             )
-            .child(div().text_color(theme.colors.text_muted).child(count_text(set.movies.len())))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .text_color(theme.colors.text_muted)
+                    .child(count_text(set.movies.len()))
+                    .children(missing.map(|text| div().text_color(theme.colors.warn).child(text))),
+            )
             .children(
                 set.plot.clone().map(|plot| {
                     div().max_w(px(720.)).text_size(theme.text.lead).line_height(relative(1.55)).child(plot)
@@ -271,7 +284,16 @@ impl SetPage {
         let room = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE;
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few covers")]
         let in_a_row = ((room + GAP) / (COVER_WIDTH + GAP)).max(1.) as usize;
-        for (index, id) in set.movies.iter().copied().enumerate() {
+        let year_of = |id| self.title(id, cx).and_then(Title::year);
+        for slot in slots(&set.movies, &self.list, year_of) {
+            let index = match slot {
+                Slot::Movie(index) => index,
+                Slot::Hole(hole) => {
+                    covers.push(hole_with_state(hole, px(COVER_WIDTH), cx).into_any_element());
+                    continue;
+                }
+            };
+            let id = set.movies[index];
             // Its library is still loading.
             let Some(title) = self.title(id, cx).cloned() else { continue };
             let front = cover(("movie", index), &title, color, px(COVER_WIDTH), Standing::default(), window, cx)

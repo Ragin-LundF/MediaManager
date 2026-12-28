@@ -17,6 +17,7 @@ mod movie_sets;
 mod movies;
 mod rename_journal;
 mod rows;
+mod set_lists;
 mod settings;
 mod shows;
 mod sql;

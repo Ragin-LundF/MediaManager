@@ -4,13 +4,14 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
     Window, div, px,
 };
+use mm_domain::settings::ScanInterval;
 
 use super::word_list::WordList;
 use crate::app::backend::Backend;
 use crate::app::i18n::t;
 use crate::ui::settings::edits::{change_settings, settings};
 use crate::ui::settings::row::{SettingRow, section};
-use crate::ui::widgets::controls::{PushButton, toggle};
+use crate::ui::widgets::controls::{PushButton, Segment, segments, toggle};
 
 pub struct SystemPane {
     skipped: Entity<WordList>,
@@ -46,6 +47,8 @@ impl Render for SystemPane {
         div()
             .child(section(t("settings.scanning"), cx))
             .child(at_start(cx))
+            .child(watch_folders(cx))
+            .child(interval(cx))
             .child(self.skipped.clone())
             .child(self.bad_words.clone())
             .child(section(t("settings.tools"), cx))
@@ -62,6 +65,31 @@ fn at_start(cx: &App) -> SettingRow {
     let switch = toggle(key, t(key), settings(cx).scan.at_start, cx)
         .on_change(|on, _, cx| change_settings(cx, |settings| settings.scan.at_start = *on));
     SettingRow::new(key).detail(t("settings.scan_at_start_detail")).control(switch)
+}
+
+fn watch_folders(cx: &App) -> SettingRow {
+    let key = "settings.watch_folders";
+    let switch = toggle(key, t(key), settings(cx).scan.watch_folders, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.scan.watch_folders = *on));
+    SettingRow::new(key).detail(t("settings.watch_folders_detail")).control(switch)
+}
+
+fn interval(cx: &App) -> SettingRow {
+    let key = "settings.scan_interval";
+    let current = settings(cx).scan.interval;
+    let choice = |interval, key| {
+        Segment::new(t(key), interval == current, move |_, cx| {
+            change_settings(cx, |settings| settings.scan.interval = interval);
+        })
+    };
+    let choices = vec![
+        choice(ScanInterval::Off, "settings.interval_off"),
+        choice(ScanInterval::Hourly, "settings.interval_hour"),
+        choice(ScanInterval::SixHours, "settings.interval_six_hours"),
+        choice(ScanInterval::Daily, "settings.interval_day"),
+    ];
+    let control = segments("scan-interval", t(key), choices, cx);
+    SettingRow::new(key).detail(t("settings.scan_interval_detail")).control(control)
 }
 
 fn ffprobe(cx: &App) -> SettingRow {

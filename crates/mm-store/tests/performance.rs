@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 use common::{Fixture, artwork, episode, file, fixture, id, info, movie, person, rating, saved_library, show};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile};
+use mm_domain::ids::MovieSetId;
 use mm_domain::library::{Library, LibraryKind};
+use mm_domain::locks::LockedFields;
 use mm_domain::metadata::{Person, PersonRole, Provider};
-use mm_domain::movies::Movie;
+use mm_domain::movies::{Movie, MovieSet, SetMovie};
 use mm_domain::streams::HdrFormat;
 use mm_store::Store;
 
@@ -56,6 +58,19 @@ fn large_movie(library: &Library, number: u32) -> Movie {
     movie
 }
 
+fn set(name: &str) -> MovieSet {
+    MovieSet {
+        id: MovieSetId::NEW,
+        name: name.to_owned(),
+        sort_name: None,
+        plot: None,
+        ids: vec![id(Provider::Tmdb, "9")],
+        locked: LockedFields::default(),
+        movies: vec![],
+        files: vec![],
+    }
+}
+
 #[test]
 #[cfg_attr(debug_assertions, ignore = "measures the release build")]
 fn five_thousand_movies() {
@@ -70,6 +85,19 @@ fn five_thousand_movies() {
     assert!(elapsed < LIMIT, "{elapsed:?}");
     timed("search texts", || store.movie_search_texts().unwrap());
     timed("known files (25,000)", || store.known_files(library.id).unwrap());
+    let listed: Vec<SetMovie> = (0..10)
+        .map(|number| SetMovie {
+            id: id(Provider::Tmdb, &number.to_string()),
+            title: "Listed".into(),
+            release_date: None,
+        })
+        .collect();
+    let sets: Vec<MovieSet> = (0..500).map(|number| set(&format!("Set {number}"))).collect();
+    for set in store.save_movie_sets(&sets).unwrap() {
+        store.save_set_list(set, &id(Provider::Tmdb, "9"), &listed).unwrap();
+    }
+    let (lists, elapsed) = timed("lists of 500 sets", || store.set_lists().unwrap());
+    assert!(lists.len() == 500 && elapsed < LIMIT, "{elapsed:?}");
     timed("one movie", || store.movie(ids[2500]).unwrap());
 }
 

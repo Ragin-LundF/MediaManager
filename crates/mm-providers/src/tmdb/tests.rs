@@ -200,7 +200,7 @@ async fn a_show_comes_with_seasons_and_episodes_in_the_best_language() {
 #[tokio::test]
 async fn a_set_without_a_german_text_uses_the_english_one() {
     let details = |overview: &str| {
-        format!(r#"{{"id":8091,"name":"Alien Filmreihe","overview":"{overview}","poster_path":"/a.jpg","parts":[]}}"#)
+        format!(r#"{{"id":8091,"name":"Alien Filmreihe","overview":"{overview}","poster_path":"/a.jpg"}}"#)
     };
     let server = TestServer::start(vec![
         Reply::ok("/collection/8091/images", r#"{"id":8091,"backdrops":[],"posters":[]}"#),
@@ -210,6 +210,33 @@ async fn a_set_without_a_german_text_uses_the_english_one() {
     let set = tmdb(&server).movie_set(&id(Provider::Tmdb, "8091"), &german()).await.unwrap();
     assert_eq!((set.name.as_str(), set.plot.as_deref()), ("Alien Filmreihe", Some("English text.")));
     assert_eq!(images(&set.artwork, ArtworkKind::Poster), ["a.jpg"]);
+}
+
+#[tokio::test]
+async fn a_set_lists_its_movies_with_one_request() {
+    let details = r#"{"id":8091,"name":"Alien Filmreihe","overview":"Text.","parts":[
+        {"id":348,"title":"Alien","release_date":"1979-05-25","media_type":"movie"},
+        {"id":2,"title":"","original_title":"Alien Next","release_date":""},
+        {"id":3,"title":"Alien Later","release_date":null},
+        {"id":4,"title":"Alien Someday"},
+        {"id":5,"title":null}]}"#;
+    let server = TestServer::start(vec![
+        Reply::ok("/collection/8091/images", r#"{"id":8091,"backdrops":[],"posters":[]}"#),
+        Reply::ok("/collection/8091", details),
+    ]);
+    let (tmdb, set) = (tmdb(&server), id(Provider::Tmdb, "8091"));
+    let movies = tmdb.set_movies(&set, &german()).await.unwrap();
+    assert_eq!(server.requests().len(), 1);
+    let found: Vec<_> =
+        movies.iter().map(|movie| (movie.id.value.as_str(), movie.title.as_str(), movie.release_date)).collect();
+    let expected = [
+        ("348", "Alien", Some(date!(1979 - 05 - 25))),
+        ("2", "Alien Next", None),
+        ("3", "Alien Later", None),
+        ("4", "Alien Someday", None),
+    ];
+    assert_eq!(found, expected);
+    assert_eq!(tmdb.movie_set(&set, &german()).await.unwrap().movies, movies);
 }
 
 #[tokio::test]

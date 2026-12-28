@@ -61,6 +61,7 @@ fn show(opened: Opened, cx: &mut App) {
         cx.update(|cx| {
             cx.activate(true);
             app::commands::scan_at_start(cx);
+            app::commands::scan_by_itself(cx);
         });
     })
     .detach();

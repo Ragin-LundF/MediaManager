@@ -1,5 +1,6 @@
 //! The details of the invented movies, and their sets.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui_kit::App;
@@ -8,10 +9,12 @@ use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
 use mm_domain::ids::{ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, Timestamp};
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::{Certification, ExternalId, Person, PersonRole, Provider, Rating, UserState};
-use mm_domain::movies::{Movie, MovieLayout, MovieMetadata, MovieSet, SetReference};
+use mm_domain::movies::{ListedMovie, Movie, MovieLayout, MovieMetadata, MovieSet, SetMovie, SetReference};
 use mm_domain::release::{Edition, Resolution};
 use mm_domain::rows::ImageRef;
 use mm_domain::streams::{AudioStream, MediaInfo, SubtitleStream, VideoStream};
+use time::Date;
+use time::macros::date;
 
 use super::art::Random;
 use super::{DOCUMENTARIES, DOCUMENTARY_COUNT, MOVIE_COUNT, MOVIES, titles};
@@ -29,6 +32,16 @@ const SETS: [(&str, &[usize]); 6] = [
     ("Tin Moon", &[21]),
     ("Northern Winters", &[1, 23, 50, 12, 48, 36]),
     ("To Sort", &[]),
+];
+
+/// Movies of the sets that are not in the library, with the day of their release.
+const NOT_OWNED: [(i64, &str, Option<Date>); 6] = [
+    (1, "Kestrel Falling", Some(date!(2019 - 09 - 12))),
+    (1, "Kestrel Ascendant", None),
+    (3, "The Night Porter's Shift", Some(date!(2008 - 02 - 21))),
+    (4, "Tin Sun", Some(date!(2015 - 04 - 02))),
+    (4, "Tin Stars", Some(date!(2021 - 11 - 18))),
+    (4, "Tin Dawn", Some(date!(2099 - 03 - 05))),
 ];
 
 pub(super) const PLOTS: [[&str; 2]; 2] = [
@@ -65,6 +78,16 @@ pub fn sets() -> Vec<MovieSet> {
         files: Vec::new(),
     });
     sets.collect()
+}
+
+pub fn set_lists() -> HashMap<MovieSetId, Vec<ListedMovie>> {
+    let mut lists: HashMap<MovieSetId, Vec<ListedMovie>> = HashMap::new();
+    for ((set, title, release_date), number) in NOT_OWNED.into_iter().zip(200_000..) {
+        let id = ExternalId { provider: Provider::Tmdb, value: number.to_string() };
+        let movie = SetMovie { id, title: title.to_owned(), release_date };
+        lists.entry(MovieSetId(set)).or_default().push(ListedMovie { movie, owners: Vec::new() });
+    }
+    lists
 }
 
 pub fn movie(id: MovieId, cx: &App) -> Option<Movie> {

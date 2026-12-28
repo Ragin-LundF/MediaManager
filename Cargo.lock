@@ -4577,6 +4577,7 @@ dependencies = [
  "mm-providers",
  "mm-scan",
  "mm-store",
+ "notify",
  "rayon",
  "tempfile",
  "thiserror 2.0.26",

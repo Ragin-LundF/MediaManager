@@ -14,8 +14,12 @@ All titles and posters in the pictures are invented (demo mode).
 - **Any number of libraries**, each with its own folders: movies here, series there, kids series somewhere else.
 - **Large collections**: 5,000 movies and 400 series with 20,000 episodes open in well under a second
   ([measurements](docs/performance.md)).
+- **Up to date by itself**: changed folders are scanned after a moment, and if you like all libraries once an hour, every
+  6 hours or once a day (Settings > System). For changes that other computers make on a NAS, choose such an interval:
+  macOS does not report them.
 - **NFO files and artwork** with the names each of your media servers reads.
 - **Matching** by ID, title and year. What is not certain waits for your decision.
+- **Movie sets** that show which movies you do not have yet.
 - **Renaming** by templates, with a preview and undo.
 - Posters, spines or a table; five themes, light and dark; German and English; everything by keyboard (⌘K).
 

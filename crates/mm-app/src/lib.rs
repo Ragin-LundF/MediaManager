@@ -28,6 +28,7 @@ mod series;
 mod services;
 mod sets;
 mod settings;
+mod watch;
 
 pub use app::{App, Reply};
 pub use artwork::ImageChoice;
@@ -48,3 +49,4 @@ pub use query::ShowDetail;
 pub use scrape::ScrapeOptions;
 pub use services::Services;
 pub use settings::{KeychainError, SecretStore};
+pub use watch::Patience;

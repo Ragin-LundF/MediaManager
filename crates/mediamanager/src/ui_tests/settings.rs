@@ -6,7 +6,7 @@ use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::LibraryId;
 use mm_domain::library::{Library, LibraryKind};
 use mm_domain::profile::MediaServer;
-use mm_domain::settings::Settings;
+use mm_domain::settings::{ScanInterval, Settings};
 
 use super::harness::{start, start_real, wait};
 use crate::app::actions::OpenSettings;
@@ -266,4 +266,21 @@ fn the_menu_opens_one_settings_window(cx: &mut TestAppContext) {
     cx.dispatch_action(OpenSettings);
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_user_decides_when_libraries_are_scanned(cx: &mut TestAppContext) {
+    let (_, main) = start("lib/movies", cx);
+    let (view, cx) = open(main);
+    show(&view, Group::System, cx);
+    // The hints may take several lines, and the last choice of the interval stands at the right end.
+    let mut click = |row| {
+        let bounds = cx.debug_bounds(row).unwrap();
+        cx.simulate_click(gpui_kit::point(bounds.right() - gpui_kit::px(18.), bounds.center().y), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click("row settings.watch_folders");
+    click("row settings.scan_interval");
+    let scan = settings(cx).scan;
+    assert_eq!((scan.watch_folders, scan.interval), (false, ScanInterval::Daily));
 }

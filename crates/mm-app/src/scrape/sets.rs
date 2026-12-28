@@ -40,7 +40,8 @@ pub fn apply(
     is_picked: bool,
 ) -> mm_store::Result<Result<Applied, ErrorCode>> {
     let _changes = core.change_items();
-    let Some(mut set) = sets::find(&core.store, asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
+    let Some(stored) = sets::find(&core.store, asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
+    let mut set = stored.clone();
     let is_other = || (&set.name, &set.ids, &set.locked) != (&asked.name, &asked.ids, &asked.locked);
     if set.locked.all || !is_picked && is_other() {
         return Ok(Err(ErrorCode::ChangedMeanwhile));
@@ -63,11 +64,22 @@ pub fn apply(
     {
         set.plot = scraped.plot;
     }
+    let collection = scraped.ids.first().cloned();
     if is_free(set.ids.is_empty()) && !scraped.ids.is_empty() {
         set.ids = scraped.ids;
     }
     let artwork = scraped.artwork;
-    let (set, problems) = sets::store(core, set)?;
+    let (set, problems) = if options.without_files {
+        if set != stored {
+            core.store.save_movie_sets(std::slice::from_ref(&set))?;
+        }
+        (set, Vec::new())
+    } else {
+        sets::store(core, set)?
+    };
+    if let Some(collection) = collection {
+        core.store.save_set_list(set.id, &collection, &scraped.movies)?;
+    }
     let orders = if options.artwork { artwork::for_set(core, &set, &artwork, None)? } else { Vec::new() };
     Ok(Ok(Applied { problems, orders }))
 }

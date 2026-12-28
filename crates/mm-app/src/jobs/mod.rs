@@ -1,5 +1,6 @@
 //! Long work in the background: one queue for all kinds of jobs.
 
+mod conflict;
 mod connection;
 mod context;
 mod queue;
@@ -18,6 +19,8 @@ pub struct JobStatus {
     pub progress: JobProgress,
     /// `None` for work on several libraries.
     pub library: Option<LibraryId>,
+    /// Nobody asked for it, so its problems are not worth a message.
+    pub is_quiet: bool,
 }
 
 /// Why a job ends before its work is done.

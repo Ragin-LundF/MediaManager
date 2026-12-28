@@ -117,7 +117,7 @@ fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
         let is_failed = job.progress.state == JobState::Failed;
         let count = job.progress.error_count;
         let Some(app) = Backend::app(cx) else { return };
-        if !is_failed && count == 0 || !cx.global_mut::<Backend>().announced.insert(id) {
+        if job.is_quiet || !is_failed && count == 0 || !cx.global_mut::<Backend>().announced.insert(id) {
             continue;
         }
         let name = job_text(&job, cx);

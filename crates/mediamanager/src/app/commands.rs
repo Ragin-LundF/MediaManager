@@ -2,7 +2,7 @@
 //! that cannot work now, and call [`run`]. What comes of it arrives through `LibraryData` or as a toast.
 
 use gpui_kit::{App, Window};
-use mm_app::{BulkChange, Reply, ScrapeOptions};
+use mm_app::{BulkChange, Patience, Reply, ScrapeOptions};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, RenameRunId};
 use mm_domain::rename::RenamePlan;
@@ -10,6 +10,7 @@ use mm_domain::rename::RenamePlan;
 use super::backend::{Backend, error_text, show_jobs};
 use super::i18n::t;
 use super::library_data::{LibraryData, Trouble};
+use super::library_look::Looks;
 use super::settings_model::SettingsModel;
 use crate::ui::widgets::{toast, toast_anywhere, toast_with_undo};
 
@@ -129,6 +130,15 @@ pub fn scan_at_start(cx: &App) {
         for library in LibraryData::global(cx).libraries() {
             app.start_scan(library.id);
         }
+    }
+}
+
+/// From now on libraries are scanned when their folders change, and in the interval of the settings.
+pub fn scan_by_itself(cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        let libraries = LibraryData::global(cx).libraries().iter();
+        let last = libraries.filter_map(|library| Some((library.id, Looks::last_scan(library.id, cx)?)));
+        app.scan_by_itself(last.collect(), Patience::default());
     }
 }
 

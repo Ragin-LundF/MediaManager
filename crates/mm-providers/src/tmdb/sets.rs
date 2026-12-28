@@ -1,13 +1,14 @@
 use async_trait::async_trait;
 use mm_domain::metadata::ExternalId;
+use mm_domain::movies::SetMovie;
 use mm_domain::scraped::{ScrapedMovieSet, SearchResult};
 
-use super::answers::{CollectionDetails, Images};
+use super::answers::{CollectionDetails, Images, Item};
 use super::search::Kind;
 use super::{Tmdb, image_languages, images, tmdb_id};
 use crate::error::ProviderError;
 use crate::provider::{MovieSetProvider, ScrapeLocale, SearchQuery};
-use crate::text::filled;
+use crate::text::{date, filled};
 
 #[async_trait]
 impl MovieSetProvider for Tmdb {
@@ -37,6 +38,7 @@ impl MovieSetProvider for Tmdb {
             name: name.unwrap_or_default(),
             plot,
             ids: vec![tmdb_id(details.id)],
+            movies: movies(details.parts),
             artwork: images::candidates(
                 images,
                 details.poster_path.as_deref(),
@@ -45,4 +47,18 @@ impl MovieSetProvider for Tmdb {
             ),
         })
     }
+
+    async fn set_movies(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<Vec<SetMovie>, ProviderError> {
+        let path = format!("/collection/{}", self.resolve(Kind::Set, id).await?);
+        let details: CollectionDetails = self.http.get(&path, &[("language", &locale.language)]).await?;
+        Ok(movies(details.parts))
+    }
+}
+
+fn movies(parts: Option<Vec<Item>>) -> Vec<SetMovie> {
+    let movie = |part: Item| {
+        let title = filled(part.title).or_else(|| filled(part.original_title))?;
+        Some(SetMovie { id: tmdb_id(part.id), title, release_date: date(part.release_date.as_deref()) })
+    };
+    parts.unwrap_or_default().into_iter().filter_map(movie).collect()
 }

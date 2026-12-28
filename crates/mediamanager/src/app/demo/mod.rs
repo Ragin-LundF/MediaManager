@@ -153,6 +153,7 @@ fn jobs() -> Vec<Job> {
     let job = |id, kind, state, done, total, error_count, library| Job {
         progress: JobProgress { id: JobId(id), kind, state, done, total: Some(total), current: None, error_count },
         library: Some(library),
+        is_quiet: false,
     };
     vec![
         job(1, JobKind::Scan, JobState::Running, 255, 412, 0, SERIES),

@@ -130,6 +130,30 @@ pub struct MovieSet {
     pub files: Vec<MediaFile>,
 }
 
+/// A movie of a collection, as the provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetMovie {
+    pub id: ExternalId,
+    pub title: String,
+    pub release_date: Option<Date>,
+}
+
+/// A movie the provider lists for a set, and who it is in the library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMovie {
+    pub movie: SetMovie,
+    /// In any library, whatever set they are in.
+    pub owners: Vec<MovieId>,
+}
+
+impl ListedMovie {
+    /// Released, and nobody owns it.
+    #[must_use]
+    pub fn is_missing(&self, today: Date) -> bool {
+        self.owners.is_empty() && self.movie.release_date.is_some_and(|date| date <= today)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::date;

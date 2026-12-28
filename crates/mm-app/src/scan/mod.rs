@@ -39,8 +39,18 @@ impl App {
 }
 
 pub(crate) fn start(core: &Arc<Core>, library: LibraryId) -> JobId {
+    add(core, library, false)
+}
+
+/// For a scan that nobody asked for: the user gets no message, also when a folder is away.
+pub(crate) fn start_quietly(core: &Arc<Core>, library: LibraryId) -> JobId {
+    add(core, library, true)
+}
+
+fn add(core: &Arc<Core>, library: LibraryId, is_quiet: bool) -> JobId {
     let shared = Arc::clone(core);
-    let id = core.jobs.start_once(JobKind::Scan, library, move |job| run(&shared, library, job));
+    let work = move |job: &JobContext| run(&shared, library, job);
+    let id = core.jobs.start_once(JobKind::Scan, library, is_quiet, work);
     core.jobs.keep_task(id, Task::Scan(library));
     id
 }
@@ -60,16 +70,28 @@ fn run(core: &Arc<Core>, library: LibraryId, job: &JobContext) -> Result<(), Sto
     let library = core.store.libraries()?.into_iter().find(|stored| stored.id == library);
     let library = library.ok_or_else(|| Stop::failed("", ErrorCode::NotFound))?;
     let settings = core.store.settings()?;
+    // Somebody may have asked for it while it waited.
+    let is_quiet = job.is_quiet();
     for root in &library.roots {
-        scan(core, &library, root, &settings, job)?;
+        let offline = scan(core, &library, root, &settings, job)?;
+        if let Some(code) = offline.filter(|_| !is_quiet) {
+            job.report(ItemError { item: None, label: root.path.display().to_string(), code });
+        }
     }
     if !core.store.unprobed_videos(library.id)?.is_empty() {
-        probe::start(core, library.id);
+        probe::start(core, library.id, is_quiet);
     }
     Ok(())
 }
 
-fn scan(core: &Core, library: &Library, root: &LibraryRoot, settings: &Settings, job: &JobContext) -> Result<(), Stop> {
+/// Gives the reason when the root is offline.
+fn scan(
+    core: &Core,
+    library: &Library,
+    root: &LibraryRoot,
+    settings: &Settings,
+    job: &JobContext,
+) -> Result<Option<ErrorCode>, Stop> {
     let known = core.store.known_files(library.id)?;
     let request = ScanRequest {
         kind: library.kind,
@@ -85,8 +107,8 @@ fn scan(core: &Core, library: &Library, root: &LibraryRoot, settings: &Settings,
         Ok(found) => found,
         Err(ScanError::Cancelled) => return Err(Stop::Cancelled),
         Err(ScanError::Offline(reason)) => {
-            job.report(ItemError { item: None, label: root.path.display().to_string(), code: reason });
-            return set_offline(core, root, true, job);
+            set_offline(core, root, true, job)?;
+            return Ok(Some(reason));
         }
     };
     set_offline(core, root, false, job)?;
@@ -116,7 +138,7 @@ fn scan(core: &Core, library: &Library, root: &LibraryRoot, settings: &Settings,
         core.store.set_files_missing(&found.missing, true)?;
         job.items_changed(library.id);
     }
-    Ok(())
+    Ok(None)
 }
 
 fn set_offline(core: &Core, root: &LibraryRoot, offline: bool, job: &JobContext) -> Result<(), Stop> {

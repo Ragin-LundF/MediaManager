@@ -16,8 +16,10 @@ fn files(folder: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut open = vec![folder.to_owned()];
     while let Some(next) = open.pop() {
-        for entry in fs::read_dir(next).unwrap() {
-            let path = entry.unwrap().path();
+        // A job may have just moved the folder away; whoever waits for the end looks again.
+        let Ok(entries) = fs::read_dir(next) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
             if path.is_dir() {
                 open.push(path);
             } else {

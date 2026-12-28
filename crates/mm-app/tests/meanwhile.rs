@@ -179,6 +179,7 @@ fn edits_of_a_set_survive() {
         plot: Some("In space.".to_owned()),
         ids: vec![id(Provider::Tmdb, "8091")],
         artwork: vec![picture(ArtworkKind::Poster, "https://images.test/set.jpg")],
+        movies: Vec::new(),
     });
     let before = wait(fixture.app.movie_sets()).unwrap().remove(0);
     fixture.world.hold_title("8091");

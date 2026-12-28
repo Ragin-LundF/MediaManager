@@ -19,6 +19,7 @@ mm-store.workspace = true
 async-channel.workspace = true
 async-trait.workspace = true
 keyring.workspace = true
+notify.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["local-offset"] }

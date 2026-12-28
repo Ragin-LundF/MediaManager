@@ -26,6 +26,8 @@ async-channel = "2"
 async-trait = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 keyring = "4.2"
+# The version GPUI brings along.
+notify = "9.0.1"
 quick-xml = "0.43"
 rayon = "1.12"
 regex = "1.13"

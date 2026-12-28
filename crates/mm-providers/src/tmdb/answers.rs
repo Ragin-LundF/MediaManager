@@ -288,4 +288,5 @@ pub struct CollectionDetails {
     pub overview: Option<String>,
     pub poster_path: Option<String>,
     pub backdrop_path: Option<String>,
+    pub parts: Option<Vec<Item>>,
 }

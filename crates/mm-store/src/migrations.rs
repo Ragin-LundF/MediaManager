@@ -9,6 +9,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/003_items_by_folder.sql"),
     include_str!("schema/004_hidden_titles.sql"),
     include_str!("schema/005_unassigned_videos.sql"),
+    include_str!("schema/006_lists_of_sets.sql"),
 ];
 
 pub fn run(connection: &mut Connection) -> Result<()> {
@@ -42,6 +43,21 @@ mod tests {
 
     fn version(connection: &Connection) -> u32 {
         connection.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn an_old_library_gets_room_for_the_lists_of_its_sets() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        run_scripts(&mut connection, &MIGRATIONS[..5]).unwrap();
+        connection.execute_batch("INSERT INTO movie_sets (name, ids, locked) VALUES ('Numbers', '[]', '{}')").unwrap();
+        run(&mut connection).unwrap();
+        let count = |table: &str| {
+            connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get::<_, u32>(0)).unwrap()
+        };
+        assert_eq!((count("movie_sets"), count("movie_set_lists")), (1, 0));
+        let plan = "EXPLAIN QUERY PLAN SELECT id, metadata -> '$.ids' FROM movies";
+        let plan: String = connection.query_row(plan, [], |row| row.get("detail")).unwrap();
+        assert!(plan.contains("COVERING INDEX movies_ids"), "reading all metadata is slow: {plan}");
     }
 
     #[test]

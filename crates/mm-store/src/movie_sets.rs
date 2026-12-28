@@ -5,7 +5,7 @@ use mm_domain::movies::MovieSet;
 use rusqlite::{Transaction, named_params, params};
 
 use crate::sql::{Json, json};
-use crate::{Result, Store, files, items};
+use crate::{Result, Store, files, items, set_lists};
 
 impl Store {
     /// All sets with their movies. Movies without a place of their own follow the others by year.
@@ -70,6 +70,7 @@ fn save_set(tx: &Transaction<'_>, set: &MovieSet) -> Result<MovieSetId> {
             },
             |row| row.get(0).map(MovieSetId),
         )?;
+    set_lists::forget_other_collection(tx, id)?;
     tx.prepare_cached("UPDATE movies SET set_id = NULL, set_position = NULL WHERE set_id = ?1")?.execute([id.0])?;
     let mut assign = tx.prepare_cached("UPDATE movies SET set_id = ?1, set_position = ?2 WHERE id = ?3")?;
     for (movie, position) in set.movies.iter().zip(0_u32..) {

@@ -47,6 +47,14 @@ Dependencies point downwards only. Pure crates do no I/O.
 | `mm-app` | Use cases, job queue and events: the only entry point for the interface. |
 | `mediamanager` | The app: `app/` (no rendering), `ui/<feature>/`, `ui_tests/<feature>`. |
 
+## Scans that start by themselves
+
+`mm-app/src/watch` is one thread that sleeps until macOS reports a change, a job ends or a scan is due. It has no list of
+what the app writes itself: before a scan, `mm_scan::has_changes` compares the reported paths with what the library knows.
+So whoever writes a file into a library must store it under `Core::change_items`, or a needless scan follows. A scan
+that is cancelled or fails is made up for after ten minutes. Tests and demo mode have no watcher unless they call
+`App::scan_by_itself`.
+
 ## Checks
 
 Run before every hand-over:

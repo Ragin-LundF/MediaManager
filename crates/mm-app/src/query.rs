@@ -1,10 +1,10 @@
 //! Lists and details for the UI.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, ShowId};
-use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId};
+use mm_domain::movies::{ListedMovie, Movie, MovieSet};
 use mm_domain::rows::{AttentionFlag, EpisodeRow, MovieRow, ShowRow};
 use mm_domain::tv::{Episode, Season, Show};
 
@@ -100,6 +100,11 @@ impl App {
 
     pub fn movie_sets(&self) -> Reply<Vec<MovieSet>> {
         self.run(|core| Ok(core.store.movie_sets()?))
+    }
+
+    /// The movies the providers list for the sets, also those nobody owns. Sets without a known list are left out.
+    pub fn set_lists(&self) -> Reply<HashMap<MovieSetId, Vec<ListedMovie>>> {
+        self.run(|core| Ok(core.store.set_lists()?))
     }
 
     /// Per movie its titles, cast and directors in lower case, one per line.

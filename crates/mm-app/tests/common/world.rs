@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use mm_app::{DownloadedImage, FileError, ImageError, ImageKind, ProviderError, SearchQuery, Services};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::metadata::{ExternalId, Provider};
-use mm_domain::movies::{MovieMetadata, SetReference};
+use mm_domain::movies::{MovieMetadata, SetMovie, SetReference};
 use mm_domain::scraped::{
     MatchReason, ScrapedEpisode, ScrapedMovie, ScrapedMovieSet, ScrapedSeason, ScrapedShow, SearchResult,
 };
@@ -35,6 +35,8 @@ struct State {
     held_title: Option<String>,
     /// Ids of the titles that were asked for.
     asked: Vec<String>,
+    /// Ids of the sets whose movies were asked for alone.
+    asked_lists: Vec<String>,
     /// Requests that get no answer before there is a connection again.
     offline: usize,
     trash: Vec<PathBuf>,
@@ -126,12 +128,20 @@ impl World {
         self.0.lock().unwrap().sets.push(set);
     }
 
+    pub fn change_sets(&self, change: impl FnOnce(&mut Vec<ScrapedMovieSet>)) {
+        change(&mut self.0.lock().unwrap().sets);
+    }
+
+    pub fn asked_lists(&self) -> Vec<String> {
+        self.0.lock().unwrap().asked_lists.clone()
+    }
+
     /// Downloads with this in their link wait until they may go on.
     pub fn hold_downloads(&self, held: Option<&'static str>) {
         self.0.lock().unwrap().held = held;
     }
 
-    /// The answer about the title with this id, or to a search for this name, waits.
+    /// The answer about the title with this id, to a search for this name, or about the movies of a set (`list 7`) waits.
     pub fn hold_title(&self, id: &str) {
         self.0.lock().unwrap().held_title = Some(id.to_owned());
     }
@@ -316,6 +326,14 @@ impl MovieSetProvider for Fake {
         let set = self.0.0.lock().unwrap().sets.iter().find(|set| set.ids.contains(id)).cloned();
         self.0.on_its_way(&id.value).await;
         set.ok_or(ProviderError::NotFound)
+    }
+
+    async fn set_movies(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<Vec<SetMovie>> {
+        self.0.0.lock().unwrap().asked_lists.push(id.value.clone());
+        self.0.on_its_way(&format!("list {}", id.value)).await;
+        let state = self.0.0.lock().unwrap();
+        let set = state.sets.iter().find(|set| set.ids.contains(id));
+        set.map(|set| set.movies.clone()).ok_or(ProviderError::NotFound)
     }
 }
 

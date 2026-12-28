@@ -10,6 +10,7 @@ mod names;
 mod result;
 mod shows;
 mod snapshot;
+mod touched;
 mod videos;
 mod walk;
 
@@ -23,6 +24,7 @@ use mm_domain::library::{LibraryKind, LibraryRoot};
 
 pub use names::{is_ignored, is_ignored_folder};
 pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
+pub use touched::{has_changes, is_noise};
 pub use walk::modified_of;
 
 use crate::snapshot::Snapshot;

@@ -4,6 +4,7 @@
 //! one with [`App::apply_match`].
 
 mod identify;
+mod lists;
 mod meanwhile;
 mod movies;
 mod sets;
@@ -49,15 +50,28 @@ pub struct ScrapeOptions {
     pub artwork: bool,
     /// Leaves everything as it is that has a value already.
     pub only_empty: bool,
+    /// Changes nothing but the database.
+    pub without_files: bool,
 }
 
 impl Default for ScrapeOptions {
     fn default() -> Self {
-        Self { skipped: BTreeSet::new(), artwork: true, only_empty: false }
+        Self { skipped: BTreeSet::new(), artwork: true, only_empty: false, without_files: false }
     }
 }
 
 impl ScrapeOptions {
+    /// Only for movie sets: finds out which collections they are, and which movies those have.
+    #[must_use]
+    pub fn for_set_lists() -> Self {
+        Self {
+            skipped: [LockableField::Title, LockableField::Plot].into(),
+            artwork: false,
+            only_empty: true,
+            without_files: true,
+        }
+    }
+
     fn locks(&self, item: &LockedFields) -> LockedFields {
         LockedFields { all: item.all, fields: item.fields.union(&self.skipped).copied().collect() }
     }
@@ -120,6 +134,7 @@ impl App {
                 _ => Error::NotFound,
             })?;
             artwork::start_found(&shared, library, orders);
+            lists::after_pick(&shared, item, &scope, locale);
             Ok(problems)
         })
     }
@@ -177,8 +192,8 @@ fn run(
     })?;
     let scrape = Scrape { core, scope: &scope, options, job, connection: Connection::new(job) };
     let orders = std::sync::Mutex::new(Vec::new());
-    let result = pool.install(|| {
-        targets.par_iter().try_for_each(|target| {
+    pool.install(|| {
+        let result = targets.par_iter().try_for_each(|target| {
             job.check()?;
             let label = label_of(&core.store, target.item());
             let found = job.guard(&label, || scrape.item(target, &label));
@@ -189,12 +204,12 @@ fn run(
             }
             job.advance(|| label);
             Ok(())
-        })
-    });
-    // Also for the items done before a cancel or a failure.
-    let orders = orders.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    artwork::start_found(core, library, orders);
-    result
+        });
+        // Also for the items done before a cancel or a failure.
+        let orders = std::mem::take(&mut *orders.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        artwork::start_found(core, library, orders);
+        result.and_then(|()| scrape.lists(&targets.iter().map(Target::item).collect()))
+    })
 }
 
 struct Scrape<'a> {
@@ -231,6 +246,10 @@ impl Scrape<'_> {
         Ok(applied.map_or_else(|code| self.refused(item, label, code), Some))
     }
 
+    fn locale(&self) -> ScrapeLocale {
+        ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape)
+    }
+
     fn refused(&self, item: ItemRef, label: &str, code: ErrorCode) -> Option<Applied> {
         self.job.report(problem(item, label, code));
         None
@@ -248,7 +267,7 @@ impl Scrape<'_> {
                 (source, &series.show.metadata.ids, identify::show_query(&series.show))
             }
         };
-        let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
+        let locale = self.locale();
         match self.connection.ask(|| source.find(ids, &query, &locale), is_offline)? {
             Ok(Match::Found(fetched)) => Ok(Some(fetched)),
             Ok(Match::Unclear(candidates)) => {
@@ -285,7 +304,7 @@ impl Scrape<'_> {
             return Ok(None);
         }
         let provider = self.core.set_provider(&self.scope.settings)?;
-        let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
+        let locale = self.locale();
         match self.connection.ask(|| sets::find(&*provider, &set, &locale), is_offline)? {
             Ok(Some(scraped)) => {
                 let applied = sets::apply(self.core, &set, scraped, self.options, false)?;

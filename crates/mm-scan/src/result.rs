@@ -16,6 +16,16 @@ pub enum FileChange {
     Unchanged(MediaFileId),
 }
 
+impl FileChange {
+    /// The file of the library, if it has one.
+    pub(crate) fn known(self) -> Option<MediaFileId> {
+        match self {
+            Self::New => None,
+            Self::Changed(id) | Self::Unchanged(id) => Some(id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScannedFile {
     /// Relative to the root, spelled as on disk. A disc (`VIDEO_TS`, `BDMV`, `HVDVD_TS`) is one file: the path of its

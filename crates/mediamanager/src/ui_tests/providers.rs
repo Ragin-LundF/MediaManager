@@ -12,10 +12,12 @@ use mm_app::{SecretStore, Services};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::ids::LibraryId;
 use mm_domain::metadata::{ExternalId, Provider};
-use mm_domain::movies::MovieMetadata;
-use mm_domain::scraped::{MatchReason, ScrapedMovie, SearchResult};
+use mm_domain::movies::{MovieMetadata, SetMovie};
+use mm_domain::scraped::{MatchReason, ScrapedMovie, ScrapedMovieSet, SearchResult};
 use mm_files::{Existing, LibraryRoot};
 use mm_providers::{MovieProvider, MovieSetProvider, ScrapeLocale, ShowProvider};
+
+use time::macros::date;
 
 use super::harness::start_on;
 use super::movie::add_library;
@@ -69,7 +71,7 @@ impl Services for World {
     }
 
     fn movie_sets(&self, _: &Provider, _: Option<&str>) -> Option<Arc<dyn MovieSetProvider>> {
-        None
+        Some(Arc::new(self.clone()))
     }
 
     fn shows(&self, _: &Provider, _: Option<&str>) -> Option<Arc<dyn ShowProvider>> {
@@ -144,5 +146,31 @@ impl MovieProvider for World {
             votes: 0,
         };
         Ok(vec![poster(0), poster(1)])
+    }
+}
+
+/// Every set has a movie of 1901, one of 2001 and one without a date.
+#[async_trait]
+impl MovieSetProvider for World {
+    async fn search_sets(
+        &self,
+        query: &SearchQuery,
+        locale: &ScrapeLocale,
+    ) -> Result<Vec<SearchResult>, ProviderError> {
+        self.search_movies(query, locale).await
+    }
+
+    async fn movie_set(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<ScrapedMovieSet, ProviderError> {
+        let movies = self.set_movies(id, locale).await?;
+        Ok(ScrapedMovieSet { name: id.value.clone(), ids: vec![id.clone()], movies, ..ScrapedMovieSet::default() })
+    }
+
+    async fn set_movies(&self, _: &ExternalId, _: &ScrapeLocale) -> Result<Vec<SetMovie>, ProviderError> {
+        let movie = |title: &str, release_date| SetMovie { id: id(title), title: title.to_owned(), release_date };
+        Ok(vec![
+            movie("first", Some(date!(1901 - 01 - 01))),
+            movie("last", Some(date!(2001 - 01 - 01))),
+            movie("someday", None),
+        ])
     }
 }

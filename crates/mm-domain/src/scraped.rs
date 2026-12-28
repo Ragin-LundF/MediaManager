@@ -2,7 +2,7 @@
 
 use crate::artwork::ArtworkCandidate;
 use crate::metadata::ExternalId;
-use crate::movies::MovieMetadata;
+use crate::movies::{MovieMetadata, SetMovie};
 use crate::tv::{EpisodeMetadata, EpisodeNumbers, SeasonMetadata, ShowMetadata};
 
 /// A movie or show found by a search.
@@ -49,6 +49,8 @@ pub struct ScrapedMovieSet {
     pub plot: Option<String>,
     pub ids: Vec<ExternalId>,
     pub artwork: Vec<ArtworkCandidate>,
+    /// All of the collection, also those not released yet.
+    pub movies: Vec<SetMovie>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

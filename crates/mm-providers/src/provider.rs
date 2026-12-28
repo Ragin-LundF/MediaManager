@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use mm_domain::artwork::ArtworkCandidate;
 use mm_domain::metadata::{ExternalId, Provider};
+use mm_domain::movies::SetMovie;
 use mm_domain::scraped::{ScrapedMovie, ScrapedMovieSet, ScrapedShow, SearchResult};
 use mm_domain::settings::ScrapeSettings;
 use mm_domain::tv::EpisodeNumber;
@@ -73,6 +74,9 @@ pub trait MovieSetProvider: Send + Sync {
     -> Result<Vec<SearchResult>, ProviderError>;
 
     async fn movie_set(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<ScrapedMovieSet, ProviderError>;
+
+    /// All movies of the set, with a single request.
+    async fn set_movies(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<Vec<SetMovie>, ProviderError>;
 }
 
 #[async_trait]

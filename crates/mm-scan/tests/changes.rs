@@ -3,10 +3,13 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use common::{Library, all_files, id_of, movies, remember};
+use mm_domain::files::KnownFile;
+use mm_domain::ids::{MediaFileId, Timestamp};
 use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
 use mm_scan::{FileChange, RootScan, ScanError, ScanRequest, scan_root};
@@ -176,4 +179,135 @@ fn skipped_folders_are_not_read() {
     };
     let scan = scan_root(&request, &AtomicBool::new(false), &|_| {}).unwrap();
     assert_eq!(movies(&scan), [("Heat", vec!["heat.mkv"])]);
+}
+
+#[test]
+fn single_paths_tell_whether_a_scan_is_worth_it() {
+    let library = library();
+    let known = remember(&library.scan(&[]));
+    let skipped = ["Samples".to_owned()];
+    let has_changes = |path: &str| {
+        let request = ScanRequest {
+            kind: LibraryKind::Movies,
+            root: &library.root,
+            known: &known,
+            bad_words: &[],
+            skipped_folders: &skipped,
+        };
+        mm_scan::has_changes(&request, &[], [&PathBuf::from(path)], &AtomicBool::new(false))
+    };
+    for known in ["Heat (1995)", "Heat (1995)/Heat.nfo", "Up (2009)", "Up (2009)/VIDEO_TS", "never/there.mkv"] {
+        assert!(!has_changes(known), "{known}");
+    }
+
+    library.write("Samples/a.mkv", "");
+    library.write("Alien/@eaDir/a.mkv", "");
+    for left_out in ["Samples", "Samples/a.mkv", "Alien/@eaDir", "Alien"] {
+        assert!(!has_changes(left_out), "{left_out}");
+    }
+
+    library.write("Heat (1995)/extra/new.mkv", "");
+    library.write("Up (2009)/VIDEO_TS/VTS_01_1.VOB", "new");
+    fs::remove_file(library.path("loose.nfo")).unwrap();
+    for changed in ["Heat (1995)", "Heat (1995)/extra/new.mkv", "Up (2009)/VIDEO_TS/VTS_01_1.VOB", "loose.nfo"] {
+        assert!(has_changes(changed), "{changed}");
+    }
+
+    // The folder is there again, without one of its files.
+    fs::remove_dir_all(library.path("Heat (1995)")).unwrap();
+    library.write("Heat (1995)/Heat.mkv", "");
+    assert!(has_changes("Heat (1995)"));
+}
+
+#[test]
+fn files_a_scan_has_no_use_for_are_no_change() {
+    let library = library();
+    library.write("Heat (1995)/old.log", "");
+    let known = remember(&library.scan(&[]));
+    let has_changes = |path: &str| {
+        let request = ScanRequest {
+            kind: LibraryKind::Movies,
+            root: &library.root,
+            known: &known,
+            bad_words: &[],
+            skipped_folders: &[],
+        };
+        mm_scan::has_changes(&request, &[], [&PathBuf::from(path)], &AtomicBool::new(false))
+    };
+    for useless in ["Heat (1995)/sync.log", "Heat (1995)/old.log", "New (2020)/New.mkv.part"] {
+        library.write(useless, "more");
+        assert!(!has_changes(useless), "{useless}");
+        assert!(!has_changes(useless.split('/').next().unwrap()), "the folder of {useless}");
+    }
+
+    fs::rename(library.path("New (2020)/New.mkv.part"), library.path("New (2020)/New.mkv")).unwrap();
+    for changed in ["New (2020)", "New (2020)/New.mkv"] {
+        assert!(has_changes(changed), "{changed}");
+    }
+    for useful in ["Heat.en.srt", "Heat-any.jpg", "theme.mp3", "Heat.trailer.mov", "tmmignore"] {
+        library.write(&format!("Heat (1995)/{useful}"), "");
+        assert!(has_changes(&format!("Heat (1995)/{useful}")), "{useful}");
+    }
+    fs::remove_file(library.path("Heat (1995)/old.log")).unwrap();
+    assert!(has_changes("Heat (1995)/old.log"), "the library shows it");
+}
+
+#[test]
+fn unassigned_videos_count_when_they_are_gone() {
+    let library = Library::new(LibraryKind::Tv, &["new/a.mkv", "loose.mkv"]);
+    let unassigned = ["new/a.mkv", "loose.mkv"].map(PathBuf::from);
+    let has_changes = |path: &str| {
+        let request = ScanRequest {
+            kind: LibraryKind::Tv,
+            root: &library.root,
+            known: &[],
+            bad_words: &[],
+            skipped_folders: &[],
+        };
+        mm_scan::has_changes(&request, &unassigned, [&PathBuf::from(path)], &AtomicBool::new(false))
+    };
+    assert_eq!(["loose.mkv", "new", "new/a.mkv"].map(has_changes), [false; 3]);
+    fs::remove_file(library.path("new/a.mkv")).unwrap();
+    fs::remove_file(library.path("loose.mkv")).unwrap();
+    assert_eq!(["loose.mkv", "new", "new/a.mkv"].map(has_changes), [true; 3]);
+    fs::remove_dir(library.path("new")).unwrap();
+    assert!(has_changes("new"));
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "measures the release build")]
+fn many_deleted_files_are_compared_quickly() {
+    let library = Library::new(LibraryKind::Movies, &[]);
+    let file = |number: u32| PathBuf::from(format!("Film {number}/film.mkv"));
+    let known: Vec<_> = (0..25_000)
+        .map(|number| KnownFile {
+            id: MediaFileId(i64::from(number)),
+            root_id: library.root.id,
+            path: file(number),
+            size: 0,
+            modified: Timestamp(0),
+            missing: false,
+            owners: Vec::new(),
+        })
+        .collect();
+    let gone: Vec<_> = (30_000..32_000).map(file).collect();
+    let request = ScanRequest {
+        kind: LibraryKind::Movies,
+        root: &library.root,
+        known: &known,
+        bad_words: &[],
+        skipped_folders: &[],
+    };
+    let start = Instant::now();
+    assert!(!mm_scan::has_changes(&request, &[], &gone, &AtomicBool::new(false)));
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_millis(300), "{elapsed:?}");
+}
+
+#[test]
+fn hidden_files_are_noise() {
+    for noise in [".DS_Store", "Heat/.mm-write-a1b2c3.tmp", ".Trashes/501/Heat.mkv", "@eaDir/Heat.mkv"] {
+        assert!(mm_scan::is_noise(Path::new(noise)), "{noise}");
+    }
+    assert!(!mm_scan::is_noise(Path::new("Heat (1995)/Heat.mkv")));
 }

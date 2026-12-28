@@ -42,6 +42,7 @@ impl App {
             core.store.save_settings(&settings)?;
             // Other templates make other names.
             core.events.note_change();
+            core.events.watch().refresh();
             Ok(())
         })
     }

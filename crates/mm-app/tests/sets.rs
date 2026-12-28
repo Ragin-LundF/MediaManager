@@ -9,12 +9,14 @@ use common::{Fixture, library};
 use common::{movies_in, scrape, wait};
 use mm_app::ScrapeOptions;
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::{ItemRef, LibraryId, MovieSetId};
 use mm_domain::library::LibraryKind;
+use mm_domain::locks::LockedFields;
 use mm_domain::metadata::Provider;
-use mm_domain::movies::MovieSet;
+use mm_domain::movies::{MovieSet, SetMovie};
 use mm_domain::scraped::ScrapedMovieSet;
 use std::path::Path;
+use time::macros::date;
 
 #[test]
 fn sets_come_from_the_provider_and_can_be_changed() {
@@ -74,6 +76,7 @@ fn scraped_set() -> ScrapedMovieSet {
         plot: Some("In space.".to_owned()),
         ids: vec![id(Provider::Tmdb, "8091")],
         artwork: vec![picture(ArtworkKind::Poster, "https://images.test/set.jpg")],
+        movies: Vec::new(),
     }
 }
 
@@ -204,4 +207,173 @@ fn a_removed_set_leaves_all_files_where_they_are() {
     assert_eq!(fixture.files("Movies"), before);
     assert_eq!(fixture.world.trash().len(), 0);
     assert_eq!(fixture.movies(library).len(), 2);
+}
+
+/// Of 2026-12-28: three movies that are out, one with a date in the far future and one without any.
+fn with_movies(set: ScrapedMovieSet) -> ScrapedMovieSet {
+    let listed = |tmdb: &str, title: &str, release_date| SetMovie {
+        id: id(Provider::Tmdb, tmdb),
+        title: title.to_owned(),
+        release_date,
+    };
+    let movies = vec![
+        listed("348", "Alien", Some(date!(1979 - 05 - 25))),
+        listed("679", "Aliens", Some(date!(1986 - 07 - 18))),
+        listed("8077", "Alien 3", Some(date!(1992 - 05 - 22))),
+        listed("1", "Alien Forever", Some(date!(9999 - 01 - 01))),
+        listed("2", "Alien Someday", None),
+    ];
+    ScrapedMovieSet { movies, ..set }
+}
+
+/// Titles that nobody owns, and whether they are out.
+fn holes(fixture: &Fixture) -> Vec<(String, bool)> {
+    let today = date!(2026 - 12 - 28);
+    let lists = wait(fixture.app.set_lists()).unwrap();
+    let nobodys = lists.into_values().flatten().filter(|listed| listed.owners.is_empty());
+    nobodys.map(|listed| (listed.movie.title.clone(), listed.is_missing(today))).collect()
+}
+
+fn wait_for_holes(fixture: &Fixture, count: usize) {
+    for _ in 0..10_000 {
+        if holes(fixture).len() == count {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("still {:?}", holes(fixture));
+}
+
+fn holes_of(titles: &[(&str, bool)]) -> Vec<(String, bool)> {
+    titles.iter().map(|(title, is_missing)| ((*title).to_owned(), *is_missing)).collect()
+}
+
+const LATER: [(&str, bool); 2] = [("Alien Forever", false), ("Alien Someday", false)];
+
+#[test]
+fn matched_movies_bring_the_list_of_their_set_once() {
+    let (fixture, library) = movies_in(&[("Alien (1979)/a.mkv", "a"), ("Aliens (1986)/b.mkv", "bb")]);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    // The set stays out of this one.
+    fixture.world.add_movie(movie("8077", "Alien 3", 1992));
+    let items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+
+    // The provider does not know the set: the movies are matched all the same.
+    let job = fixture.app.start_scrape(library, items.clone(), ScrapeOptions::default());
+    assert_eq!(fixture.finish(job), []);
+    assert_eq!(fixture.movies(library).iter().filter(|movie| movie.set_id.is_some()).count(), 2);
+    assert_eq!((fixture.world.asked_lists().len(), holes(&fixture)), (1, vec![]));
+
+    fixture.world.add_set(with_movies(scraped_set()));
+    for _ in 0..2 {
+        assert_eq!(fixture.finish(fixture.app.start_scrape(library, items.clone(), ScrapeOptions::default())), []);
+    }
+    assert_eq!(fixture.world.asked_lists().len(), 2, "one request, and none for a list that is known");
+    assert_eq!(holes(&fixture), holes_of(&[&[("Alien 3", true)], &LATER[..]].concat()));
+    assert!(!fixture.read("Movies/Alien (1979)/a.nfo").contains("Alien 3"));
+
+    // In another library, and in no set.
+    fixture.write("More/Alien 3 (1992)/c.mkv", "ccc");
+    let more = fixture.add_library("More", LibraryKind::Movies);
+    fixture.scan(more);
+    scrape(&fixture, more, "Alien 3");
+    assert_eq!(holes(&fixture), holes_of(&LATER));
+    let alien_3 = ItemRef::Movie(fixture.movie(more, "Alien 3").id);
+    wait(fixture.app.remove_items(vec![alien_3])).unwrap();
+    assert_eq!(holes(&fixture)[0], ("Alien 3".to_owned(), true));
+}
+
+#[test]
+fn a_picked_movie_brings_the_list_and_another_collection_replaces_it() {
+    let (fixture, library) = movies_in(&[("Alien (1979)/a.mkv", "a")]);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_set(with_movies(scraped_set()));
+    let alien = ItemRef::Movie(fixture.movies(library)[0].id);
+    // Neither the pick nor its undo waits for the list, and a list on its way does not keep the app from ending.
+    fixture.world.hold_title("list 8091");
+    let pick = || wait(fixture.app.apply_match(alien, id(Provider::Tmdb, "348"), ScrapeOptions::default())).unwrap();
+    pick();
+    wait(fixture.app.undo_match(alien)).unwrap();
+    pick();
+    assert_eq!(holes(&fixture).len(), 0);
+    fixture.world.let_go();
+    wait_for_holes(&fixture, 4);
+
+    let set = ItemRef::MovieSet(wait(fixture.app.movie_sets()).unwrap()[0].id);
+    let pick = |collection: &str| {
+        wait(fixture.app.apply_match(set, id(Provider::Tmdb, collection), ScrapeOptions::default())).unwrap();
+        holes(&fixture).len()
+    };
+    fixture.world.change_sets(|sets| sets[0].movies.truncate(3));
+    assert_eq!(pick("8091"), 2, "a new list replaces the old one");
+    fixture.world.change_sets(|sets| sets[0].movies.clear());
+    assert_eq!(pick("8091"), 2, "nothing is no news");
+    fixture.world.add_set(ScrapedMovieSet { ids: vec![id(Provider::Tmdb, "9")], ..scraped_set() });
+    assert_eq!(pick("9"), 0);
+}
+
+#[test]
+fn sets_from_before_get_their_lists_without_touching_files() {
+    let (fixture, library, set) = with_info_folder("Movies/Sets");
+    fixture.world.add_set(with_movies(scraped_set()));
+    let locked = MovieSet { locked: LockedFields { all: true, ..set.locked.clone() }, ..set.clone() };
+    for lock in [false, true] {
+        if lock {
+            wait(fixture.app.remove_movie_set(set.id)).unwrap();
+            let new = MovieSet { id: MovieSetId::NEW, ..locked.clone() };
+            wait(fixture.app.save_movie_set(new.clone(), new)).unwrap();
+        }
+        assert_eq!(holes(&fixture), []);
+        let id = wait(fixture.app.movie_sets()).unwrap()[0].id;
+        let files = fixture.files("Movies");
+        let job = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(id)], ScrapeOptions::for_set_lists());
+        assert_eq!(fixture.finish(job), []);
+        assert_eq!((holes(&fixture).len(), fixture.files("Movies")), (3, files));
+    }
+}
+
+#[test]
+fn a_list_on_its_way_does_not_keep_the_app_from_ending() {
+    let (fixture, library) = movies_in(&[("Alien (1979)/a.mkv", "a")]);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.hold_title("list 8091");
+    let alien = ItemRef::Movie(fixture.movies(library)[0].id);
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    wait(fixture.app.apply_match(alien, id(Provider::Tmdb, "348"), options)).unwrap();
+    fixture.world.wait_for_title("list 8091");
+    let start = std::time::Instant::now();
+    assert!(fixture.app.finish(std::time::Duration::from_secs(5)));
+    drop(fixture);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn a_set_without_id_gets_its_list_without_touching_files() {
+    let nfo = "<movie><title>Alien</title><set><name>Alien Collection</name></set><mine>1</mine></movie>";
+    let (fixture, library) = movies_in(&[("Alien (1979)/a.mkv", "a"), ("Alien (1979)/a.nfo", nfo)]);
+    fixture.world.add_set(with_movies(scraped_set()));
+    let set = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    assert_eq!(set.ids, []);
+    let files = fixture.files("Movies");
+    let job = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(set.id)], ScrapeOptions::for_set_lists());
+    assert_eq!(fixture.finish(job), []);
+    let found = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    assert_eq!(found, MovieSet { ids: vec![id(Provider::Tmdb, "8091")], ..set });
+    assert_eq!(holes(&fixture).len(), 4, "all but the one with the same name and year");
+    assert_eq!((fixture.read("Movies/Alien (1979)/a.nfo").as_str(), fixture.files("Movies")), (nfo, files));
+}
+
+#[test]
+fn a_match_writes_the_nfo_of_a_set_again_when_nothing_else_is_new() {
+    let (fixture, library, set) = with_info_folder("Elsewhere");
+    fixture.world.add_set(scraped_set());
+    // No folder can be made there.
+    fixture.write("Elsewhere/Alien Collection", "in the way");
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    let job = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(set.id)], options);
+    assert_eq!(fixture.finish(job).len(), 1);
+    std::fs::remove_file(fixture.path("Elsewhere/Alien Collection")).unwrap();
+    assert_eq!(fixture.finish(fixture.app.retry_job(job).unwrap()), []);
+    assert_ne!(fixture.files("Elsewhere/Alien Collection"), Vec::<String>::new());
 }

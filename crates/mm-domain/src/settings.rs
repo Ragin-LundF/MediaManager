@@ -1,6 +1,7 @@
 //! Settings of the app. API keys are not here: they live in the OS keychain.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -53,11 +54,37 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// How often all libraries are scanned, whatever else happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanInterval {
+    #[default]
+    Off,
+    Hourly,
+    SixHours,
+    Daily,
+}
+
+impl ScanInterval {
+    #[must_use]
+    pub fn duration(self) -> Option<Duration> {
+        match self {
+            Self::Off => None,
+            Self::Hourly => Some(Duration::from_hours(1)),
+            Self::SixHours => Some(Duration::from_hours(6)),
+            Self::Daily => Some(Duration::from_hours(24)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScanSettings {
     /// Looks for changes in all libraries when the app starts.
     pub at_start: bool,
+    /// Scans a library when something in its folders changes.
+    pub watch_folders: bool,
+    pub interval: ScanInterval,
     /// Folder names that are never scanned, besides the built-in ones.
     pub skipped_folders: Vec<String>,
     /// Words that are never part of a title.
@@ -68,7 +95,14 @@ pub struct ScanSettings {
 
 impl Default for ScanSettings {
     fn default() -> Self {
-        Self { at_start: true, skipped_folders: Vec::new(), bad_words: Vec::new(), ffprobe_path: None }
+        Self {
+            at_start: true,
+            watch_folders: true,
+            interval: ScanInterval::default(),
+            skipped_folders: Vec::new(),
+            bad_words: Vec::new(),
+            ffprobe_path: None,
+        }
     }
 }
 
@@ -127,10 +161,18 @@ mod tests {
 
     #[test]
     fn settings_of_another_version_still_load() {
-        let settings: Settings =
-            serde_json::from_str(r#"{"appearance":{"color_mode":"dark"},"scan":{"removed_option":true}}"#).unwrap();
+        let settings: Settings = serde_json::from_str(
+            r#"{"appearance":{"color_mode":"dark"},"scan":{"at_start":false,"removed_option":true}}"#,
+        )
+        .unwrap();
         let expected = Settings {
             appearance: AppearanceSettings { color_mode: ColorMode::Dark, ..Default::default() },
+            scan: ScanSettings {
+                at_start: false,
+                watch_folders: true,
+                interval: ScanInterval::Off,
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(settings, expected);

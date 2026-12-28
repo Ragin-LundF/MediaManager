@@ -50,6 +50,10 @@ impl JobContext {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    pub fn is_quiet(&self) -> bool {
+        self.queue.is_quiet(self.id)
+    }
+
     /// For calls that stop on a flag.
     pub fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel

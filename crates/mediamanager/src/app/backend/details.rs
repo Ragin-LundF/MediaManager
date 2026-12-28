@@ -1,10 +1,12 @@
 //! Everything about one item, loaded when its page asks. In demo mode it is invented.
 
+use std::collections::HashMap;
+
 use gpui_kit::{App, AppContext as _, Task};
 use mm_app::{Error, Result, Saved};
 use mm_domain::ids::{MovieId, MovieSetId};
 use mm_domain::jobs::ItemError;
-use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::movies::{ListedMovie, Movie, MovieSet};
 
 use super::Backend;
 use crate::app::demo;
@@ -22,6 +24,14 @@ pub fn movie_sets(cx: &App) -> Task<Result<Vec<MovieSet>>> {
     match Backend::app(cx) {
         Some(app) => cx.background_spawn(async move { app.movie_sets().await }),
         None => Task::ready(Ok(demo::movie::sets())),
+    }
+}
+
+/// What the providers list for the sets.
+pub fn set_lists(cx: &App) -> Task<Result<HashMap<MovieSetId, Vec<ListedMovie>>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.set_lists().await }),
+        None => Task::ready(Ok(demo::movie::set_lists())),
     }
 }
 

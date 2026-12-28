@@ -19,13 +19,13 @@ impl App {
     /// Reads the technical data of the videos that have none. A scan starts this job by itself. It fails with
     /// [`ErrorCode::ToolMissing`] when there is no `ffprobe`.
     pub fn start_probe(&self, library: LibraryId) -> JobId {
-        start(&self.core, library)
+        start(&self.core, library, false)
     }
 }
 
-pub(crate) fn start(core: &Arc<Core>, library: LibraryId) -> JobId {
+pub(crate) fn start(core: &Arc<Core>, library: LibraryId, is_quiet: bool) -> JobId {
     let shared = Arc::clone(core);
-    core.jobs.start_once(JobKind::Probe, library, move |job| run(&shared, library, job))
+    core.jobs.start_once(JobKind::Probe, library, is_quiet, move |job| run(&shared, library, job))
 }
 
 fn run(core: &Core, library: LibraryId, job: &JobContext) -> Result<(), Stop> {
