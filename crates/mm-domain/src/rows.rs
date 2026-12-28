@@ -43,6 +43,7 @@ pub struct MovieRow {
     pub year: Option<u16>,
     pub poster: Option<ImageRef>,
     pub genres: Vec<String>,
+    pub tags: Vec<String>,
     pub certification: Option<String>,
     /// 0 to 10.
     pub rating: Option<f32>,
@@ -51,6 +52,9 @@ pub struct MovieRow {
     pub source: Option<MediaSource>,
     pub resolution: Option<Resolution>,
     pub hdr: Vec<HdrFormat>,
+    pub video_codec: Option<String>,
+    /// Of all versions, without duplicates.
+    pub audio_languages: Vec<String>,
     /// Size of all videos in bytes.
     pub size: u64,
     pub watched: bool,
@@ -68,6 +72,7 @@ pub struct ShowRow {
     pub year: Option<u16>,
     pub poster: Option<ImageRef>,
     pub genres: Vec<String>,
+    pub tags: Vec<String>,
     pub certification: Option<String>,
     /// 0 to 10.
     pub rating: Option<f32>,
@@ -77,7 +82,7 @@ pub struct ShowRow {
     /// Episodes with a video.
     pub episode_count: u32,
     pub watched_count: u32,
-    /// Aired episodes without a video.
+    /// Aired episodes without a video, not counting the specials.
     pub missing_count: u32,
     pub added: Timestamp,
     pub attention: Vec<AttentionFlag>,

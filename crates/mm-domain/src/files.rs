@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::artwork::ArtworkKind;
-use crate::ids::{MediaFileId, RootId, Timestamp};
+use crate::ids::{ItemRef, MediaFileId, RootId, Timestamp};
 use crate::streams::MediaInfo;
 
 /// What the name of a subtitle file says about it (`Movie.de.forced.srt`).
@@ -51,4 +51,18 @@ pub struct MediaFile {
     pub missing: bool,
     /// `None` until the file was probed.
     pub info: Option<MediaInfo>,
+}
+
+/// What the library remembers of a file, so that a scan can tell new, changed and vanished files apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownFile {
+    pub id: MediaFileId,
+    pub root_id: RootId,
+    /// Relative to the root.
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified: Timestamp,
+    pub missing: bool,
+    /// Several for a file with several episodes.
+    pub owners: Vec<ItemRef>,
 }

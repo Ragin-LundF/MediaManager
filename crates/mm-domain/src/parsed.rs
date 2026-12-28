@@ -22,6 +22,8 @@ pub struct ParsedName {
     pub source: Option<MediaSource>,
     pub resolution: Option<Resolution>,
     pub languages: Vec<String>,
+    /// The original audio track is included too (`German.DL`).
+    pub dual_language: bool,
     /// Number of the part when a video is split (`cd1`).
     pub part: Option<u8>,
     /// Label after the title and year that tells versions apart (`Heat (1995) - 1080p`).

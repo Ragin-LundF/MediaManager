@@ -7,10 +7,15 @@ macro_rules! ids {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(transparent)]
         pub struct $name(pub i64);
+
+        impl $name {
+            /// Marks something that is not stored yet; saving it assigns the real id.
+            pub const NEW: Self = Self(0);
+        }
     )+};
 }
 
-ids!(LibraryId, RootId, MovieId, MovieSetId, ShowId, SeasonId, EpisodeId, MediaFileId, JobId);
+ids!(LibraryId, RootId, MovieId, MovieSetId, ShowId, SeasonId, EpisodeId, MediaFileId, JobId, RenameRunId, RenameOperationId);
 
 /// A point in time as whole seconds since 1970 (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

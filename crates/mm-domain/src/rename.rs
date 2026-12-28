@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ItemRef, RootId};
+use crate::ids::{ItemRef, RenameOperationId, RenameRunId, RootId, Timestamp};
 
 /// All paths are relative to the root of the item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,4 +51,33 @@ pub struct ItemRename {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RenamePlan {
     pub items: Vec<ItemRename>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenameRunState {
+    /// Running, or interrupted when no job is working on it.
+    Open,
+    Finished,
+    Undone,
+}
+
+/// One entry of the rename history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameRun {
+    pub id: RenameRunId,
+    pub started: Timestamp,
+    pub state: RenameRunState,
+    pub item_count: u32,
+}
+
+/// An operation as the journal knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournaledOperation {
+    pub id: RenameOperationId,
+    pub item: ItemRef,
+    pub root_id: RootId,
+    pub operation: RenameOperation,
+    /// A crash can lose the newest marks: look at the disk before trusting `false`.
+    pub done: bool,
 }
