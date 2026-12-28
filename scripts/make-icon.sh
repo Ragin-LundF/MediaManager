@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regenerates crates/mediamanager/assets/icon/AppIcon.icns from app.svg (macOS iconutil + Inkscape).
+# Regenerates crates/mediamanager/assets/icon/AppIcon.icns from AppIcon.svg (macOS iconutil + Inkscape).
 # The .icns is checked in, so packaging needs no Inkscape; run this after changing the SVG.
 set -euo pipefail
 
@@ -13,9 +13,9 @@ rm -rf "$work"
 mkdir -p "$iconset"
 
 for size in 16 32 128 256 512; do
-  "$inkscape" "$icon_dir/app.svg" --export-type=png -w "$size" -h "$size" \
+  "$inkscape" "$icon_dir/AppIcon.svg" --export-type=png -w "$size" -h "$size" \
     --export-filename="$iconset/icon_${size}x${size}.png" 2>/dev/null
-  "$inkscape" "$icon_dir/app.svg" --export-type=png -w $((size * 2)) -h $((size * 2)) \
+  "$inkscape" "$icon_dir/AppIcon.svg" --export-type=png -w $((size * 2)) -h $((size * 2)) \
     --export-filename="$iconset/icon_${size}x${size}@2x.png" 2>/dev/null
 done
 

@@ -13,7 +13,21 @@ export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 cargo run -p mediamanager                             # MEDIAMANAGER_LOG=info shows more of the log
 ```
 
-RustRover has run configurations for this, the checks and the app bundle (`.run/`).
+RustRover has run configurations for this, demo mode, a test library, the checks and the app bundle (`.run/`).
+
+| Variable | Effect |
+|---|---|
+| `MEDIAMANAGER_DATA=<folder>` | Another folder for the database, thumbnails and settings. Use it for every try-out. |
+| `MEDIAMANAGER_DEMO=lib/movies` | Demo mode: invented titles, nothing is read or written. `app/demo/link.rs` lists what a link can say. |
+| `MEDIAMANAGER_LOG=debug` | More of the log, on the standard error output. |
+
+A library with real, tiny videos to try everything on, in a new folder (needs `ffmpeg`; sizes are movies, series and
+episodes):
+
+```bash
+cargo run --release -p mm-app --example generate_library -- /tmp/test-library 500 40 1200
+MEDIAMANAGER_DATA=/tmp/test-data cargo run -p mediamanager
+```
 
 ## Crates
 
@@ -46,8 +60,19 @@ cargo fmt --all --check
 Tests use temp folders only, never real media, and no network. UI texts live in
 `crates/mediamanager/src/app/i18n/`; a test proves that both languages have the same keys.
 
+Some tests need `ffmpeg`, the network or a lot of time, and only run by hand:
+
+```bash
+cargo test --release -p mm-app --test end_to_end -- --ignored   # all steps on a generated library; one show from TVmaze
+cargo test -p mm-probe -- --ignored                             # the real ffprobe
+```
+
+[performance.md](performance.md) has the measurements and their commands. The pictures in `docs/screenshots` come from
+`ui_tests/pictures.rs`, which paints demo mode without a screen.
+
 ## Build the app
 
 `scripts/package-app.sh` writes `target/release/MediaManager.app`, signed ad hoc: the first start needs
-right-click > Open. The icon is a placeholder; after changing `crates/mediamanager/assets/icon/app.svg`, run
+right-click > Open. It needs `cargo install --locked cargo-about`, which collects the licences of all libraries; a licence
+that is not in `scripts/licenses/about.toml` stops it. After changing the icon, `crates/mediamanager/assets/icon/AppIcon.svg`, run
 `scripts/make-icon.sh` (needs Inkscape).

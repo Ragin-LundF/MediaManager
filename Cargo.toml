@@ -6,6 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
+publish = false
 
 [workspace.dependencies]
 mm-domain = { path = "crates/mm-domain" }
@@ -51,10 +52,6 @@ walkdir = "3.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-
-# shortcut: the crates list their dependencies before the code that needs them; remove this once all have content.
-[workspace.lints.cargo]
-unused_dependencies = "allow"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

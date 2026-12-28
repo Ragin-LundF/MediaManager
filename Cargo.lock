@@ -4478,7 +4478,6 @@ dependencies = [
  "mm-app",
  "mm-domain",
  "mm-files",
- "mm-naming",
  "mm-providers",
  "resvg",
  "serde",
@@ -4579,8 +4578,6 @@ dependencies = [
  "mm-scan",
  "mm-store",
  "rayon",
- "serde",
- "serde_json",
  "tempfile",
  "thiserror 2.0.26",
  "time",
@@ -4632,7 +4629,6 @@ version = "0.1.0"
 dependencies = [
  "mm-domain",
  "quick-xml 0.43.0",
- "serde_json",
  "thiserror 2.0.26",
  "time",
 ]
@@ -4643,7 +4639,6 @@ version = "0.1.0"
 dependencies = [
  "mm-domain",
  "regex",
- "serde_json",
  "time",
  "unicode-normalization",
 ]
@@ -4653,7 +4648,6 @@ name = "mm-probe"
 version = "0.1.0"
 dependencies = [
  "mm-domain",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.26",

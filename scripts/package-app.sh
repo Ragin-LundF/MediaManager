@@ -1,20 +1,28 @@
 #!/bin/bash
-# Builds target/release/MediaManager.app: release binary, Info.plist, icon. Signed ad hoc and not notarized, so
+# Builds target/release/MediaManager.app: release binary, Info.plist, icon, licences. Signed ad hoc and not notarized, so
 # Gatekeeper asks on the first launch (right-click > Open), and macOS asks for folder permissions after every build.
+# Needs cargo-about: cargo install --locked cargo-about
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH" # rustup proxy, so rust-toolchain.toml applies
 
+export PATH="$PATH:$HOME/.cargo/bin" # cargo-about
+
+command -v cargo-about >/dev/null || { echo "missing: cargo install --locked cargo-about" >&2; exit 1; }
 cargo build --release --locked -p mediamanager
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 app="target/release/MediaManager.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+licenses="$app/Contents/Resources/Licenses"
+mkdir -p "$app/Contents/MacOS" "$licenses"
 cp target/release/MediaManager "$app/Contents/MacOS/"
 cp crates/mediamanager/assets/icon/AppIcon.icns "$app/Contents/Resources/"
+cp NOTICE crates/mediamanager/assets/fonts/licenses/*.txt crates/mediamanager/assets/icons/LICENSE-LUCIDE.txt "$licenses/"
+cargo about generate --locked --fail -m crates/mediamanager/Cargo.toml -c scripts/licenses/about.toml \
+  -o "$licenses/THIRD-PARTY-NOTICES.txt" scripts/licenses/about.hbs
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
