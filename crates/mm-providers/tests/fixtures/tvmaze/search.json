@@ -1,0 +1,59 @@
+[
+ {
+  "score": 0.53890556,
+  "show": {
+   "id": 27436,
+   "url": "https://www.tvmaze.com/shows/27436/la-casa-de-papel",
+   "name": "La Casa de Papel",
+   "type": "Scripted",
+   "language": "Spanish",
+   "genres": [
+    "Action",
+    "Crime",
+    "Thriller"
+   ],
+   "status": "Ended",
+   "runtime": null,
+   "averageRuntime": 60,
+   "premiered": "2017-05-02",
+   "ended": "2021-12-03",
+   "officialSite": "https://www.netflix.com/title/80192098",
+   "schedule": {
+    "time": "",
+    "days": []
+   },
+   "rating": {
+    "average": 8
+   },
+   "weight": 99,
+   "network": null,
+   "webChannel": {
+    "id": 1,
+    "name": "Netflix",
+    "country": null,
+    "officialSite": "https://www.netflix.com/"
+   },
+   "dvdCountry": null,
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 327417,
+    "imdb": "tt6468322"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/376/940830.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/376/940830.jpg"
+   },
+   "summary": "<p>A group of very peculiar robbers have assaulted the Factory of Moneda and Timbre to carry out the most perfect robbery in the history of Spain and taking home 2,400 million euros.</p>",
+   "updated": 1783193671,
+   "_links": {
+    "self": {
+     "href": "https://api.tvmaze.com/shows/27436"
+    },
+    "previousepisode": {
+     "href": "https://api.tvmaze.com/episodes/2098588",
+     "name": "Una tradición familiar"
+    }
+   }
+  }
+ }
+]

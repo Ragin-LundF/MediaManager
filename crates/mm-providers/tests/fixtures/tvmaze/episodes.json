@@ -1,0 +1,89 @@
+[
+ {
+  "id": 1150962,
+  "url": "https://www.tvmaze.com/episodes/1150962/la-casa-de-papel-1x01-efectuar-lo-acordado",
+  "name": "Efectuar lo acordado",
+  "season": 1,
+  "number": 1,
+  "type": "regular",
+  "airdate": "2017-05-02",
+  "airtime": "22:45",
+  "airstamp": "2017-05-02T20:45:00+00:00",
+  "runtime": 75,
+  "rating": {
+   "average": 7.9
+  },
+  "image": {
+   "medium": "https://static.tvmaze.com/uploads/images/medium_landscape/442/1105759.jpg",
+   "original": "https://static.tvmaze.com/uploads/images/original_untouched/442/1105759.jpg"
+  },
+  "summary": "<p>The professor recruits Tokio and 7 other criminals for a grand heist, targeting the Royal Mint of Spain.</p>",
+  "_links": {
+   "self": {
+    "href": "https://api.tvmaze.com/episodes/1150962"
+   },
+   "show": {
+    "href": "https://api.tvmaze.com/shows/27436",
+    "name": "La Casa de Papel"
+   }
+  }
+ },
+ {
+  "id": 1150963,
+  "url": "https://www.tvmaze.com/episodes/1150963/la-casa-de-papel-1x02-imprudencias-letales",
+  "name": "Imprudencias letales",
+  "season": 1,
+  "number": 2,
+  "type": "regular",
+  "airdate": "2017-05-09",
+  "airtime": "22:45",
+  "airstamp": "2017-05-09T20:45:00+00:00",
+  "runtime": 75,
+  "rating": {
+   "average": 7.9
+  },
+  "image": {
+   "medium": "https://static.tvmaze.com/uploads/images/medium_landscape/442/1105760.jpg",
+   "original": "https://static.tvmaze.com/uploads/images/original_untouched/442/1105760.jpg"
+  },
+  "summary": "<p>Hostage negotiator Raquel makes initial contact with the Professor. One of the hostages is a crucial part of the thieves' plans.</p>",
+  "_links": {
+   "self": {
+    "href": "https://api.tvmaze.com/episodes/1150963"
+   },
+   "show": {
+    "href": "https://api.tvmaze.com/shows/27436",
+    "name": "La Casa de Papel"
+   }
+  }
+ },
+ {
+  "id": 1836381,
+  "url": "https://www.tvmaze.com/episodes/1836381/la-casa-de-papel-s04-special-la-casa-de-papel-the-phenomenon",
+  "name": "La Casa de Papel: The Phenomenon",
+  "season": 4,
+  "number": null,
+  "type": "insignificant_special",
+  "airdate": "2020-04-03",
+  "airtime": "",
+  "airstamp": "2020-04-03T12:00:00+00:00",
+  "runtime": 57,
+  "rating": {
+   "average": 8.3
+  },
+  "image": {
+   "medium": "https://static.tvmaze.com/uploads/images/medium_landscape/354/886651.jpg",
+   "original": "https://static.tvmaze.com/uploads/images/original_untouched/354/886651.jpg"
+  },
+  "summary": "<p>A documentary on why and how \"Money Heist\" sparked a wave of enthusiasm around the world for a lovable group of thieves and their professor.</p>",
+  "_links": {
+   "self": {
+    "href": "https://api.tvmaze.com/episodes/1836381"
+   },
+   "show": {
+    "href": "https://api.tvmaze.com/shows/27436",
+    "name": "La Casa de Papel"
+   }
+  }
+ }
+]

@@ -1,0 +1,63 @@
+{
+ "_id": "5256c89f19c2956ff6046d47",
+ "id": 3624,
+ "air_date": "2011-04-17",
+ "name": "Season 1",
+ "overview": "English season text.",
+ "poster_path": "/s1.jpg",
+ "season_number": 1,
+ "vote_average": 8.3,
+ "episodes": [
+  {
+   "air_date": "2011-04-17",
+   "episode_number": 1,
+   "episode_type": "standard",
+   "id": 63056,
+   "name": "Winter Is Coming",
+   "overview": "English text 1.",
+   "production_code": "101",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": null,
+   "vote_average": 8.1,
+   "vote_count": 396,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": "2011-04-24",
+   "episode_number": 2,
+   "episode_type": "standard",
+   "id": 63057,
+   "name": "The Kingsroad",
+   "overview": "English text 2.",
+   "production_code": "102",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": null,
+   "vote_average": 8.1,
+   "vote_count": 396,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": "2011-04-31",
+   "episode_number": 3,
+   "episode_type": "standard",
+   "id": 63058,
+   "name": "Episode 3",
+   "overview": "",
+   "production_code": "103",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": null,
+   "vote_average": 8.1,
+   "vote_count": 396,
+   "crew": [],
+   "guest_stars": []
+  }
+ ]
+}

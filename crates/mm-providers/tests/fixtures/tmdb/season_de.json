@@ -1,0 +1,103 @@
+{
+ "_id": "5256c89f19c2956ff6046d47",
+ "id": 3624,
+ "air_date": "2011-04-17",
+ "name": "Staffel 1",
+ "overview": "",
+ "poster_path": "/s1.jpg",
+ "season_number": 1,
+ "vote_average": 8.3,
+ "episodes": [
+  {
+   "air_date": "2011-04-17",
+   "episode_number": 1,
+   "episode_type": "standard",
+   "id": 63056,
+   "name": "Der Winter naht",
+   "overview": "Deutscher Text.",
+   "production_code": "101",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": "/still.jpg",
+   "vote_average": 8.1,
+   "vote_count": 396,
+   "crew": [
+    {
+     "department": "Directing",
+     "job": "Director",
+     "credit_id": "a",
+     "id": 44797,
+     "name": "Tim Van Patten",
+     "profile_path": null
+    }
+   ],
+   "guest_stars": [
+    {
+     "character": "Benjen Stark",
+     "credit_id": "b",
+     "order": 61,
+     "id": 119783,
+     "name": "Joseph Mawle",
+     "profile_path": null
+    }
+   ]
+  },
+  {
+   "air_date": "2011-04-24",
+   "episode_number": 2,
+   "episode_type": "standard",
+   "id": 63057,
+   "name": "Folge 2",
+   "overview": "",
+   "production_code": "102",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": null,
+   "vote_average": 8.1,
+   "vote_count": 396,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": null,
+   "episode_number": 3,
+   "episode_type": "standard",
+   "id": 63058,
+   "name": "Folge 3",
+   "overview": "",
+   "production_code": "103",
+   "runtime": null,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": null,
+   "vote_average": 0.0,
+   "vote_count": 0,
+   "crew": [],
+   "guest_stars": []
+  }
+ ],
+ "images": {
+  "posters": [
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": "en",
+    "file_path": "/s1-en.jpg",
+    "vote_average": 5.0,
+    "vote_count": 1,
+    "width": 2000
+   },
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": "de",
+    "file_path": "/s1-de.jpg",
+    "vote_average": 4.0,
+    "vote_count": 1,
+    "width": 2000
+   }
+  ]
+ }
+}

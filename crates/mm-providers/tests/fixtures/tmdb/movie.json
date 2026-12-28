@@ -1,0 +1,332 @@
+{
+ "adult": false,
+ "id": 129,
+ "original_language": "ja",
+ "original_title": "千と千尋の神隠し",
+ "title": "千と千尋の神隠し",
+ "overview": "",
+ "tagline": "",
+ "release_date": "2001-07-20",
+ "status": "Released",
+ "runtime": 125,
+ "popularity": 1.0,
+ "video": false,
+ "budget": 0,
+ "revenue": 0,
+ "homepage": null,
+ "imdb_id": "tt0245429",
+ "vote_average": 8.5,
+ "vote_count": 16000,
+ "poster_path": "/main.jpg",
+ "backdrop_path": "/main-back.jpg",
+ "genres": [
+  {
+   "id": 16,
+   "name": "Animation"
+  },
+  {
+   "id": 14,
+   "name": "Fantasy"
+  }
+ ],
+ "belongs_to_collection": {
+  "id": 9000,
+  "name": "Example Filmreihe",
+  "poster_path": null,
+  "backdrop_path": null
+ },
+ "production_companies": [
+  {
+   "id": 10342,
+   "logo_path": null,
+   "name": "Studio Ghibli",
+   "origin_country": "JP"
+  }
+ ],
+ "production_countries": [
+  {
+   "iso_3166_1": "JP",
+   "name": "Japan"
+  }
+ ],
+ "spoken_languages": [
+  {
+   "english_name": "Japanese",
+   "iso_639_1": "ja",
+   "name": "日本語"
+  }
+ ],
+ "translations": {
+  "translations": [
+   {
+    "iso_3166_1": "GB",
+    "iso_639_1": "en",
+    "name": "English",
+    "english_name": "English",
+    "data": {
+     "homepage": "",
+     "overview": "",
+     "runtime": 0,
+     "tagline": "",
+     "title": ""
+    }
+   },
+   {
+    "iso_3166_1": "US",
+    "iso_639_1": "en",
+    "name": "English",
+    "english_name": "English",
+    "data": {
+     "homepage": "",
+     "overview": "A girl wanders into a world of spirits.",
+     "runtime": 125,
+     "tagline": "",
+     "title": "Spirited Away"
+    }
+   }
+  ]
+ },
+ "external_ids": {
+  "imdb_id": "tt0245429",
+  "wikidata_id": "Q155653",
+  "facebook_id": null,
+  "instagram_id": null,
+  "twitter_id": null
+ },
+ "release_dates": {
+  "results": [
+   {
+    "iso_3166_1": "DE",
+    "release_dates": [
+     {
+      "certification": "",
+      "descriptors": [],
+      "iso_639_1": "",
+      "note": "",
+      "release_date": "2003-01-01T00:00:00.000Z",
+      "type": 3
+     },
+     {
+      "certification": "12",
+      "descriptors": [],
+      "iso_639_1": "",
+      "note": "Blu-ray",
+      "release_date": "2003-05-01T00:00:00.000Z",
+      "type": 5
+     },
+     {
+      "certification": "0",
+      "descriptors": [],
+      "iso_639_1": "",
+      "note": "",
+      "release_date": "2003-06-19T00:00:00.000Z",
+      "type": 3
+     }
+    ]
+   },
+   {
+    "iso_3166_1": "US",
+    "release_dates": [
+     {
+      "certification": "PG",
+      "descriptors": [],
+      "iso_639_1": "",
+      "note": "",
+      "release_date": "2002-09-20T00:00:00.000Z",
+      "type": 3
+     }
+    ]
+   }
+  ]
+ },
+ "credits": {
+  "cast": [
+   {
+    "adult": false,
+    "gender": 2,
+    "id": 2,
+    "name": "Second Actor",
+    "profile_path": null,
+    "character": "",
+    "credit_id": "b",
+    "order": 1
+   },
+   {
+    "adult": false,
+    "gender": 1,
+    "id": 1,
+    "name": "First Actor",
+    "profile_path": "/first.jpg",
+    "character": "Chihiro (voice)",
+    "credit_id": "a",
+    "order": 0
+   }
+  ],
+  "crew": [
+   {
+    "id": 608,
+    "name": "Hayao Miyazaki",
+    "profile_path": null,
+    "department": "Directing",
+    "job": "Director",
+    "credit_id": "c"
+   },
+   {
+    "id": 608,
+    "name": "Hayao Miyazaki",
+    "profile_path": null,
+    "department": "Writing",
+    "job": "Screenplay",
+    "credit_id": "d"
+   },
+   {
+    "id": 608,
+    "name": "Hayao Miyazaki",
+    "profile_path": null,
+    "department": "Writing",
+    "job": "Story",
+    "credit_id": "e"
+   },
+   {
+    "id": 610,
+    "name": "Some Caterer",
+    "profile_path": null,
+    "department": "Crew",
+    "job": "Catering",
+    "credit_id": "f"
+   }
+  ]
+ },
+ "images": {
+  "backdrops": [
+   {
+    "aspect_ratio": 1.778,
+    "height": 2160,
+    "iso_639_1": "de",
+    "file_path": "/titled.jpg",
+    "vote_average": 5.1,
+    "vote_count": 3,
+    "width": 3840
+   },
+   {
+    "aspect_ratio": 1.778,
+    "height": 2160,
+    "iso_639_1": null,
+    "file_path": "/plain.jpg",
+    "vote_average": 5.3,
+    "vote_count": 9,
+    "width": 3840
+   }
+  ],
+  "logos": [
+   {
+    "aspect_ratio": 4.0,
+    "height": 100,
+    "iso_639_1": "de",
+    "file_path": "/logo.svg",
+    "vote_average": 5.0,
+    "vote_count": 1,
+    "width": 400
+   },
+   {
+    "aspect_ratio": 4.0,
+    "height": 100,
+    "iso_639_1": "en",
+    "file_path": "/logo.png",
+    "vote_average": 5.0,
+    "vote_count": 1,
+    "width": 400
+   }
+  ],
+  "posters": [
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": null,
+    "file_path": "/textless.jpg",
+    "vote_average": 6.0,
+    "vote_count": 4,
+    "width": 2000
+   },
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": "en",
+    "file_path": "/english.jpg",
+    "vote_average": 9.0,
+    "vote_count": 50,
+    "width": 2000
+   },
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": "de",
+    "file_path": "/german-low.jpg",
+    "vote_average": 4.0,
+    "vote_count": 2,
+    "width": 2000
+   },
+   {
+    "aspect_ratio": 0.667,
+    "height": 3000,
+    "iso_639_1": "de",
+    "file_path": "/german.jpg",
+    "vote_average": 5.5,
+    "vote_count": 8,
+    "width": 2000
+   }
+  ]
+ },
+ "videos": {
+  "results": [
+   {
+    "iso_639_1": "en",
+    "iso_3166_1": "US",
+    "name": "Official Trailer",
+    "key": "en-Trailer1",
+    "site": "YouTube",
+    "size": 1080,
+    "type": "Trailer",
+    "official": true,
+    "published_at": "2020-01-01T00:00:00.000Z",
+    "id": "1"
+   },
+   {
+    "iso_639_1": "de",
+    "iso_3166_1": "DE",
+    "name": "Trailer Deutsch",
+    "key": "deTrailer_1",
+    "site": "YouTube",
+    "size": 1080,
+    "type": "Trailer",
+    "official": false,
+    "published_at": "2020-01-01T00:00:00.000Z",
+    "id": "2"
+   },
+   {
+    "iso_639_1": "de",
+    "iso_3166_1": "DE",
+    "name": "Making of",
+    "key": "makingof",
+    "site": "YouTube",
+    "size": 1080,
+    "type": "Featurette",
+    "official": false,
+    "published_at": "2020-01-01T00:00:00.000Z",
+    "id": "3"
+   },
+   {
+    "iso_639_1": "de",
+    "iso_3166_1": "DE",
+    "name": "Broken key",
+    "key": "a&b=<c>",
+    "site": "YouTube",
+    "size": 1080,
+    "type": "Trailer",
+    "official": false,
+    "published_at": "2020-01-01T00:00:00.000Z",
+    "id": "4"
+   }
+  ]
+ }
+}

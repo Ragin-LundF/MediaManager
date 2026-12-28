@@ -1,0 +1,889 @@
+{
+ "id": 27436,
+ "url": "https://www.tvmaze.com/shows/27436/la-casa-de-papel",
+ "name": "La Casa de Papel",
+ "type": "Scripted",
+ "language": "Spanish",
+ "genres": [
+  "Action",
+  "Crime",
+  "Thriller"
+ ],
+ "status": "Ended",
+ "runtime": null,
+ "averageRuntime": 60,
+ "premiered": "2017-05-02",
+ "ended": "2021-12-03",
+ "officialSite": "https://www.netflix.com/title/80192098",
+ "schedule": {
+  "time": "",
+  "days": []
+ },
+ "rating": {
+  "average": 8
+ },
+ "weight": 99,
+ "network": null,
+ "webChannel": {
+  "id": 1,
+  "name": "Netflix",
+  "country": null,
+  "officialSite": "https://www.netflix.com/"
+ },
+ "dvdCountry": null,
+ "externals": {
+  "tvrage": null,
+  "thetvdb": 327417,
+  "imdb": "tt6468322"
+ },
+ "image": {
+  "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/376/940830.jpg",
+  "original": "https://static.tvmaze.com/uploads/images/original_untouched/376/940830.jpg"
+ },
+ "summary": "<p>A group of very peculiar robbers have assaulted the Factory of Moneda and Timbre to carry out the most perfect robbery in the history of Spain and taking home 2,400 million euros.</p>",
+ "updated": 1783193671,
+ "_links": {
+  "self": {
+   "href": "https://api.tvmaze.com/shows/27436"
+  },
+  "previousepisode": {
+   "href": "https://api.tvmaze.com/episodes/2098588",
+   "name": "Una tradición familiar"
+  }
+ },
+ "_embedded": {
+  "cast": [
+   {
+    "person": {
+     "id": 153806,
+     "url": "https://www.tvmaze.com/people/153806/darko-peric",
+     "name": "Darko Peric",
+     "country": {
+      "name": "Serbia",
+      "code": "RS",
+      "timezone": "Europe/Belgrade"
+     },
+     "birthday": "1977-03-25",
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/108/270335.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/108/270335.jpg"
+     },
+     "updated": 1638610715,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/153806"
+      }
+     }
+    },
+    "character": {
+     "id": 410917,
+     "url": "https://www.tvmaze.com/characters/410917/la-casa-de-papel-helsinki",
+     "name": "Helsinki",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/380/951047.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/380/951047.jpg"
+     },
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/characters/410917"
+      }
+     }
+    },
+    "self": false,
+    "voice": false
+   },
+   {
+    "person": {
+     "id": 172035,
+     "url": "https://www.tvmaze.com/people/172035/jaime-lorente",
+     "name": "Jaime Lorente",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": "1991-12-12",
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/141/353805.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/141/353805.jpg"
+     },
+     "updated": 1710599903,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/172035"
+      }
+     }
+    },
+    "character": {
+     "id": 410923,
+     "url": "https://www.tvmaze.com/characters/410923/la-casa-de-papel-denver",
+     "name": "Denver",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/380/951059.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/380/951059.jpg"
+     },
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/characters/410923"
+      }
+     }
+    },
+    "self": false,
+    "voice": false
+   },
+   {
+    "person": {
+     "id": 172036,
+     "url": "https://www.tvmaze.com/people/172036/miguel-herran",
+     "name": "Miguel Herrán",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": "1996-04-25",
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/108/270337.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/108/270337.jpg"
+     },
+     "updated": 1731086410,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/172036"
+      }
+     }
+    },
+    "character": {
+     "id": 410925,
+     "url": "https://www.tvmaze.com/characters/410925/la-casa-de-papel-rio",
+     "name": "Río",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/380/951045.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/380/951045.jpg"
+     },
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/characters/410925"
+      }
+     }
+    },
+    "self": false,
+    "voice": false
+   }
+  ],
+  "crew": [
+   {
+    "type": "Creator",
+    "person": {
+     "id": 182050,
+     "url": "https://www.tvmaze.com/people/182050/alex-pina",
+     "name": "Álex Pina",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": "1967-07-23",
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/380/951332.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/380/951332.jpg"
+     },
+     "updated": 1779237808,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/182050"
+      }
+     }
+    }
+   },
+   {
+    "type": "Executive Producer",
+    "person": {
+     "id": 182050,
+     "url": "https://www.tvmaze.com/people/182050/alex-pina",
+     "name": "Álex Pina",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": "1967-07-23",
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/380/951332.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/380/951332.jpg"
+     },
+     "updated": 1779237808,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/182050"
+      }
+     }
+    }
+   },
+   {
+    "type": "Executive Producer",
+    "person": {
+     "id": 197841,
+     "url": "https://www.tvmaze.com/people/197841/jesus-colmenar",
+     "name": "Jesús Colmenar",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": "Male",
+     "image": null,
+     "updated": 1758316032,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/197841"
+      }
+     }
+    }
+   },
+   {
+    "type": "Co-Executive Producer",
+    "person": {
+     "id": 197875,
+     "url": "https://www.tvmaze.com/people/197875/esther-martinez-lobato",
+     "name": "Esther Martínez Lobato",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": null,
+     "deathday": null,
+     "gender": "Female",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/497/1243508.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/497/1243508.jpg"
+     },
+     "updated": 1779237817,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/197875"
+      }
+     }
+    }
+   },
+   {
+    "type": "Producer",
+    "person": {
+     "id": 212669,
+     "url": "https://www.tvmaze.com/people/212669/cristina-lopez-ferraz",
+     "name": "Cristina López Ferraz",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": "Female",
+     "image": null,
+     "updated": 1778867548,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/212669"
+      }
+     }
+    }
+   },
+   {
+    "type": "Main Title Theme",
+    "person": {
+     "id": 244949,
+     "url": "https://www.tvmaze.com/people/244949/cristina-davena",
+     "name": "Cristina D'Avena",
+     "country": {
+      "name": "Italy",
+      "code": "IT",
+      "timezone": "Europe/Rome"
+     },
+     "birthday": "1964-07-06",
+     "deathday": null,
+     "gender": "Female",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/210/525213.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/210/525213.jpg"
+     },
+     "updated": 1637285317,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/244949"
+      }
+     }
+    }
+   },
+   {
+    "type": "Co-Executive Producer",
+    "person": {
+     "id": 306776,
+     "url": "https://www.tvmaze.com/people/306776/nacho-manubens",
+     "name": "Nacho Manubens",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1614635287,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306776"
+      }
+     }
+    }
+   },
+   {
+    "type": "Executive Producer",
+    "person": {
+     "id": 306777,
+     "url": "https://www.tvmaze.com/people/306777/sonia-martinez",
+     "name": "Sonia Martínez",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1789282501,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306777"
+      }
+     }
+    }
+   },
+   {
+    "type": "Music",
+    "person": {
+     "id": 306778,
+     "url": "https://www.tvmaze.com/people/306778/ivan-martinez-lacamara",
+     "name": "Iván Martínez Lacámara",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": null,
+     "deathday": null,
+     "gender": "Male",
+     "image": null,
+     "updated": 1616348448,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306778"
+      }
+     }
+    }
+   },
+   {
+    "type": "Music",
+    "person": {
+     "id": 306779,
+     "url": "https://www.tvmaze.com/people/306779/manel-santisteban",
+     "name": "Manel Santisteban",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "birthday": null,
+     "deathday": null,
+     "gender": "Male",
+     "image": {
+      "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/300/751295.jpg",
+      "original": "https://static.tvmaze.com/uploads/images/original_untouched/300/751295.jpg"
+     },
+     "updated": 1616348521,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306779"
+      }
+     }
+    }
+   },
+   {
+    "type": "Director Of Photography",
+    "person": {
+     "id": 306780,
+     "url": "https://www.tvmaze.com/people/306780/migue-amoedo",
+     "name": "Migue Amoedo",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1778866457,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306780"
+      }
+     }
+    }
+   },
+   {
+    "type": "Director Of Photography",
+    "person": {
+     "id": 306781,
+     "url": "https://www.tvmaze.com/people/306781/david-azcano",
+     "name": "David Azcano",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1614635341,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306781"
+      }
+     }
+    }
+   },
+   {
+    "type": "Casting",
+    "person": {
+     "id": 306782,
+     "url": "https://www.tvmaze.com/people/306782/yolanda-serrano",
+     "name": "Yolanda Serrano",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1703852087,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306782"
+      }
+     }
+    }
+   },
+   {
+    "type": "Casting",
+    "person": {
+     "id": 306783,
+     "url": "https://www.tvmaze.com/people/306783/eva-leira",
+     "name": "Eva Leira",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1703852082,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306783"
+      }
+     }
+    }
+   },
+   {
+    "type": "Editor",
+    "person": {
+     "id": 306784,
+     "url": "https://www.tvmaze.com/people/306784/luis-miguel-gonzalez-bedmar",
+     "name": "Luis Miguel González Bedmar",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1614635368,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306784"
+      }
+     }
+    }
+   },
+   {
+    "type": "Editor",
+    "person": {
+     "id": 306785,
+     "url": "https://www.tvmaze.com/people/306785/david-pelegrin",
+     "name": "David Pelegrín",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1614635375,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306785"
+      }
+     }
+    }
+   },
+   {
+    "type": "Editor",
+    "person": {
+     "id": 306786,
+     "url": "https://www.tvmaze.com/people/306786/regino-hernandez",
+     "name": "Regino Hernández",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1614635382,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306786"
+      }
+     }
+    }
+   },
+   {
+    "type": "Art Director",
+    "person": {
+     "id": 306787,
+     "url": "https://www.tvmaze.com/people/306787/abdon-alcaniz",
+     "name": "Abdón Alcañiz",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1703852107,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306787"
+      }
+     }
+    }
+   },
+   {
+    "type": "Production Designer",
+    "person": {
+     "id": 306787,
+     "url": "https://www.tvmaze.com/people/306787/abdon-alcaniz",
+     "name": "Abdón Alcañiz",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": null,
+     "image": null,
+     "updated": 1703852107,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306787"
+      }
+     }
+    }
+   },
+   {
+    "type": "Production Designer",
+    "person": {
+     "id": 306788,
+     "url": "https://www.tvmaze.com/people/306788/fernando-gonzalez",
+     "name": "Fernando González",
+     "country": null,
+     "birthday": null,
+     "deathday": null,
+     "gender": "Male",
+     "image": null,
+     "updated": 1614635447,
+     "_links": {
+      "self": {
+       "href": "https://api.tvmaze.com/people/306788"
+      }
+     }
+    }
+   }
+  ],
+  "seasons": [
+   {
+    "id": 66312,
+    "url": "https://www.tvmaze.com/seasons/66312/la-casa-de-papel-season-1",
+    "number": 1,
+    "name": "Parte 1 & 2",
+    "episodeOrder": 15,
+    "premiereDate": "2017-05-02",
+    "endDate": "2017-11-23",
+    "network": {
+     "id": 97,
+     "name": "Antena 3",
+     "country": {
+      "name": "Spain",
+      "code": "ES",
+      "timezone": "Europe/Madrid"
+     },
+     "officialSite": null
+    },
+    "webChannel": {
+     "id": 1,
+     "name": "Netflix",
+     "country": null,
+     "officialSite": "https://www.netflix.com/"
+    },
+    "image": {
+     "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/422/1056730.jpg",
+     "original": "https://static.tvmaze.com/uploads/images/original_untouched/422/1056730.jpg"
+    },
+    "summary": "<p>Parte 1: Eight thieves take hostages and lock themselves in the Royal Mint of Spain as a criminal mastermind manipulates the police to carry out his plan.</p><p>Parte 2: As the police close in on the Professor's identity, his lack of communication with the Mint team leads to mutiny and the arrest of one of the robbers.</p>",
+    "_links": {
+     "self": {
+      "href": "https://api.tvmaze.com/seasons/66312"
+     }
+    }
+   },
+   {
+    "id": 84080,
+    "url": "https://www.tvmaze.com/seasons/84080/la-casa-de-papel-season-3",
+    "number": 3,
+    "name": "Parte 3",
+    "episodeOrder": 8,
+    "premiereDate": "2019-07-19",
+    "endDate": "2019-07-19",
+    "network": null,
+    "webChannel": {
+     "id": 1,
+     "name": "Netflix",
+     "country": null,
+     "officialSite": "https://www.netflix.com/"
+    },
+    "image": {
+     "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/422/1056731.jpg",
+     "original": "https://static.tvmaze.com/uploads/images/original_untouched/422/1056731.jpg"
+    },
+    "summary": "<p>The Professor and his team reunite to free Río, this time targeting the Bank of Spain with a daring and dangerous new plan. The Resistance continues.</p>",
+    "_links": {
+     "self": {
+      "href": "https://api.tvmaze.com/seasons/84080"
+     }
+    }
+   },
+   {
+    "id": 103594,
+    "url": "https://www.tvmaze.com/seasons/103594/la-casa-de-papel-season-4",
+    "number": 4,
+    "name": "Parte 4",
+    "episodeOrder": 8,
+    "premiereDate": "2020-04-03",
+    "endDate": "2020-04-03",
+    "network": null,
+    "webChannel": {
+     "id": 1,
+     "name": "Netflix",
+     "country": null,
+     "officialSite": "https://www.netflix.com/"
+    },
+    "image": {
+     "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/422/1056732.jpg",
+     "original": "https://static.tvmaze.com/uploads/images/original_untouched/422/1056732.jpg"
+    },
+    "summary": "<p>Lives are on the line as the Professor's plan begins to unravel and the crew must fend off enemies from both inside and outside the Bank of Spain.</p>",
+    "_links": {
+     "self": {
+      "href": "https://api.tvmaze.com/seasons/103594"
+     }
+    }
+   },
+   {
+    "id": 112335,
+    "url": "https://www.tvmaze.com/seasons/112335/la-casa-de-papel-season-5",
+    "number": 5,
+    "name": "Parte 5",
+    "episodeOrder": 10,
+    "premiereDate": "2021-09-03",
+    "endDate": "2021-12-03",
+    "network": null,
+    "webChannel": {
+     "id": 1,
+     "name": "Netflix",
+     "country": null,
+     "officialSite": "https://www.netflix.com/"
+    },
+    "image": {
+     "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/422/1056733.jpg",
+     "original": "https://static.tvmaze.com/uploads/images/original_untouched/422/1056733.jpg"
+    },
+    "summary": "<p>The gang has been in the Bank of Spain for more than 100 hours and the Professor is at risk. To make matters worse, a new adversary is coming: the army.</p>",
+    "_links": {
+     "self": {
+      "href": "https://api.tvmaze.com/seasons/112335"
+     }
+    }
+   }
+  ],
+  "akas": [
+   {
+    "name": "Money Heist",
+    "country": null
+   },
+   {
+    "name": "Fabrica de bani",
+    "country": {
+     "name": "Romania",
+     "code": "RO",
+     "timezone": "Europe/Bucharest"
+    }
+   },
+   {
+    "name": "Haus des Geldes",
+    "country": {
+     "name": "Germany",
+     "code": "DE",
+     "timezone": "Europe/Busingen"
+    }
+   },
+   {
+    "name": "A Casa de Papel",
+    "country": {
+     "name": "Portugal",
+     "code": "PT",
+     "timezone": "Europe/Lisbon"
+    }
+   },
+   {
+    "name": "Darphane",
+    "country": {
+     "name": "Turkey",
+     "code": "TR",
+     "timezone": "Europe/Istanbul"
+    }
+   },
+   {
+    "name": "Бумажный дом",
+    "country": {
+     "name": "Russian Federation",
+     "code": "RU",
+     "timezone": "Asia/Kamchatka"
+    }
+   },
+   {
+    "name": "A nagy pénzrablás",
+    "country": {
+     "name": "Hungary",
+     "code": "HU",
+     "timezone": "Europe/Budapest"
+    }
+   },
+   {
+    "name": "Papirhuset",
+    "country": {
+     "name": "Norway",
+     "code": "NO",
+     "timezone": "Europe/Oslo"
+    }
+   },
+   {
+    "name": "La Casa di Carta",
+    "country": {
+     "name": "Italy",
+     "code": "IT",
+     "timezone": "Europe/Rome"
+    }
+   },
+   {
+    "name": "Паперовий будинок",
+    "country": {
+     "name": "Ukraine",
+     "code": "UA",
+     "timezone": "Europe/Kyiv"
+    }
+   }
+  ],
+  "images": [
+   {
+    "id": 893860,
+    "type": "poster",
+    "main": false,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/359/899645.jpg",
+      "width": 864,
+      "height": 1280
+     },
+     "medium": {
+      "url": "https://static.tvmaze.com/uploads/images/medium_portrait/359/899645.jpg",
+      "width": 210,
+      "height": 295
+     }
+    }
+   },
+   {
+    "id": 893861,
+    "type": "poster",
+    "main": false,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/359/899646.jpg",
+      "width": 864,
+      "height": 1280
+     },
+     "medium": {
+      "url": "https://static.tvmaze.com/uploads/images/medium_portrait/359/899646.jpg",
+      "width": 210,
+      "height": 295
+     }
+    }
+   },
+   {
+    "id": 934701,
+    "type": "poster",
+    "main": true,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/376/940830.jpg",
+      "width": 1080,
+      "height": 1350
+     },
+     "medium": {
+      "url": "https://static.tvmaze.com/uploads/images/medium_portrait/376/940830.jpg",
+      "width": 210,
+      "height": 295
+     }
+    }
+   },
+   {
+    "id": 934705,
+    "type": "poster",
+    "main": false,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/376/940834.jpg",
+      "width": 1080,
+      "height": 1350
+     },
+     "medium": {
+      "url": "https://static.tvmaze.com/uploads/images/medium_portrait/376/940834.jpg",
+      "width": 210,
+      "height": 295
+     }
+    }
+   },
+   {
+    "id": 1095685,
+    "type": "background",
+    "main": false,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/442/1105757.jpg",
+      "width": 1920,
+      "height": 1080
+     }
+    }
+   },
+   {
+    "id": 1559692,
+    "type": "background",
+    "main": false,
+    "resolutions": {
+     "original": {
+      "url": "https://static.tvmaze.com/uploads/images/original_untouched/631/1577982.jpg",
+      "width": 1920,
+      "height": 1080
+     }
+    }
+   }
+  ]
+ }
+}

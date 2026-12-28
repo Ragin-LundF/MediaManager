@@ -1,0 +1,61 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    18
+   ],
+   "id": 438631,
+   "original_language": "en",
+   "original_title": "Dune: Part One",
+   "overview": "Text.",
+   "popularity": 1.0,
+   "poster_path": "/p438631.jpg",
+   "release_date": "2021-09-15",
+   "title": "Dune",
+   "video": false,
+   "vote_average": 7.0,
+   "vote_count": 10
+  },
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    18
+   ],
+   "id": 841,
+   "original_language": "en",
+   "original_title": "Dune",
+   "overview": "Text.",
+   "popularity": 1.0,
+   "poster_path": "/p841.jpg",
+   "release_date": "1984-12-14",
+   "title": "Der Wüstenplanet",
+   "video": false,
+   "vote_average": 7.0,
+   "vote_count": 10
+  },
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    18
+   ],
+   "id": 7,
+   "original_language": "en",
+   "original_title": "No Date",
+   "overview": "Text.",
+   "popularity": 1.0,
+   "poster_path": "/p7.jpg",
+   "release_date": "",
+   "title": "Ohne Datum",
+   "video": false,
+   "vote_average": 7.0,
+   "vote_count": 10
+  }
+ ],
+ "total_pages": 1,
+ "total_results": 3
+}
