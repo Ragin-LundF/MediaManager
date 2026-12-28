@@ -101,6 +101,26 @@ impl Store {
             Ok(statement.query_row([file.0], absolute_path).optional()?)
         })
     }
+
+    /// Remembers for NFO files whether their content was damaged when they were read. Paths are relative to the root.
+    pub fn set_files_damaged(&self, root: RootId, files: &[(PathBuf, bool)]) -> Result<()> {
+        self.write(|tx| {
+            let mut statement =
+                tx.prepare_cached("UPDATE media_files SET damaged = ?1 WHERE root_id = ?2 AND path = ?3")?;
+            for (file, damaged) in files {
+                statement.execute(params![damaged, root.0, path_text(file)?])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether something in the file would get lost when it is rewritten. False for a file that is not known.
+    pub fn is_file_damaged(&self, file: MediaFileId) -> Result<bool> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached("SELECT damaged FROM media_files WHERE id = ?1")?;
+            Ok(statement.query_row([file.0], |row| row.get(0)).optional()?.unwrap_or(false))
+        })
+    }
 }
 
 fn absolute_path(row: &Row<'_>) -> rusqlite::Result<PathBuf> {

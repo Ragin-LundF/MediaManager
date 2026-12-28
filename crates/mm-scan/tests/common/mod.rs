@@ -40,7 +40,7 @@ impl Library {
     }
 
     pub fn try_scan(&self, known: &[KnownFile]) -> Result<RootScan, ScanError> {
-        let request = ScanRequest { kind: self.kind, root: &self.root, known, bad_words: &[] };
+        let request = ScanRequest { kind: self.kind, root: &self.root, known, bad_words: &[], skipped_folders: &[] };
         scan_root(&request, &AtomicBool::new(false), &|_| {})
     }
 

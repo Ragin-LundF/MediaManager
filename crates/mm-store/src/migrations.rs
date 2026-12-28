@@ -3,7 +3,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::{Error, Result};
 
 /// The database version is the number of applied scripts. Released scripts never change; add a new one instead.
-const MIGRATIONS: &[&str] = &[include_str!("schema/001_initial.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("schema/001_initial.sql"), include_str!("schema/002_damaged_files_and_shared_renames.sql")];
 
 pub fn run(connection: &mut Connection) -> Result<()> {
     run_scripts(connection, MIGRATIONS)

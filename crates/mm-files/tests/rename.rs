@@ -99,6 +99,7 @@ impl Library {
                 operations.push(JournaledOperation {
                     id: RenameOperationId(i64::try_from(operations.len()).unwrap() + 1),
                     item: ItemRef::Movie(MovieId(id)),
+                    also: Vec::new(),
                     root_id: ROOT,
                     operation: operation.clone(),
                     done: false,

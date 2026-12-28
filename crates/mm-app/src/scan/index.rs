@@ -1,0 +1,82 @@
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use mm_domain::files::{FileRole, KnownFile};
+use mm_domain::ids::{ItemRef, MediaFileId, Timestamp};
+use mm_scan::{FileChange, MovieGroup, ScannedFile, ShowGroup};
+
+/// What the library knows of its files, to find the item a scanned file belongs to.
+pub struct FileIndex<'a> {
+    known: HashMap<MediaFileId, &'a KnownFile>,
+    /// Missing now, whether since this scan or before.
+    gone: HashSet<MediaFileId>,
+    /// Gone files by size and time; `None` when several are alike.
+    gone_by_content: HashMap<(u64, Timestamp), Option<&'a KnownFile>>,
+    gone_by_folder: HashMap<&'a Path, Vec<&'a KnownFile>>,
+    /// Known files that are in one of the groups.
+    found: HashSet<MediaFileId>,
+}
+
+impl<'a> FileIndex<'a> {
+    pub fn new(known: &'a [KnownFile], missing: &[MediaFileId], movies: &[MovieGroup], shows: &[ShowGroup]) -> Self {
+        let in_shows = shows.iter().flat_map(|show| {
+            let seasons = show.seasons.iter().flat_map(|season| &season.files);
+            show.files.iter().chain(seasons).chain(show.episodes.iter().flat_map(|episode| &episode.files))
+        });
+        let found = movies.iter().flat_map(|movie| &movie.files).chain(in_shows).filter_map(known_id).collect();
+        let mut gone: HashSet<_> = missing.iter().copied().collect();
+        gone.extend(known.iter().filter(|file| file.missing).map(|file| file.id));
+        gone.retain(|id| !HashSet::contains(&found, id));
+
+        let mut gone_by_content = HashMap::new();
+        let mut gone_by_folder: HashMap<_, Vec<_>> = HashMap::new();
+        for file in known.iter().filter(|file| gone.contains(&file.id)) {
+            if file.size > 0 {
+                gone_by_content.entry((file.size, file.modified)).and_modify(|same| *same = None).or_insert(Some(file));
+            }
+            gone_by_folder.entry(file.path.parent().unwrap_or(Path::new(""))).or_default().push(file);
+        }
+        let known = known.iter().map(|file| (file.id, file)).collect();
+        Self { known, gone, gone_by_content, gone_by_folder, found }
+    }
+
+    pub fn is_gone(&self, file: MediaFileId) -> bool {
+        self.gone.contains(&file)
+    }
+
+    pub fn is_found(&self, file: MediaFileId) -> bool {
+        self.found.contains(&file)
+    }
+
+    /// Items that had the file at its path until now.
+    pub fn owners(&self, file: &ScannedFile) -> &'a [ItemRef] {
+        known_id(file).and_then(|id| self.known.get(&id)).map_or(&[], |known| &known.owners)
+    }
+
+    /// Items of a file that is gone and looks the same: it was renamed or moved outside the app.
+    pub fn former_owners(&self, file: &ScannedFile) -> &'a [ItemRef] {
+        let same = self.gone_by_content.get(&(file.size, file.modified)).copied().flatten();
+        same.filter(|_| file.change == FileChange::New).map_or(&[], |known| &known.owners)
+    }
+
+    /// Items of files that were directly in the folder and are gone.
+    pub fn gone_owners(&self, folder: &Path) -> impl Iterator<Item = ItemRef> {
+        self.gone_by_folder.get(folder).into_iter().flatten().flat_map(|file| file.owners.iter().copied())
+    }
+
+    /// Whether the library still has files in or below the folder, apart from gone ones.
+    pub fn is_in_use(&self, folder: &Path) -> bool {
+        self.known.values().any(|file| !self.is_gone(file.id) && file.path.starts_with(folder))
+    }
+}
+
+fn known_id(file: &ScannedFile) -> Option<MediaFileId> {
+    match file.change {
+        FileChange::New => None,
+        FileChange::Changed(id) | FileChange::Unchanged(id) => Some(id),
+    }
+}
+
+pub fn videos(files: &[ScannedFile]) -> impl Iterator<Item = &ScannedFile> {
+    files.iter().filter(|file| file.role == FileRole::Video)
+}

@@ -15,12 +15,13 @@ mm-probe.workspace = true
 mm-providers.workspace = true
 mm-scan.workspace = true
 mm-store.workspace = true
+async-channel.workspace = true
 keyring.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["local-offset"] }
 tokio.workspace = true
 tracing.workspace = true
 

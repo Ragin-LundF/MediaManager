@@ -35,6 +35,10 @@ static PART_WORD: LazyLock<Regex> = LazyLock::new(|| {
         r"|([0-9]+) ?of ?[0-9]+|[-_ ]([a-d])$",
     ))
 });
+/// Titles of files that take their name from the folder: `movie.mkv`, `title_t00.mkv`, `video1.mkv`, `abc.mkv`.
+static SAYS_NOTHING: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"^(?:.{0,3}|(?:main)?(?:movie|film|video|title|titel|feature|unknown|untitled|[a-z]?)t?[0-9]*)$")
+});
 /// `A`, `2010`, `1990s`, `2000-2009`
 static GROUPING: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(?:.|0-9|(?:19|20)[0-9]{2}s?|(?:19|20)[0-9]{2} ?- ?(?:19|20)[0-9]{2})$"));
@@ -123,6 +127,11 @@ pub fn part_word(name: &str) -> Option<String> {
 
 pub fn is_grouping_folder(name: &str) -> bool {
     GROUPING.is_match(name)
+}
+
+/// `title`: a [`title_key`].
+pub fn says_nothing(title: &str) -> bool {
+    SAYS_NOTHING.is_match(title)
 }
 
 fn role_of_type(name: &str, probe: &str) -> FileRole {

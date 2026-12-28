@@ -62,7 +62,28 @@ impl Grouping<'_> {
         let title = |name| names::title_key(&parse_movie(None, name, self.bad_words).title);
         !folder.is_root()
             && (nested.is_empty() || is_disc)
-            && (is_disc || !names::is_grouping_folder(&folder.name) || title(&folder.name) == title(&movie.name))
+            && (is_disc
+                || title(&folder.name) == title(&movie.name)
+                || !names::is_grouping_folder(&folder.name) && !self.is_category(folder, movie))
+    }
+
+    /// `Adventure/Heat.mkv`: nothing but the name of the video tells which film this is.
+    fn is_category(&self, folder: &Folder, movie: &Movie) -> bool {
+        let [video] = &movie.videos[..] else {
+            return false;
+        };
+        let own_name = parse_movie(None, &folder.name, self.bad_words);
+        let (folder_title, file_title) = (names::title_key(&own_name.title), names::title_key(&movie.parsed.title));
+        let base = names::folded(names::stem(&video.file.name));
+        // Files like `movie.nfo` or `poster.jpg` lie only in the folder of a single movie.
+        let has_general_files = folder.files.iter().any(|file| !names::folded(&file.name).starts_with(&base));
+        let folder_is_clear = own_name.year.is_some() || !own_name.ids.is_empty() || own_name.edition.is_some();
+        !folder_is_clear
+            && movie.parsed.year.is_none()
+            && !has_general_files
+            && !names::says_nothing(&file_title)
+            && !folder_title.contains(&file_title)
+            && !file_title.contains(&folder_title)
     }
 
     fn add_own_folder(&mut self, folder: &Folder, movie: &Movie) {

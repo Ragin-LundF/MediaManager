@@ -83,6 +83,8 @@ pub struct RenameRun {
 pub struct JournaledOperation {
     pub id: RenameOperationId,
     pub item: ItemRef,
+    /// As in [`ItemRename::also`].
+    pub also: Vec<ItemRef>,
     pub root_id: RootId,
     pub operation: RenameOperation,
     /// A crash can lose the newest marks: look at the disk before trusting `false`.

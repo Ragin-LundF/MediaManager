@@ -18,11 +18,12 @@ impl Store {
             )?;
             let run = RenameRunId(tx.last_insert_rowid());
             let mut statement = tx.prepare_cached(
-                "INSERT INTO rename_operations (run_id, root_id, item, operation) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO rename_operations (run_id, root_id, item, also, operation) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for item in plan.items.iter().filter(|item| item.conflicts.is_empty()) {
                 for operation in &item.operations {
-                    statement.execute(params![run.0, item.root_id.0, Json(item.item), Json(operation)])?;
+                    let (owner, also) = (Json(item.item), Json(&item.also));
+                    statement.execute(params![run.0, item.root_id.0, owner, also, Json(operation)])?;
                 }
             }
             Ok(run)
@@ -75,6 +76,7 @@ impl Store {
                 Ok(JournaledOperation {
                     id: RenameOperationId(row.get("id")?),
                     item: json(row, "item")?,
+                    also: json(row, "also")?,
                     root_id: RootId(row.get("root_id")?),
                     operation: json(row, "operation")?,
                     done: row.get("done")?,

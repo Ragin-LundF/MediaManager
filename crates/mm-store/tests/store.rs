@@ -28,7 +28,7 @@ fn data_survives_a_restart_and_a_newer_database_is_refused_untouched() {
 
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection.pragma_update(None, "user_version", 99).unwrap();
-    assert!(matches!(Store::open(&path), Err(Error::NewerSchema { found: 99, supported: 1 })));
+    assert!(matches!(Store::open(&path), Err(Error::NewerSchema { found: 99, .. })));
     let saved: i64 = connection.query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0)).unwrap();
     assert_eq!(saved, 1);
 }
@@ -99,6 +99,7 @@ fn removing_a_library_removes_only_its_rows() {
 fn rename(item: i64, root_id: RootId, to: &str, conflicts: Vec<RenameConflict>) -> ItemRename {
     ItemRename {
         item: ItemRef::Movie(MovieId(item)),
+        also: Vec::new(),
         root_id,
         operations: vec![
             RenameOperation::CreateFolder { path: PathBuf::from("New") },
@@ -114,8 +115,9 @@ fn the_journal_holds_what_an_undo_needs() {
     let store = &fixture.store;
     let root = saved_library(store, "Movies", LibraryKind::Movies).roots[0].id;
     let conflict = RenameConflict { path: PathBuf::from("New/b.mkv"), reason: ConflictReason::TargetExists };
-    let plan =
+    let mut plan =
         RenamePlan { items: vec![rename(1, root, "New/a.mkv", vec![]), rename(2, root, "New/b.mkv", vec![conflict])] };
+    plan.items[0].also = vec![ItemRef::Movie(MovieId(3))];
     let run = store.begin_rename(&plan, Timestamp(5)).unwrap();
 
     let operations = store.rename_operations(run).unwrap();
@@ -123,6 +125,7 @@ fn the_journal_holds_what_an_undo_needs() {
         operations.iter().map(|entry| &entry.operation).collect::<Vec<_>>(),
         [&plan.items[0].operations[0], &plan.items[0].operations[1]]
     );
+    assert!(operations.iter().all(|entry| entry.also == plan.items[0].also));
     store.mark_rename_operations(&[operations[0].id], true).unwrap();
     let done: Vec<bool> = store.rename_operations(run).unwrap().iter().map(|entry| entry.done).collect();
     assert_eq!(done, [true, false]);
@@ -156,4 +159,22 @@ fn only_reachable_videos_without_data_wait_for_a_probe() {
     store.set_root_offline(library.roots[0].id, true).unwrap();
     assert_eq!(store.unprobed_videos(library.id).unwrap().len(), 0);
     assert_eq!(store.offline_roots().unwrap(), [library.roots[0].id].into());
+}
+
+#[test]
+fn a_damaged_nfo_stays_marked_until_it_was_read_again() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let library = saved_library(store, "Movies", LibraryKind::Movies);
+    let nfo = file(&library, "Heat/heat.nfo", FileRole::Nfo);
+    let id = store.save_movies(&[movie(&library, "Heat", vec![nfo])]).unwrap()[0];
+    let movie = store.movie(id).unwrap().unwrap();
+    let (root, nfo) = (library.roots[0].id, &movie.files[0]);
+
+    store.set_files_damaged(root, &[(nfo.path.clone(), true)]).unwrap();
+    store.save_movies(std::slice::from_ref(&movie)).unwrap();
+    assert!(store.is_file_damaged(nfo.id).unwrap());
+
+    store.set_files_damaged(root, &[(nfo.path.clone(), false)]).unwrap();
+    assert!(!store.is_file_damaged(nfo.id).unwrap());
 }

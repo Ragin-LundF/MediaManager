@@ -1,0 +1,134 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use mm_domain::ids::{JobId, LibraryId};
+use mm_domain::jobs::{ErrorCode, ItemError, JobProgress, JobState};
+
+use super::queue::panic_text;
+use super::{JobQueue, Stop};
+use crate::AppEvent;
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+/// A list is loaded again for each of these events.
+const ITEMS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// What a running job reports to, and where it learns that it shall stop. Usable from several threads.
+pub(crate) struct JobContext {
+    id: JobId,
+    queue: JobQueue,
+    cancel: Arc<AtomicBool>,
+    live: Mutex<Live>,
+}
+
+#[derive(Default)]
+struct Live {
+    done: u32,
+    total: Option<u32>,
+    current: Option<String>,
+    progress_sent: Option<Instant>,
+    /// Libraries with changes the UI does not know yet.
+    changed: Vec<LibraryId>,
+    changes_sent: Option<Instant>,
+}
+
+impl JobContext {
+    pub(super) fn new(id: JobId, queue: JobQueue, cancel: Arc<AtomicBool>) -> Self {
+        Self { id, queue, cancel, live: Mutex::default() }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// For calls that stop on a flag.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    /// To be asked between two items.
+    pub fn check(&self) -> Result<(), Stop> {
+        if self.is_cancelled() { Err(Stop::Cancelled) } else { Ok(()) }
+    }
+
+    pub fn set_progress(&self, done: u32, total: Option<u32>, current: impl FnOnce() -> String) {
+        let mut live = self.lock();
+        (live.done, live.total) = (done, total);
+        self.show(&mut live, current);
+    }
+
+    /// One more item is done. `label` is only called when it is shown.
+    pub fn advance(&self, label: impl FnOnce() -> String) {
+        let mut live = self.lock();
+        live.done = live.done.saturating_add(1);
+        self.show(&mut live, label);
+    }
+
+    /// Notes what went wrong with one item. The job goes on.
+    pub fn report(&self, error: ItemError) {
+        self.queue.add_error(self.id, error);
+    }
+
+    /// Runs the work on one item; a panic becomes an error of this item.
+    pub fn guard<T>(&self, label: &str, work: impl FnOnce() -> T) -> Option<T> {
+        catch_unwind(AssertUnwindSafe(work))
+            .map_err(|panic| {
+                tracing::error!(label, panic = panic_text(&*panic), "an item made the job panic");
+                self.report(ItemError { item: None, label: label.to_owned(), code: ErrorCode::Internal });
+            })
+            .ok()
+    }
+
+    /// Tells the UI, not too often, that a list is different.
+    pub fn items_changed(&self, library: LibraryId) {
+        let mut live = self.lock();
+        if !live.changed.contains(&library) {
+            live.changed.push(library);
+        }
+        if is_due(live.changes_sent, ITEMS_INTERVAL) {
+            self.send_changes(&mut live);
+        }
+    }
+
+    pub(super) fn finish(&self, end: JobState) {
+        let mut live = self.lock();
+        self.send_changes(&mut live);
+        self.queue.update(self.id, |progress| {
+            live.write_to(progress);
+            progress.current = None;
+            progress.state = end;
+        });
+    }
+
+    fn show(&self, live: &mut Live, current: impl FnOnce() -> String) {
+        if is_due(live.progress_sent, PROGRESS_INTERVAL) {
+            live.progress_sent = Some(Instant::now());
+            live.current = Some(current());
+            self.queue.update(self.id, |progress| live.write_to(progress));
+        }
+    }
+
+    fn send_changes(&self, live: &mut Live) {
+        live.changes_sent = Some(Instant::now());
+        for library in live.changed.drain(..) {
+            self.queue.send(AppEvent::ItemsChanged(library));
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Live {
+    fn write_to(&self, progress: &mut JobProgress) {
+        progress.done = self.done;
+        progress.total = self.total;
+        progress.current.clone_from(&self.current);
+    }
+}
+
+fn is_due(last: Option<Instant>, interval: Duration) -> bool {
+    last.is_none_or(|last| last.elapsed() >= interval)
+}

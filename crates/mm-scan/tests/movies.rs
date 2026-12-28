@@ -233,3 +233,23 @@ fn ignored_files_and_folders_are_left_out() {
     paths.sort_unstable();
     assert_eq!(paths, [".45/.45.mp4", "@buelos/film.avi", "Heat/Heat.mkv"]);
 }
+
+#[test]
+fn a_lone_film_in_a_folder_without_hints_gives_the_title_itself() {
+    let scan = scan(&[
+        "Adventure/Heat.mkv",
+        "Adventure/Heat.nfo",
+        // Year, general files, a file name without meaning, or a similar title: the folder is that of the film.
+        "Alien (1979)/aln-x.mkv",
+        "Casino/robbery.mkv",
+        "Casino/movie.nfo",
+        "Ronin/title_t00.mkv",
+        "Matrix/The Matrix German.mkv",
+    ]);
+    let found: Vec<_> = scan.movies.iter().map(|movie| (movie.parsed.title.as_str(), movie.layout)).collect();
+    let own = MovieLayout::OwnFolder;
+    let expected =
+        [("Heat", MovieLayout::SharedFolder), ("Alien", own), ("Casino", own), ("Matrix", own), ("Ronin", own)];
+    assert_eq!(found, expected);
+    assert_eq!(movie(&scan, "Heat").files.len(), 2);
+}

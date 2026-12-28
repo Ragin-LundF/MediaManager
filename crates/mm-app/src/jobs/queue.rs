@@ -1,0 +1,364 @@
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use mm_domain::ids::{JobId, LibraryId};
+use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
+use tokio::runtime::Handle;
+
+use super::{JobContext, JobStatus, Stop};
+use crate::AppEvent;
+use crate::events::Events;
+
+/// Jobs of one kind that run at once, over all libraries.
+const RUNNING_PER_KIND: usize = 2;
+/// Ended jobs that stay in the list.
+const ENDED_JOBS: usize = 50;
+
+type Work = Box<dyn FnOnce(&JobContext) -> Result<(), Stop> + Send>;
+
+#[derive(Clone)]
+pub(crate) struct JobQueue(Arc<Inner>);
+
+struct Inner {
+    state: Mutex<State>,
+    events: Events,
+    runtime: Handle,
+}
+
+#[derive(Default)]
+struct State {
+    /// Oldest first.
+    jobs: Vec<Job>,
+    last_id: i64,
+    is_closed: bool,
+}
+
+struct Job {
+    status: JobStatus,
+    errors: Vec<ItemError>,
+    cancel: Arc<AtomicBool>,
+    /// `None` once it runs.
+    work: Option<Work>,
+}
+
+impl JobQueue {
+    pub fn new(events: Events, runtime: Handle) -> Self {
+        Self(Arc::new(Inner { state: Mutex::default(), events, runtime }))
+    }
+
+    /// Adds a job. It runs on a thread of its own, so it may block, as soon as no job it conflicts with is before it.
+    /// An error or panic of `work` ends the job as failed.
+    pub fn start(
+        &self,
+        kind: JobKind,
+        library: Option<LibraryId>,
+        work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
+    ) -> JobId {
+        let mut state = self.lock();
+        let id = self.add(&mut state, kind, library, Box::new(work));
+        self.run_next(&mut state);
+        id
+    }
+
+    /// Like [`Self::start`], but a job of the same kind for the library that still waits is enough.
+    pub fn start_once(
+        &self,
+        kind: JobKind,
+        library: LibraryId,
+        work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
+    ) -> JobId {
+        let is_same = |job: &&Job| {
+            let progress = &job.status.progress;
+            progress.state == JobState::Queued && progress.kind == kind && job.status.library == Some(library)
+        };
+        let waiting = self.lock().jobs.iter().find(is_same).map(|job| job.status.progress.id);
+        waiting.unwrap_or_else(|| self.start(kind, Some(library), work))
+    }
+
+    pub fn statuses(&self) -> Vec<JobStatus> {
+        self.lock().jobs.iter().map(|job| job.status.clone()).collect()
+    }
+
+    pub fn errors(&self, id: JobId) -> Vec<ItemError> {
+        self.lock().find(id).map_or_default(|job| job.errors.clone())
+    }
+
+    pub fn cancel(&self, id: JobId) {
+        self.cancel_where(|job| job.status.progress.id == id);
+    }
+
+    pub fn cancel_library(&self, library: LibraryId) {
+        self.cancel_where(|job| job.status.library == Some(library));
+    }
+
+    /// Cancels everything and takes no more jobs.
+    pub fn close(&self) {
+        self.lock().is_closed = true;
+        self.cancel_where(|_| true);
+    }
+
+    fn cancel_where(&self, is_meant: impl Fn(&Job) -> bool) {
+        let mut state = self.lock();
+        let mut dropped = Vec::new();
+        for job in state.jobs.iter_mut().filter(|job| is_meant(job)) {
+            job.cancel.store(true, Ordering::Relaxed);
+            if job.status.progress.state == JobState::Queued {
+                dropped.push(job.work.take());
+                job.status.progress.state = JobState::Cancelled;
+                self.0.events.send(AppEvent::Job(job.status.clone()));
+            }
+        }
+        self.run_next(&mut state);
+        drop(state);
+        drop(dropped);
+    }
+
+    /// The job counts its errors itself, because progress goes to the UI less often.
+    pub(super) fn update(&self, id: JobId, change: impl FnOnce(&mut JobProgress)) {
+        if let Some(job) = self.lock().find(id) {
+            change(&mut job.status.progress);
+            self.0.events.send(AppEvent::Job(job.status.clone()));
+        }
+    }
+
+    pub(super) fn add_error(&self, id: JobId, error: ItemError) {
+        if let Some(job) = self.lock().find(id) {
+            job.status.progress.error_count = job.status.progress.error_count.saturating_add(1);
+            job.errors.push(error);
+        }
+    }
+
+    pub(super) fn send(&self, event: AppEvent) {
+        self.0.events.send(event);
+    }
+
+    fn add(&self, state: &mut State, kind: JobKind, library: Option<LibraryId>, work: Work) -> JobId {
+        state.last_id += 1;
+        let id = JobId(state.last_id);
+        let job_state = if state.is_closed { JobState::Cancelled } else { JobState::Queued };
+        let progress = JobProgress { id, kind, state: job_state, done: 0, total: None, current: None, error_count: 0 };
+        let status = JobStatus { progress, library };
+        self.0.events.send(AppEvent::Job(status.clone()));
+        let work = (!state.is_closed).then_some(work);
+        state.jobs.push(Job { status, errors: Vec::new(), cancel: Arc::default(), work });
+        id
+    }
+
+    fn run_next(&self, state: &mut State) {
+        for index in 0..state.jobs.len() {
+            if !state.can_run(index) {
+                continue;
+            }
+            let job = &mut state.jobs[index];
+            let Some(work) = job.work.take() else { continue };
+            job.status.progress.state = JobState::Running;
+            self.0.events.send(AppEvent::Job(job.status.clone()));
+            let context = JobContext::new(job.status.progress.id, self.clone(), Arc::clone(&job.cancel));
+            let queue = self.clone();
+            self.0.runtime.spawn_blocking(move || queue.run(&context, work));
+        }
+    }
+
+    fn run(&self, context: &JobContext, work: Work) {
+        let result = catch_unwind(AssertUnwindSafe(|| work(context))).unwrap_or_else(|panic| {
+            tracing::error!(panic = panic_text(&*panic), "a job panicked");
+            Err(Stop::failed("", ErrorCode::Internal))
+        });
+        let end = match result {
+            Ok(()) => JobState::Done,
+            // Whatever went wrong after a cancel is a result of it, e.g. a library that is gone.
+            Err(_) if context.is_cancelled() => JobState::Cancelled,
+            Err(Stop::Cancelled) => JobState::Cancelled,
+            Err(Stop::Failed(error)) => {
+                context.report(error);
+                JobState::Failed
+            }
+        };
+        context.finish(end);
+        let mut state = self.lock();
+        state.forget_old();
+        self.run_next(&mut state);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn find(&mut self, id: JobId) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|job| job.status.progress.id == id)
+    }
+
+    fn can_run(&self, index: usize) -> bool {
+        let status = &self.jobs[index].status;
+        let kind = status.progress.kind;
+        let running = |job: &&Job| job.status.progress.state == JobState::Running;
+        // Jobs that conflict run in the order they were added.
+        status.progress.state == JobState::Queued
+            && self.jobs.iter().filter(running).filter(|job| job.status.progress.kind == kind).count()
+                < RUNNING_PER_KIND
+            && !self.jobs[..index].iter().any(|job| is_active(job) && conflict(&job.status, status))
+            && !self.jobs.iter().filter(running).any(|job| conflict(&job.status, status))
+    }
+
+    fn forget_old(&mut self) {
+        let mut surplus = self.jobs.iter().filter(|job| !is_active(job)).count().saturating_sub(ENDED_JOBS);
+        self.jobs.retain(|job| {
+            let is_surplus = surplus > 0 && !is_active(job);
+            surplus -= usize::from(is_surplus);
+            !is_surplus
+        });
+    }
+}
+
+fn is_active(job: &Job) -> bool {
+    matches!(job.status.progress.state, JobState::Queued | JobState::Running)
+}
+
+/// Only one job at a time changes the files of a library, and no scan looks at them meanwhile: it would take a file on
+/// its way for a missing one. Two jobs of the same kind would do the same work twice.
+fn conflict(a: &JobStatus, b: &JobStatus) -> bool {
+    let (kind_a, kind_b) = (a.progress.kind, b.progress.kind);
+    let share_library = a.library.is_none() || b.library.is_none() || a.library == b.library;
+    share_library
+        && match (changes_files(kind_a), changes_files(kind_b)) {
+            (true, true) => true,
+            (true, false) => kind_b == JobKind::Scan,
+            (false, true) => kind_a == JobKind::Scan,
+            (false, false) => kind_a == kind_b,
+        }
+}
+
+fn changes_files(kind: JobKind) -> bool {
+    match kind {
+        JobKind::Artwork | JobKind::Rename | JobKind::UndoRename => true,
+        JobKind::Scan | JobKind::Probe | JobKind::Scrape => false,
+    }
+}
+
+pub(super) fn panic_text(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<&str>().copied();
+    text.or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use async_channel::Receiver;
+    use tokio::runtime::Runtime;
+
+    use super::*;
+
+    use JobState::{Queued, Running};
+
+    const A: LibraryId = LibraryId(1);
+    const B: LibraryId = LibraryId(2);
+
+    fn queue() -> (Runtime, JobQueue, Receiver<AppEvent>) {
+        let runtime = Runtime::new().unwrap();
+        let (sender, events) = async_channel::unbounded();
+        let queue = JobQueue::new(Events(sender), runtime.handle().clone());
+        (runtime, queue, events)
+    }
+
+    fn state(queue: &JobQueue, id: JobId) -> JobState {
+        queue.statuses().iter().find(|job| job.progress.id == id).unwrap().progress.state
+    }
+
+    fn wait_for(queue: &JobQueue, id: JobId, wanted: JobState) {
+        let start = Instant::now();
+        while state(queue, id) != wanted {
+            assert!(start.elapsed() < Duration::from_secs(10), "still {:?}", state(queue, id));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A job that runs until the sender is dropped.
+    fn blocked(queue: &JobQueue, kind: JobKind, library: LibraryId) -> (JobId, mpsc::Sender<()>) {
+        let (sender, receiver) = mpsc::channel::<()>();
+        let id = queue.start(kind, Some(library), move |_| {
+            let _ = receiver.recv();
+            Ok(())
+        });
+        (id, sender)
+    }
+
+    #[test]
+    fn only_one_job_changes_the_files_of_a_library() {
+        let (_runtime, queue, _events) = queue();
+        let (rename, end_rename) = blocked(&queue, JobKind::Rename, A);
+        let (scrape, _end_scrape) = blocked(&queue, JobKind::Scrape, A);
+        let (artwork, end_artwork) = blocked(&queue, JobKind::Artwork, A);
+        let (scan, _end_scan) = blocked(&queue, JobKind::Scan, A);
+        let (other, _end_other) = blocked(&queue, JobKind::Artwork, B);
+
+        let states = [rename, scrape, artwork, scan, other].map(|id| state(&queue, id));
+        assert_eq!(states, [Running, Running, Queued, Queued, Running]);
+        drop(end_rename);
+        wait_for(&queue, artwork, Running);
+        assert_eq!(state(&queue, scan), Queued);
+        drop(end_artwork);
+        wait_for(&queue, scan, Running);
+    }
+
+    #[test]
+    fn a_panic_or_an_error_ends_only_its_own_job() {
+        let (_runtime, queue, _events) = queue();
+        let panics = queue.start(JobKind::Scan, Some(A), |_| panic!("a bug"));
+        let fails = queue.start(JobKind::Scan, Some(A), |_| Err(Stop::failed("ffprobe", ErrorCode::ToolMissing)));
+        let works = queue.start(JobKind::Scan, Some(A), |job| {
+            assert_eq!(job.guard("bad item", || -> u8 { panic!("a bug") }), None);
+            Ok(())
+        });
+        wait_for(&queue, works, JobState::Done);
+        assert_eq!([panics, fails].map(|id| state(&queue, id)), [JobState::Failed; 2]);
+        let error_of = |id| queue.errors(id).pop().map(|error| (error.label, error.code)).unwrap();
+        assert_eq!(error_of(panics), (String::new(), ErrorCode::Internal));
+        assert_eq!(error_of(fails), ("ffprobe".to_owned(), ErrorCode::ToolMissing));
+        assert_eq!(error_of(works), ("bad item".to_owned(), ErrorCode::Internal));
+    }
+
+    #[test]
+    fn cancelling_stops_running_and_waiting_jobs() {
+        let (_runtime, queue, _events) = queue();
+        let work = |job: &JobContext| loop {
+            job.check()?;
+            std::thread::yield_now();
+        };
+        let running = queue.start_once(JobKind::Scan, A, work);
+        let waiting = queue.start_once(JobKind::Scan, A, work);
+        assert_eq!(queue.start_once(JobKind::Scan, A, work), waiting);
+
+        queue.cancel(waiting);
+        assert_eq!([running, waiting].map(|id| state(&queue, id)), [JobState::Running, JobState::Cancelled]);
+        queue.close();
+        wait_for(&queue, running, JobState::Cancelled);
+        assert_eq!(state(&queue, queue.start(JobKind::Scan, None, |_| Ok(()))), JobState::Cancelled);
+    }
+
+    #[test]
+    fn progress_is_throttled_but_its_end_is_exact() {
+        let (_runtime, queue, events) = queue();
+        let id = queue.start(JobKind::Scrape, Some(A), |job| {
+            for _ in 0..10_000 {
+                job.items_changed(A);
+                job.advance(String::new);
+            }
+            Ok(())
+        });
+        wait_for(&queue, id, JobState::Done);
+        let mut received = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            received.push(event);
+        }
+        assert!(received.len() < 50, "{}", received.len());
+        let Some(AppEvent::Job(last)) = received.last() else { panic!("{received:?}") };
+        assert_eq!((last.progress.done, last.progress.state), (10_000, JobState::Done));
+        assert_eq!(received[received.len() - 2], AppEvent::ItemsChanged(A));
+    }
+}

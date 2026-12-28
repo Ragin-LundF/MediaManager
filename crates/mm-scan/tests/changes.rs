@@ -145,7 +145,13 @@ fn accents_are_the_same_composed_or_not() {
 #[test]
 fn progress_counts_and_cancel_stops() {
     let library = library();
-    let request = ScanRequest { kind: LibraryKind::Movies, root: &library.root, known: &[], bad_words: &[] };
+    let request = ScanRequest {
+        kind: LibraryKind::Movies,
+        root: &library.root,
+        known: &[],
+        bad_words: &[],
+        skipped_folders: &[],
+    };
     let (cancel, folders, files) = (AtomicBool::new(false), AtomicU32::new(0), AtomicU32::new(0));
     scan_root(&request, &cancel, &|progress| {
         folders.fetch_max(progress.folders, Ordering::Relaxed);
@@ -156,4 +162,18 @@ fn progress_counts_and_cancel_stops() {
 
     let result = scan_root(&request, &cancel, &|_| cancel.store(true, Ordering::Relaxed));
     assert_eq!(result, Err(ScanError::Cancelled));
+}
+
+#[test]
+fn skipped_folders_are_not_read() {
+    let library = Library::new(LibraryKind::Movies, &["Heat (1995)/heat.mkv", "Old/Backup/Alien (1979)/alien.mkv"]);
+    let request = ScanRequest {
+        kind: LibraryKind::Movies,
+        root: &library.root,
+        known: &[],
+        bad_words: &[],
+        skipped_folders: &["backup".to_owned()],
+    };
+    let scan = scan_root(&request, &AtomicBool::new(false), &|_| {}).unwrap();
+    assert_eq!(movies(&scan), [("Heat", vec!["heat.mkv"])]);
 }

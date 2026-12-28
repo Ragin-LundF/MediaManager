@@ -1,0 +1,104 @@
+//! Lists and details for the UI.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use mm_domain::ids::{EpisodeId, LibraryId, MediaFileId, MovieId, ShowId};
+use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::rows::{AttentionFlag, EpisodeRow, MovieRow, ShowRow};
+use mm_domain::tv::{Episode, Season, Show};
+
+use crate::app::Core;
+use crate::{App, Reply, Result};
+
+/// A show with everything below it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShowDetail {
+    pub show: Show,
+    /// By number, specials first.
+    pub seasons: Vec<Season>,
+}
+
+impl App {
+    /// The movies of one library, or of all, in no particular order.
+    pub fn movies(&self, library: Option<LibraryId>) -> Reply<Vec<MovieRow>> {
+        self.run(move |core| {
+            let mut rows = core.store.movie_rows(library)?;
+            let without_nfo = libraries_without_nfo(core)?;
+            for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
+                forget_missing_nfo(&mut row.attention);
+            }
+            Ok(rows)
+        })
+    }
+
+    /// The shows of one library, or of all, in no particular order.
+    pub fn shows(&self, library: Option<LibraryId>) -> Reply<Vec<ShowRow>> {
+        self.run(move |core| {
+            let mut rows = core.store.show_rows(library)?;
+            let without_nfo = libraries_without_nfo(core)?;
+            for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
+                forget_missing_nfo(&mut row.attention);
+            }
+            Ok(rows)
+        })
+    }
+
+    /// The episodes of a show by number; those without a number come last.
+    pub fn episodes(&self, show: ShowId) -> Reply<Vec<EpisodeRow>> {
+        self.run(move |core| {
+            let mut rows = core.store.episode_rows(show)?;
+            let library = core.store.show(show)?.map(|show| show.library_id);
+            if library.is_some_and(|library| libraries_without_nfo(core).is_ok_and(|ids| ids.contains(&library))) {
+                for row in &mut rows {
+                    forget_missing_nfo(&mut row.attention);
+                }
+            }
+            Ok(rows)
+        })
+    }
+
+    pub fn movie(&self, id: MovieId) -> Reply<Option<Movie>> {
+        self.run(move |core| Ok(core.store.movie(id)?))
+    }
+
+    pub fn show(&self, id: ShowId) -> Reply<Option<ShowDetail>> {
+        self.run(move |core| {
+            let Some(show) = core.store.show(id)? else { return Ok(None) };
+            Ok(Some(ShowDetail { show, seasons: core.store.seasons(id)? }))
+        })
+    }
+
+    pub fn episode(&self, id: EpisodeId) -> Reply<Option<Episode>> {
+        self.run(move |core| Ok(core.store.episode(id)?))
+    }
+
+    pub fn movie_sets(&self) -> Reply<Vec<MovieSet>> {
+        self.run(|core| Ok(core.store.movie_sets()?))
+    }
+
+    /// Per movie its titles, cast and directors in lower case, one per line.
+    pub fn movie_search_texts(&self) -> Reply<Vec<(MovieId, String)>> {
+        self.run(|core| Ok(core.store.movie_search_texts()?))
+    }
+
+    /// Per show its titles, cast, directors and creators in lower case, one per line.
+    pub fn show_search_texts(&self) -> Reply<Vec<(ShowId, String)>> {
+        self.run(|core| Ok(core.store.show_search_texts()?))
+    }
+
+    /// Where a media file is, e.g. to show it in the file manager.
+    pub fn file_path(&self, file: MediaFileId) -> Reply<Option<PathBuf>> {
+        self.run(move |core| Ok(core.store.file_path(file)?))
+    }
+}
+
+fn libraries_without_nfo(core: &Core) -> Result<HashSet<LibraryId>> {
+    let default = core.store.settings()?.default_profile;
+    let libraries = core.store.libraries()?.into_iter();
+    Ok(libraries.filter(|library| !library.effective_profile(&default).write_nfo).map(|library| library.id).collect())
+}
+
+fn forget_missing_nfo(attention: &mut Vec<AttentionFlag>) {
+    attention.retain(|flag| *flag != AttentionFlag::MissingNfo);
+}

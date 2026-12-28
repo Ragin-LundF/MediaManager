@@ -36,6 +36,8 @@ pub struct ScanRequest<'a> {
     pub known: &'a [KnownFile],
     /// Words of the settings that are never part of a title.
     pub bad_words: &'a [String],
+    /// Names of folders that are not scanned, in any case. Files the library has in them count as vanished.
+    pub skipped_folders: &'a [String],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -69,7 +71,7 @@ pub fn scan_root(
     let snapshot = Snapshot::new(request.root.id, request.known);
     check_online(root, &snapshot)?;
 
-    let walker = Walker::new(root, &snapshot, cancel, on_progress);
+    let walker = Walker::new(request, &snapshot, cancel, on_progress);
     let tree = match rayon::ThreadPoolBuilder::new().num_threads(THREADS).build() {
         Ok(pool) => pool.install(|| walker.read_root()),
         Err(error) => {

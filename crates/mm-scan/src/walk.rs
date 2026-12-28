@@ -19,7 +19,7 @@ use crate::folders::Disc;
 pub use crate::folders::{File, Folder};
 use crate::result::FileChange;
 use crate::snapshot::Snapshot;
-use crate::{ScanProgress, error_code, names};
+use crate::{ScanProgress, ScanRequest, error_code, names};
 
 const DISC_FOLDERS: &[&str] = &["video_ts", "bdmv", "hvdvd_ts"];
 
@@ -32,6 +32,8 @@ pub struct Problem {
 
 pub struct Walker<'a> {
     root: &'a Path,
+    /// Folded.
+    skipped_folders: Vec<String>,
     snapshot: &'a Snapshot<'a>,
     cancel: &'a AtomicBool,
     on_progress: &'a (dyn Fn(ScanProgress<'_>) + Sync),
@@ -47,13 +49,14 @@ enum Node {
 
 impl<'a> Walker<'a> {
     pub fn new(
-        root: &'a Path,
+        request: &ScanRequest<'a>,
         snapshot: &'a Snapshot<'a>,
         cancel: &'a AtomicBool,
         on_progress: &'a (dyn Fn(ScanProgress<'_>) + Sync),
     ) -> Self {
         Self {
-            root,
+            root: &request.root.path,
+            skipped_folders: request.skipped_folders.iter().map(|name| names::folded(name)).collect(),
             snapshot,
             cancel,
             on_progress,
@@ -159,7 +162,7 @@ impl<'a> Walker<'a> {
     }
 
     fn read_subfolder(&self, path: &Path, name: String, real_roots: &[PathBuf]) -> io::Result<Option<Node>> {
-        if names::is_ignored_folder(&name) {
+        if names::is_ignored_folder(&name) || self.skipped_folders.contains(&names::folded(&name)) {
             return Ok(None);
         }
         if DISC_FOLDERS.iter().any(|disc| name.eq_ignore_ascii_case(disc)) {
