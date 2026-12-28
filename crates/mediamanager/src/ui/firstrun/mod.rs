@@ -16,7 +16,8 @@ use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::ui::settings::{
-    Added, KeyField, NewLibrary, Scope, ServersPane, language_choice, library_card, mode_choice, theme_gallery,
+    Added, KeyField, NewLibrary, Scope, ServersPane, TMDB, explanation, language_choice, library_card, mode_choice,
+    theme_gallery,
 };
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
@@ -97,7 +98,7 @@ impl FirstRun {
 
     fn show(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if step == Step::Key && self.key.is_none() {
-            let key = cx.new(|cx| KeyField::new(window, cx));
+            let key = cx.new(|cx| KeyField::new(&TMDB, window, cx));
             // Its state decides what the primary button says.
             cx.observe(&key, |_, _, cx| cx.notify()).detach();
             self.key = Some(key);
@@ -165,6 +166,7 @@ impl FirstRun {
             Step::Key => div()
                 .child(heading(t("firstrun.key_title"), t("firstrun.key_text"), h1, cx))
                 .children(self.key.clone())
+                .child(div().mt(px(12.)).child(explanation(t("settings.keychain"), cx)))
                 .into_any_element(),
         }
     }

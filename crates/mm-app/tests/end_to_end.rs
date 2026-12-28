@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use common::{Fixture, fixture, wait};
 use generate_library::{Counts, generate};
-use mm_app::{App, DownloadedImage, FileError, ImageChoice, ImageError, ScrapeOptions, Services};
+use mm_app::{App, DownloadedImage, FileError, Files, ImageChoice, ImageError, ScrapeOptions, Services};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::jobs::JobState;
@@ -126,7 +126,7 @@ fn a_library_goes_through_everything_and_nothing_is_lost() {
         let had_nfo = nfo_of(&before);
         let mut after = before.clone();
         after.metadata.title = format!("{} neu", before.metadata.title);
-        let saved = wait(world.fixture.app.save_movie(before, after)).unwrap();
+        let saved = wait(world.fixture.app.save_movie(before, after, Files::Write)).unwrap();
         assert_eq!(saved.problems, []);
         let nfo = nfo_of(&saved.item).expect("every edited movie has an NFO");
         assert!(nfo.contains(&format!("<title>{} neu</title>", row.title)), "{nfo}");
@@ -139,7 +139,7 @@ fn a_library_goes_through_everything_and_nothing_is_lost() {
     fs::copy(world.fixture.path(&first_jpg(&untouched)), &image).unwrap();
     for item in world.items(world.movies) {
         let choice = ImageChoice::File(image.clone());
-        wait(world.fixture.app.set_artwork(item, ArtworkKind::Landscape, choice)).unwrap();
+        wait(world.fixture.app.set_artwork(item, ArtworkKind::Landscape, choice, Files::Write)).unwrap();
     }
 
     // Rename all, and back.
@@ -225,8 +225,9 @@ fn every_server_gets_the_files_it_reads() {
 
         let image = world.fixture.path("own.jpg");
         fs::copy(world.fixture.path(FOLDERS[1]).join(SHOW).join("poster.jpg"), &image).unwrap();
-        let set =
-            |item, kind| wait(world.fixture.app.set_artwork(item, kind, ImageChoice::File(image.clone()))).unwrap();
+        let set = |item, kind| {
+            wait(world.fixture.app.set_artwork(item, kind, ImageChoice::File(image.clone()), Files::Write)).unwrap();
+        };
         for library in world.libraries() {
             for item in world.items(library) {
                 for kind in [ArtworkKind::Poster, ArtworkKind::Fanart, ArtworkKind::Clearlogo] {
@@ -241,7 +242,7 @@ fn every_server_gets_the_files_it_reads() {
             set(ItemRef::Episode(episode.id), ArtworkKind::Thumb);
         }
         for library in world.libraries() {
-            let write = world.fixture.app.start_nfo_write(library, world.items(library), false);
+            let write = world.fixture.app.start_nfo_write(library, world.items(library), false, Files::Write);
             assert_eq!(world.fixture.finish(write), []);
         }
 
@@ -292,6 +293,10 @@ impl Services for Internet {
         self.1.download(url).await
     }
 
+    async fn download_subtitle(&self, _: &str) -> Result<Vec<u8>, ImageError> {
+        Err(ImageError::InvalidUrl)
+    }
+
     fn write(&self, root: &LibraryRoot, path: &Path, content: &[u8]) -> Result<(), FileError> {
         self.0.write(root, path, content)
     }
@@ -308,8 +313,13 @@ fn tvmaze_fills_a_real_show() {
     let Fixture { app, secrets, world, folder, .. } = fixture();
     drop(app);
     let services = Internet(world.clone(), ImageDownloader::new().unwrap());
-    let (app, events) =
-        App::open_with(&folder.path().join("data"), Box::new(secrets.clone()), Box::new(services)).unwrap();
+    let (app, events) = App::open_with(
+        &folder.path().join("data"),
+        &folder.path().join("config"),
+        Box::new(secrets.clone()),
+        Box::new(services),
+    )
+    .unwrap();
     let fixture = Fixture { app, events, secrets, world, folder };
     for file in ["S01E01-E02", "S01E03", "S01E04", "S01E05"] {
         fixture.write(&format!("Series/Chernobyl (2019)/Season 01/Chernobyl - {file}.mkv"), file);
@@ -317,7 +327,8 @@ fn tvmaze_fills_a_real_show() {
     let library = fixture.add_library("Series", LibraryKind::Tv);
     fixture.scan(library);
     let show = wait(fixture.app.shows(Some(library))).unwrap().remove(0);
-    let scrape = fixture.app.start_scrape(library, vec![ItemRef::Show(show.id)], ScrapeOptions::default());
+    let scrape =
+        fixture.app.start_scrape(library, vec![ItemRef::Show(show.id)], ScrapeOptions::default(), Files::Write);
     assert_eq!(fixture.finish(scrape), []);
 
     let files = fixture.files("Series");

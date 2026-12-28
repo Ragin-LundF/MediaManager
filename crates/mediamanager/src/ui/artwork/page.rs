@@ -1,27 +1,33 @@
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::{
     AnyElement, App, Context, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollStrategy, Styled as _, Subscription, Task, Window, div, px,
+    ParentElement as _, Render, ScrollStrategy, Styled as _, Subscription, Window, div, px,
 };
 use mm_app::ImageChoice;
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
+use mm_domain::files::FileRole;
 use mm_domain::ids::ItemRef;
 use mm_domain::rows::ImageRef;
 
 use super::rows::Rows;
-use super::{kind_name, own_image};
+use super::{kind_name, offered_as, own_image};
 use crate::app::actions::{Back, Go, MoveDown, MoveLeft, MoveRight, MoveUp, Primary, ToggleSelected};
 use crate::app::backend::online::{self, Source};
 use crate::app::backend::{self, Owner, error_text};
 use crate::app::commands;
 use crate::app::i18n::{t, tr};
 use crate::app::route::Route;
+use crate::ui::confirm::{Asked, Question, ask};
 use crate::ui::scrape::trouble::Trouble;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, segments, select};
-use crate::ui::widgets::{confirm, crumb_with, empty, toast};
+use crate::ui::widgets::media::image_of;
+use crate::ui::widgets::{crumb_with, empty, toast};
 
 /// Kinds beside each other; the rarer ones are in a menu.
 const MOST_SEGMENTS: usize = 7;
@@ -130,7 +136,7 @@ impl ArtworkPage {
         if let Some((_, rows)) = self.rows.as_ref().filter(|(known, _)| *known == columns) {
             return Rc::clone(rows);
         }
-        let rows = Rc::new(Rows::new(self.candidates(), self.kind, columns));
+        let rows = Rc::new(Rows::new(self.candidates(), offered_as(self.kind), columns));
         self.rows = Some((columns, Rc::clone(&rows)));
         rows
     }
@@ -149,6 +155,19 @@ impl ArtworkPage {
     pub(super) fn chosen_picture(&self) -> Option<ImageRef> {
         let source = self.own.clone().or_else(|| Some(Source::Url(self.chosen_candidate()?.url.clone())))?;
         Some(online::picture(source))
+    }
+
+    /// What the title has of this kind now. Only of extra backgrounds there can be several, each once even if servers
+    /// need copies under other names.
+    pub(super) fn current(&self) -> Vec<ImageRef> {
+        let Some(owner) = &self.owner else { return Vec::new() };
+        if self.kind != ArtworkKind::Extrafanart {
+            return image_of(&owner.files, self.kind).into_iter().collect();
+        }
+        let mut seen = HashSet::new();
+        let files = owner.files.iter().filter(|file| file.role == FileRole::Artwork(self.kind) && !file.missing);
+        let files = files.filter(|file| seen.insert((file.size, copy_name(&file.path))));
+        files.map(|file| ImageRef { file_id: file.id, modified: file.modified }).collect()
     }
 
     /// Why nothing can be saved now.
@@ -222,25 +241,31 @@ impl ArtworkPage {
             toast(reason, window, cx);
             return;
         }
-        let saved = backend::set_artwork(self.item, self.kind, image, cx);
-        self.finish(saved, "artwork.saved", true, window, cx);
+        let (item, kind) = (self.item, self.kind);
+        let question = Question::new(tr("confirm.image", &[("kind", &t(kind_name(kind)))]));
+        let save = move |files, cx: &mut App| backend::set_artwork(item, kind, image.clone(), files, cx);
+        let saved = ask(question, save, window, cx);
+        // There can be more than one, so the next one can be chosen at once.
+        self.finish(saved, "artwork.saved", kind != ArtworkKind::Extrafanart, window, cx);
     }
 
-    pub(super) fn ask_to_remove(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = cx.weak_entity();
-        let remove = move |window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| {
-                let removed = backend::remove_artwork(page.item, page.kind, cx);
-                page.finish(removed, "artwork.removed", false, window, cx);
-            });
+    pub(super) fn ask_to_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (item, kind) = (self.item, self.kind);
+        let [title, text, button] = if self.current().len() > 1 {
+            ["artwork.remove_all_title", "artwork.remove_all_text", "artwork.remove_all"]
+        } else {
+            ["artwork.remove_title", "artwork.remove_text", "artwork.remove"]
         };
-        let title = tr("artwork.remove_title", &[("kind", &t(kind_name(self.kind)))]);
-        confirm(title, t("artwork.remove_text"), t("artwork.remove"), false, remove, window, cx);
+        let question =
+            Question::new(tr(title, &[("kind", &t(kind_name(kind)))])).about(t(text)).button(t(button)).always();
+        let remove = move |files, cx: &mut App| backend::remove_artwork(item, kind, files, cx);
+        let removed = ask(question, remove, window, cx);
+        self.finish(removed, "artwork.removed", false, window, cx);
     }
 
     fn finish(
         &mut self,
-        work: Task<mm_app::Result<()>>,
+        work: Asked<()>,
         done: &'static str,
         then_leaves: bool,
         window: &mut Window,
@@ -254,6 +279,7 @@ impl ArtworkPage {
             let _ = page.update_in(cx, |page, window, cx| {
                 page.is_saving = false;
                 cx.notify();
+                let Some(result) = result else { return };
                 match result {
                     Err(error) => {
                         toast(tr("artwork.not_saved", &[("cause", &error_text(&error))]), window, cx);
@@ -265,6 +291,7 @@ impl ArtworkPage {
                     page.shows_preview = false;
                     window.dispatch_action(Box::new(Back), cx);
                 } else {
+                    page.own = None;
                     page.load_owner(cx);
                 }
             });
@@ -285,7 +312,7 @@ impl ArtworkPage {
         let Some(owner) = &self.owner else { return vec![self.kind] };
         let mut kinds = owner.kinds.clone();
         let existing = owner.files.iter().filter_map(|file| match file.role {
-            mm_domain::files::FileRole::Artwork(kind) if kind != ArtworkKind::Extrafanart => Some(kind),
+            FileRole::Artwork(kind) => Some(kind),
             _ => None,
         });
         for kind in existing.chain([self.kind]) {
@@ -321,7 +348,7 @@ impl ArtworkPage {
     }
 
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let kind = self.kind;
+        let kind = offered_as(self.kind);
         match &self.answer {
             Answer::Waiting => empty(t("artwork.waiting"), "", false, Vec::new(), cx).into_any_element(),
             Answer::Failed(trouble) => {
@@ -391,4 +418,11 @@ impl Render for ArtworkPage {
             .child(self.bar(cx))
             .children(self.preview(window, cx))
     }
+}
+
+/// The same for copies of an extra background under the names of several servers: their number.
+fn copy_name(path: &Path) -> &str {
+    let name = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+    let number = &name[name.trim_end_matches(|character: char| character.is_ascii_digit()).len()..];
+    if number.is_empty() { name } else { number }
 }

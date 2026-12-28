@@ -5,7 +5,8 @@ use mm_domain::movies::Movie;
 use mm_domain::scraped::ScrapedMovie;
 
 use super::meanwhile::is_other_movie;
-use super::{Applied, ScrapeOptions, Title, identify, is_other_title};
+use super::sources::put_main_first;
+use super::{Applied, ScrapeOptions, Title, identify, is_other_pick, is_other_title};
 use crate::app::Core;
 use crate::artwork;
 use crate::edit::Fields;
@@ -14,7 +15,8 @@ use crate::nfo::{NfoMode, save_movie};
 use crate::sets::Sets;
 
 /// Takes over what the provider said. `asked` is the movie as it was when the provider was asked: what the user changed
-/// since stays. `is_picked`: the user chose this title, so a locked id does not keep the old one.
+/// since stays. `is_picked`: the user chose this title, so a locked id does not keep the old one. The caller holds
+/// `Core::change_items`.
 pub fn apply(
     core: &Core,
     scope: &Scope,
@@ -23,7 +25,6 @@ pub fn apply(
     options: &ScrapeOptions,
     is_picked: bool,
 ) -> mm_store::Result<Result<Applied, ErrorCode>> {
-    let _changes = core.change_items();
     let Some(mut movie) = core.store.movie(asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
     if movie.locked.all || !is_picked && is_other_movie(asked, &movie) {
         return Ok(Err(ErrorCode::ChangedMeanwhile));
@@ -36,13 +37,28 @@ pub fn apply(
     if is_picked {
         locks.fields.remove(&LockableField::ExternalIds);
     }
-    let replaces = !options.only_empty
-        && is_other_title(&movie.metadata.ids, &scraped.metadata.ids)
-        && !locks.contains(LockableField::ExternalIds);
-    options.merge(&mut movie.metadata, |metadata| metadata.merge(scraped.metadata, &locks));
+    let ids = scraped.metadata.ids.clone();
+    let is_other = if is_picked { is_other_pick } else { is_other_title };
+    let is_other = is_other(&movie.metadata.ids, &ids) && !locks.contains(LockableField::ExternalIds);
+    let replaces = is_other && !options.only_empty;
+    if replaces {
+        let title = movie.metadata.title.clone();
+        movie.metadata.forget(&locks);
+        movie.metadata.title = title;
+    }
+    options.merge(&mut movie.metadata, |metadata| {
+        metadata.merge(scraped.metadata, &locks);
+        put_main_first(&mut metadata.ratings, &scope.settings.scrape, &locks);
+    });
+    if is_picked && is_other {
+        movie.metadata.ids = ids;
+    }
     Sets::load(&core.store)?.link(&core.store, &mut movie)?;
-    let orders =
-        if options.artwork { artwork::for_movie(scope, &movie, &scraped.artwork, None, replaces) } else { Vec::new() };
+    let orders = if options.artwork && core.changes_files() {
+        artwork::for_movie(scope, &movie, &scraped.artwork, None, replaces)
+    } else {
+        Vec::new()
+    };
     let problems = save_movie(core, scope, movie, NfoMode::Auto)?;
     let item = ItemRef::Movie(asked.id);
     if let Some(before) = before {

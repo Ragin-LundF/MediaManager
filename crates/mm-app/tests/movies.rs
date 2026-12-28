@@ -7,7 +7,7 @@ use std::fs;
 
 use common::world::{id, movie};
 use common::{fixture, movies_in, scrape, wait};
-use mm_app::{BulkChange, Error, ImageChoice, ScrapeOptions, SearchQuery};
+use mm_app::{BulkChange, Error, Files, ImageChoice, ScrapeOptions, SearchQuery, WordList};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{ErrorCode, JobState};
@@ -65,7 +65,7 @@ fn unknown_tags_survive_an_edit() {
     meanwhile.metadata.year = Some(1996);
     store.save_movies(&[meanwhile]).unwrap();
 
-    let saved = wait(fixture.app.save_movie(before.clone(), after.clone())).unwrap();
+    let saved = wait(fixture.app.save_movie(before.clone(), after.clone(), Files::Write)).unwrap();
 
     assert_eq!(saved.problems, []);
     assert_eq!((saved.item.metadata.title.as_str(), saved.item.metadata.year), ("Hitze", Some(1996)));
@@ -74,7 +74,7 @@ fn unknown_tags_survive_an_edit() {
     assert!(nfo.contains("<myskin>x</myskin>") && nfo.contains("<title>Hitze</title>"), "{nfo}");
 
     after.metadata.title = " ".to_owned();
-    assert!(matches!(wait(fixture.app.save_movie(before, after)), Err(Error::NoTitle)));
+    assert!(matches!(wait(fixture.app.save_movie(before, after, Files::Write)), Err(Error::NoTitle)));
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_locked_title_stays_when_scraped_again() {
     let mut after = before.clone();
     after.metadata.title = "Mine".to_owned();
     after.locked.fields.insert(LockableField::Title);
-    wait(fixture.app.save_movie(before, after)).unwrap();
+    wait(fixture.app.save_movie(before, after, Files::Write)).unwrap();
     fixture.world.change_movies(|movies| movies[0].metadata.plot = Some("New plot".to_owned()));
 
     assert_eq!(scrape(&fixture, library, "Mine"), []);
@@ -94,11 +94,11 @@ fn a_locked_title_stays_when_scraped_again() {
     assert_eq!(movie.metadata.plot.as_deref(), Some("New plot"));
 
     let item = vec![ItemRef::Movie(movie.id)];
-    fixture.finish(fixture.app.start_change(library, item.clone(), BulkChange::Lock(true)));
+    fixture.finish(fixture.app.start_change(library, item.clone(), vec![BulkChange::Lock(true)], Files::Write));
     fixture.world.change_movies(|movies| movies[0].metadata.plot = Some("Newer plot".to_owned()));
     assert_eq!(scrape(&fixture, library, "Mine"), []);
     assert_eq!(fixture.movie(library, "Mine").metadata.plot.as_deref(), Some("New plot"));
-    let pick = fixture.app.apply_match(item[0], id(Provider::Tmdb, "949"), ScrapeOptions::default());
+    let pick = fixture.app.apply_match(item[0], id(Provider::Tmdb, "949"), ScrapeOptions::default(), Files::Write);
     assert!(matches!(wait(pick), Err(Error::Locked)));
 }
 
@@ -108,7 +108,7 @@ fn a_field_the_user_unlocked_after_the_edit_stays_unlocked() {
     let before = fixture.movie(library, "Heat");
     let mut after = before.clone();
     after.metadata.plot = Some("Mine".to_owned());
-    let saved = wait(fixture.app.save_movie(before, after)).unwrap();
+    let saved = wait(fixture.app.save_movie(before, after, Files::Write)).unwrap();
     assert_eq!((saved.item.metadata.plot.as_deref(), saved.item.locked.fields.len()), (Some("Mine"), 0));
 }
 
@@ -120,7 +120,7 @@ fn an_unclear_match_waits_for_the_user() {
     fixture.world.add_movie(movie("14160", "Up", 2009));
     let items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
 
-    let errors = fixture.finish(fixture.app.start_scrape(library, items, ScrapeOptions::default()));
+    let errors = fixture.finish(fixture.app.start_scrape(library, items, ScrapeOptions::default(), Files::Write));
 
     assert_eq!(errors, [("Heat".to_owned(), ErrorCode::NoMatch)]);
     assert!(fixture.movies(library)[0].attention.contains(&AttentionFlag::NeedsReview));
@@ -132,10 +132,10 @@ fn an_unclear_match_waits_for_the_user() {
     assert_eq!(wait(fixture.app.search(library, query)).unwrap()[0].year, Some(1986));
 
     // The wrong one first: nothing of it stays after the correction.
-    wait(fixture.app.apply_match(item, candidates[1].id.clone(), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(item, candidates[1].id.clone(), ScrapeOptions::default(), Files::Write)).unwrap();
     fixture.finish(fixture.app.start_artwork(library, vec![item], None));
     fixture.world.change_movies(|movies| movies[0].metadata.plot = None);
-    wait(fixture.app.apply_match(item, candidates[0].id.clone(), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(item, candidates[0].id.clone(), ScrapeOptions::default(), Files::Write)).unwrap();
     let last = fixture.app.jobs().last().unwrap().progress.id;
     fixture.finish(last);
     let heat = fixture.movie(library, "Heat");
@@ -151,11 +151,11 @@ fn a_damaged_nfo_is_only_replaced_when_the_user_says_so() {
     let item = vec![ItemRef::Movie(fixture.movies(library)[0].id)];
     let title = fixture.movies(library)[0].title.clone();
 
-    let errors = fixture.finish(fixture.app.start_nfo_write(library, item.clone(), false));
+    let errors = fixture.finish(fixture.app.start_nfo_write(library, item.clone(), false, Files::Write));
     assert_eq!(errors, [(title, ErrorCode::InvalidData)]);
     assert_eq!(fixture.read("Movies/Heat (1995)/Heat.nfo"), broken);
 
-    assert_eq!(fixture.finish(fixture.app.start_nfo_write(library, item, true)), []);
+    assert_eq!(fixture.finish(fixture.app.start_nfo_write(library, item, true, Files::Write)), []);
     assert!(fixture.read("Movies/Heat (1995)/Heat.nfo").contains("</movie>"));
 }
 
@@ -169,7 +169,7 @@ fn the_user_can_pick_and_remove_images() {
     ]);
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
     let url = ImageChoice::Url("https://images.test/mine.jpg".to_owned());
-    wait(fixture.app.set_artwork(item, ArtworkKind::Poster, url.clone())).unwrap();
+    wait(fixture.app.set_artwork(item, ArtworkKind::Poster, url.clone(), Files::Write)).unwrap();
     assert_eq!(
         fixture.files("Movies/Heat (1995)"),
         ["Heat-poster.jpg", "Heat.mkv", "poster.jpg"],
@@ -177,16 +177,19 @@ fn the_user_can_pick_and_remove_images() {
     );
     assert_eq!(fixture.world.trash(), ["poster.png"]);
 
-    wait(fixture.app.remove_artwork(item, ArtworkKind::Poster)).unwrap();
+    wait(fixture.app.remove_artwork(item, ArtworkKind::Poster, Files::Write)).unwrap();
     assert_eq!(fixture.files("Movies/Heat (1995)"), ["Heat.mkv"]);
     assert_eq!(fixture.movies(library).iter().find(|movie| movie.title == "Heat").unwrap().poster, None);
 
     // Among other movies, only names with the video name are clear.
     let alone = ItemRef::Movie(fixture.movie(library, "Alone").id);
-    wait(fixture.app.set_artwork(alone, ArtworkKind::Poster, url)).unwrap();
+    wait(fixture.app.set_artwork(alone, ArtworkKind::Poster, url, Files::Write)).unwrap();
     assert_eq!(fixture.files("Movies"), ["Alone-poster.jpg", "Alone.mkv", "Heat (1995)/Heat.mkv", "Two.mkv"]);
     let text = ImageChoice::File(fixture.path("Movies/Two.mkv"));
-    assert!(matches!(wait(fixture.app.set_artwork(alone, ArtworkKind::Poster, text)), Err(Error::File(_))));
+    assert!(matches!(
+        wait(fixture.app.set_artwork(alone, ArtworkKind::Poster, text, Files::Write)),
+        Err(Error::File(_))
+    ));
 }
 
 #[test]
@@ -194,14 +197,18 @@ fn many_movies_change_at_once() {
     let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
     let mut items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
     items.push(ItemRef::Movie(mm_domain::ids::MovieId(99)));
-    let change = |change| fixture.finish(fixture.app.start_change(library, items.clone(), change));
+    let change = |change| fixture.finish(fixture.app.start_change(library, items.clone(), vec![change], Files::Write));
 
     assert_eq!(change(BulkChange::Watched(true)), [(String::new(), ErrorCode::NotFound)]);
-    change(BulkChange::AddTags(vec!["Kids".to_owned(), "kids ".to_owned()]));
+    change(BulkChange::Add(WordList::Tags, vec!["Kids".to_owned(), "kids ".to_owned()]));
     let heat = fixture.movie(library, "Heat");
-    assert_eq!((heat.user.watched, heat.user.play_count, heat.metadata.tags), (true, 1, vec!["Kids".to_owned()]));
+    assert_eq!(
+        (heat.user.watched, heat.user.play_count, heat.metadata.tags),
+        (true, 1, vec!["kids".to_owned()]),
+        "the last spelling"
+    );
     assert!(fixture.read("Movies/Up (2009)/Up.nfo").contains("<watched>true</watched>"));
-    change(BulkChange::RemoveTags(vec!["KIDS".to_owned()]));
+    change(BulkChange::Remove(WordList::Tags, vec!["KIDS".to_owned()]));
     change(BulkChange::Watched(false));
     let heat = fixture.movie(library, "Heat");
     assert_eq!((heat.user.play_count, heat.user.last_played, heat.metadata.tags.len()), (0, None, 0));
@@ -218,7 +225,7 @@ fn a_folder_that_is_offline_only_fails_its_own_items() {
     fs::rename(fixture.path("two"), fixture.path("away")).unwrap();
 
     let items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
-    let job = fixture.app.start_nfo_write(library, items, false);
+    let job = fixture.app.start_nfo_write(library, items, false, Files::Write);
 
     assert_eq!(fixture.finish(job), [("Up".to_owned(), ErrorCode::NotFound)]);
     assert_eq!(fixture.end_of(job), JobState::Done);
@@ -230,7 +237,7 @@ fn without_a_key_nothing_is_scraped() {
     let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video")]);
     wait(fixture.app.set_api_key(Provider::Tmdb, String::new())).unwrap();
     let items = vec![ItemRef::Movie(fixture.movies(library)[0].id)];
-    let job = fixture.app.start_scrape(library, items, ScrapeOptions::default());
+    let job = fixture.app.start_scrape(library, items, ScrapeOptions::default(), Files::Write);
     assert_eq!(fixture.end_of(job), JobState::Failed);
     assert_eq!(fixture.app.job_errors(job)[0].code, ErrorCode::Unauthorized);
     assert!(matches!(wait(fixture.app.test_api_key(Provider::Tmdb)), Err(Error::Provider(_))));

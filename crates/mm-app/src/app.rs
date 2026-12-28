@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -19,13 +19,16 @@ use time::OffsetDateTime;
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
 
+use crate::consent::Consents;
+use crate::disk::Disk;
 use crate::events::Events;
 use crate::jobs::{JobQueue, JobStatus};
 use crate::rename::{WrongNames, open_runs};
 use crate::scrape::{Matches, Suggestions};
+use crate::servers::ServerRefresh;
 use crate::services::{Online, Services};
 use crate::settings::{Keychain, SecretStore};
-use crate::{AppEvent, Error, Result};
+use crate::{AppEvent, Error, Restored, Result, backup, lock};
 
 const THUMBNAIL_BYTES: u64 = 1024 * 1024 * 1024;
 /// How long closing the app waits for work that does not stop at once. Nothing gets lost after that: the database
@@ -35,26 +38,42 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 /// The app without its UI. Dropping it cancels all jobs.
 pub struct App {
     pub(crate) core: Arc<Core>,
+    pub(crate) restored: Option<Restored>,
     /// Only `None` while dropping.
     runtime: Option<Runtime>,
 }
 
 /// What use cases and jobs work with.
+///
+/// A copy shares everything with the original but how it treats files.
+#[derive(Clone)]
 pub(crate) struct Core {
-    pub store: Store,
-    pub secrets: Box<dyn SecretStore>,
-    pub thumbnails: ThumbnailCache,
+    pub store: Arc<Store>,
+    /// Where the data of the app is.
+    pub folder: Arc<Path>,
+    pub disk: Disk,
+    pub secrets: Arc<dyn SecretStore>,
+    pub consents: Arc<Consents>,
+    pub thumbnails: Arc<ThumbnailCache>,
     pub jobs: JobQueue,
     pub events: Events,
-    pub services: Box<dyn Services>,
-    pub suggestions: Suggestions,
-    pub matches: Matches,
-    pub wrong_names: WrongNames,
+    pub services: Arc<dyn Services>,
+    pub suggestions: Arc<Suggestions>,
+    pub matches: Arc<Matches>,
+    pub wrong_names: Arc<WrongNames>,
     /// Renames the app did not finish before it was started.
-    pub interrupted_renames: HashSet<RenameRunId>,
-    item_changes: Mutex<()>,
+    pub interrupted_renames: Arc<HashSet<RenameRunId>>,
+    /// Files changed since the media servers were told.
+    pub server_refresh: Arc<ServerRefresh>,
+    /// Held while the login at Trakt changes. The code the user is asked to confirm now, if any.
+    pub trakt_login: Arc<Mutex<Option<String>>>,
+    /// Counts the syncs that were started.
+    pub syncs: Arc<Mutex<u64>>,
+    item_changes: Arc<Mutex<()>>,
+    /// Keeps other processes away until the last job has ended.
+    _lock: Arc<File>,
     /// Calls of the UI that are not done yet.
-    calls: AtomicUsize,
+    calls: Arc<AtomicUsize>,
 }
 
 impl Core {
@@ -81,26 +100,32 @@ impl Drop for Call {
 }
 
 impl App {
-    /// Opens the library in `data_folder`, creating both when needed. API keys live in the keychain of the system.
+    /// Opens the library in `data_folder`, creating both when needed. API keys live in the keychain of the system. A
+    /// backup that waits to be restored takes its place first. `config_folder` holds what the user has allowed, away from the
+    /// data.
     ///
     /// Blocks shortly. The receiver gets all events.
     ///
     /// # Errors
-    /// [`Error::DataFolder`], [`Error::NewerDatabase`] or [`Error::Database`].
-    pub fn open(data_folder: &Path) -> Result<(Self, Receiver<AppEvent>)> {
-        Self::open_with_secrets(data_folder, Box::new(Keychain))
+    /// [`Error::DataFolder`], [`Error::InUse`], [`Error::NewerDatabase`] or [`Error::Database`].
+    pub fn open(data_folder: &Path, config_folder: &Path) -> Result<(Self, Receiver<AppEvent>)> {
+        Self::open_with_secrets(data_folder, config_folder, Box::new(Keychain))
     }
 
     /// Like [`Self::open`] with another place for API keys, for tests and the demo mode.
     ///
     /// # Errors
     /// The same.
-    pub fn open_with_secrets(data_folder: &Path, secrets: Box<dyn SecretStore>) -> Result<(Self, Receiver<AppEvent>)> {
+    pub fn open_with_secrets(
+        data_folder: &Path,
+        config_folder: &Path,
+        secrets: Box<dyn SecretStore>,
+    ) -> Result<(Self, Receiver<AppEvent>)> {
         let services = Online::new().map_err(|error| {
             tracing::error!(%error, "no secure connections possible");
             Error::Internal
         })?;
-        Self::open_with(data_folder, secrets, Box::new(services))
+        Self::open_with(data_folder, config_folder, secrets, Box::new(services))
     }
 
     /// Like [`Self::open`], with nothing of the outside world but what is passed in.
@@ -109,11 +134,15 @@ impl App {
     /// The same.
     pub fn open_with(
         data_folder: &Path,
+        config_folder: &Path,
         secrets: Box<dyn SecretStore>,
         services: Box<dyn Services>,
     ) -> Result<(Self, Receiver<AppEvent>)> {
         fs::create_dir_all(data_folder).map_err(Error::DataFolder)?;
-        let store = Store::open(&data_folder.join("library.db"))?;
+        let lock = lock::take(data_folder)?;
+        let consents = Consents::load(config_folder, data_folder);
+        let restored = backup::restore(data_folder, &consents);
+        let store = Store::open(&data_folder.join(backup::DATABASE))?;
         let thumbnails =
             ThumbnailCache::open(&data_folder.join("thumbnails"), THUMBNAIL_BYTES).map_err(Error::DataFolder)?;
         let runtime = Builder::new_multi_thread()
@@ -127,20 +156,27 @@ impl App {
         let interrupted_renames = open_runs(&store)?;
         let jobs = JobQueue::new(events.clone(), runtime.handle().clone());
         let core = Core {
-            store,
-            secrets,
-            thumbnails,
+            store: Arc::new(store),
+            folder: data_folder.into(),
+            disk: Disk::Write,
+            secrets: secrets.into(),
+            consents: Arc::new(consents),
+            thumbnails: Arc::new(thumbnails),
             jobs,
             events,
-            services,
-            suggestions: Suggestions::default(),
-            matches: Matches::default(),
-            wrong_names: WrongNames::default(),
-            interrupted_renames,
-            item_changes: Mutex::new(()),
-            calls: AtomicUsize::new(0),
+            services: services.into(),
+            suggestions: Arc::default(),
+            matches: Arc::default(),
+            wrong_names: Arc::default(),
+            interrupted_renames: Arc::new(interrupted_renames),
+            server_refresh: Arc::default(),
+            trakt_login: Arc::default(),
+            syncs: Arc::default(),
+            item_changes: Arc::default(),
+            _lock: Arc::new(lock),
+            calls: Arc::default(),
         };
-        Ok((Self { core: Arc::new(core), runtime: Some(runtime) }, receiver))
+        Ok((Self { core: Arc::new(core), restored, runtime: Some(runtime) }, receiver))
     }
 
     /// Runs blocking work on a thread of the app.
@@ -183,6 +219,42 @@ impl App {
             thread::sleep(Duration::from_millis(5));
         }
         true
+    }
+
+    /// From now on Ctrl-C, a request to end and a closed terminal do not end the process, but its jobs, with the programs
+    /// they run. For work without a window: whoever calls this ends when [`Self::is_stopped`].
+    ///
+    /// # Errors
+    /// The system does not tell about signals.
+    pub fn stop_on_signals(&self) -> std::io::Result<()> {
+        let core = Arc::clone(&self.core);
+        let _runtime = self.runtime().enter();
+        #[cfg(unix)]
+        let signal = {
+            use tokio::signal::unix::{SignalKind, signal};
+            let mut interrupt = signal(SignalKind::interrupt())?;
+            let (mut terminate, mut hang_up) = (signal(SignalKind::terminate())?, signal(SignalKind::hangup())?);
+            async move {
+                tokio::select! {
+                    _ = interrupt.recv() => {}
+                    _ = terminate.recv() => {}
+                    _ = hang_up.recv() => {}
+                }
+            }
+        };
+        #[cfg(not(unix))]
+        let signal = async { drop(tokio::signal::ctrl_c().await) };
+        self.runtime().spawn(async move {
+            signal.await;
+            core.jobs.close();
+        });
+        Ok(())
+    }
+
+    /// No job starts any more.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.core.jobs.is_closed()
     }
 
     /// Jobs that wait, run or ended lately, oldest first.

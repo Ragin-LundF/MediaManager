@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use mm_domain::ids::LibraryId;
 use mm_domain::jobs::{ErrorCode, JobState};
-use mm_domain::rename::RenameRunState;
+use mm_domain::rename::{RenameRun, RenameRunState};
 
 use super::page::{Outcome, RenamePage};
 use crate::app::actions::{Back, Go};
@@ -14,6 +14,7 @@ use crate::app::backend::code_text;
 use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
+use crate::ui::confirm::{Question, ask_plainly};
 use crate::ui::jobs::open_item;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
@@ -32,9 +33,18 @@ pub fn waiting(text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// What an undo does, and what it cannot do.
+pub fn undo_text(run: &RenameRun) -> String {
+    let text = tr("rename.undo_text", &[("n", &number(run.move_count as usize))]);
+    if run.trash_count == 0 {
+        return text;
+    }
+    format!("{text} {}", tr("rename.trash_stays", &[("n", &number(run.trash_count as usize))]))
+}
+
 pub fn done(library: LibraryId, outcome: &Outcome, cx: &mut Context<RenamePage>) -> Vec<AnyElement> {
     let theme = theme(cx);
-    let failed = outcome.errors.len();
+    let failed = outcome.errors.iter().filter(|error| error.code != ErrorCode::NotTrashed).count();
     let heading = match outcome.state {
         JobState::Cancelled => t("rename.stopped"),
         _ if failed > 0 || outcome.state == JobState::Failed => t("rename.partly"),
@@ -79,14 +89,24 @@ pub fn done(library: LibraryId, outcome: &Outcome, cx: &mut Context<RenamePage>)
         )
         .child(div().text_color(theme.colors.text_muted).child(summary))
         .children(errors);
-    let undo = outcome.run.as_ref().filter(|run| run.state != RenameRunState::Undone).map(|run| run.id);
-    let undo = undo.map(|run| {
+    let undo =
+        outcome.run.as_ref().filter(|run| run.state != RenameRunState::Undone).map(|run| (run.id, undo_text(run)));
+    let undo = undo.map(|(run, text)| {
         PushButton::new("undo-rename", t("common.undo"))
             .with_icon("undo-2")
             .hint(commands::no_changes(library, cx))
             .on_click(move |_, window, cx| {
-                commands::undo_rename(run, cx);
-                window.dispatch_action(Box::new(Go(Route::RenameHistory)), cx);
+                let question = Question::new(t("rename.undo_title")).about(text.clone()).button(t("common.undo"));
+                let answer = ask_plainly(question, window, cx);
+                let undone = window.spawn(cx, async move |cx| {
+                    if answer.await.is_some() {
+                        let _ = cx.update(|window, cx| {
+                            commands::undo_rename(run, cx);
+                            window.dispatch_action(Box::new(Go(Route::RenameHistory)), cx);
+                        });
+                    }
+                });
+                undone.detach();
             })
     });
     let again = PushButton::new("preview-again", t("rename.again"))

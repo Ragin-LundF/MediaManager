@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 use mm_domain::settings::Settings;
 
@@ -62,24 +62,14 @@ impl WordList {
 
 impl Render for WordList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
         let part = self.part;
         let words: Vec<SharedString> = part(&mut settings(cx).clone()).iter().map(Into::into).collect();
         let chips = words.into_iter().map(|word| {
             let gone: Rc<str> = Rc::from(word.as_ref());
-            let label = tr("settings.remove_word", &[("word", &word)]);
-            div()
-                .flex()
-                .items_center()
-                .pl(px(10.))
-                .rounded(theme.radius_control)
-                .border_1()
-                .border_color(theme.colors.line_strong)
-                .bg(theme.colors.surface_raised)
-                .child(word.clone())
-                .child(PushButton::icon(SharedString::from(format!("remove {word}")), "x", label).on_click(
-                    move |_, _, cx| change_settings(cx, |settings| part(settings).retain(|word| **word != *gone)),
-                ))
+            let remove = move |_: &mut Window, cx: &mut App| {
+                change_settings(cx, |settings| part(settings).retain(|word| **word != *gone));
+            };
+            chip(&word, remove, cx)
         });
         let chips: Vec<_> = chips.collect();
         let is_empty = self.input.read(cx).value().trim().is_empty();
@@ -103,4 +93,23 @@ impl Render for WordList {
                 .child(entry),
         )
     }
+}
+
+/// A word that can be removed.
+pub fn chip(word: &SharedString, on_remove: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Div {
+    let theme = theme(cx);
+    let label = tr("settings.remove_word", &[("word", &word)]);
+    div()
+        .flex()
+        .items_center()
+        .pl(px(10.))
+        .rounded(theme.radius_control)
+        .border_1()
+        .border_color(theme.colors.line_strong)
+        .bg(theme.colors.surface_raised)
+        .child(word.clone())
+        .child(
+            PushButton::icon(SharedString::from(format!("remove {word}")), "x", label)
+                .on_click(move |_, window, cx| on_remove(window, cx)),
+        )
 }

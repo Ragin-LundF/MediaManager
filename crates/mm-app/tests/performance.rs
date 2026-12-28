@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use common::world::World;
 use common::{Fixture, Secrets, fixture, library, wait};
-use mm_app::{App, AppEvent, BulkChange};
+use mm_app::{App, AppEvent, BulkChange, Files, ItemWork, WritePreview};
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::LibraryKind;
@@ -62,6 +62,13 @@ fn five_thousand_movies() {
     let start = Instant::now();
     wait(fixture.app.movies(None)).unwrap();
     println!("list: {:?}", start.elapsed());
+    let start = Instant::now();
+    let all: Vec<_> = rows.iter().map(|row| ItemRef::Movie(row.id)).collect();
+    assert_eq!(wait(fixture.app.listed_titles(library, all.clone())).unwrap().len(), 5000);
+    println!("titles for an export: {:?}", start.elapsed());
+    let start = Instant::now();
+    wait(fixture.app.studios(all)).unwrap();
+    println!("studios: {:?}", start.elapsed());
 
     let items: Vec<_> = rows.iter().map(|row| ItemRef::Movie(row.id)).collect();
     let mut settings = wait(fixture.app.settings()).unwrap();
@@ -74,11 +81,31 @@ fn five_thousand_movies() {
     println!("rename preview: {elapsed:?} for {} items", plan.items.len());
     assert!(plan.items.len() == 5000 && elapsed < Duration::from_secs(2));
 
+    let (start, preview) = (Instant::now(), WritePreview::default());
+    let work = ItemWork::Change(vec![BulkChange::Watched(true)]);
+    let previewed = fixture.app.preview_work(library, items.clone(), work, preview.clone());
+    let (mut waited, mut saves) = (Duration::ZERO, 0);
+    let mut movie = wait(fixture.app.movie(rows[0].id)).unwrap().unwrap();
+    while preview.done() < items.len() {
+        let mut after = movie.clone();
+        after.user.rating = Some(if saves % 2 == 0 { 1. } else { 2. });
+        let start = Instant::now();
+        movie = wait(fixture.app.save_movie(movie, after, Files::AppOnly)).unwrap().item;
+        (waited, saves) = (waited.max(start.elapsed()), saves + 1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wait(previewed).unwrap();
+    println!("preview of a change: {:?} for {} files", start.elapsed(), preview.changes().len());
+    println!("  longest of {saves} saves meanwhile: {waited:?}");
+    let start = Instant::now();
+    wait(fixture.app.save_movie(movie.clone(), movie, Files::Preview(WritePreview::default()))).unwrap();
+    println!("  preview of one movie: {:?}", start.elapsed());
+
     for (label, change) in
         [("change with NFO files", BulkChange::Watched(true)), ("without a difference", BulkChange::Watched(true))]
     {
         let start = Instant::now();
-        assert_eq!(fixture.finish(fixture.app.start_change(library, items.clone(), change)), []);
+        assert_eq!(fixture.finish(fixture.app.start_change(library, items.clone(), vec![change], Files::Write)), []);
         println!("{label}: {:?}", start.elapsed());
     }
     // The NFO files are newer than the first preview.
@@ -99,7 +126,8 @@ fn a_generated_library() {
     let (media, data) = (folder("MEDIAMANAGER_LIBRARY"), folder("MEDIAMANAGER_DATA"));
     assert!(!data.join("library.db").exists(), "a new folder for the data, please");
     let world = World::default();
-    let (app, events) = App::open_with(&data, Box::new(Secrets::default()), Box::new(world.clone())).unwrap();
+    let (app, events) =
+        App::open_with(&data, &data.join("config"), Box::new(Secrets::default()), Box::new(world.clone())).unwrap();
     let fixture = Fixture { app, events, secrets: Secrets::default(), world, folder: tempfile::tempdir().unwrap() };
     let run = |label: &str, job| {
         let start = Instant::now();

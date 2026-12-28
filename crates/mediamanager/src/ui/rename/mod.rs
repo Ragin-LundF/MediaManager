@@ -18,6 +18,7 @@ use crate::ui::shell::Page;
 use crate::ui::widgets::controls::{Segment, segments};
 
 pub use history::interrupted::check as check_interrupted;
+pub use model::reason_key;
 
 /// For the given titles, or for all that need it.
 pub fn page(library: LibraryId, items: Option<&[ItemRef]>, _: &mut Window, cx: &mut App) -> Page {

@@ -15,6 +15,8 @@ text_enum! {
         Trakt = "trakt",
         Wikidata = "wikidata",
         FanartTv = "fanarttv",
+        // Knows the ratings of others.
+        Omdb = "omdb",
         Metacritic = "metacritic",
         RottenTomatoes = "rottentomatoes",
     }

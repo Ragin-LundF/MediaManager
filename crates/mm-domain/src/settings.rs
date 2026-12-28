@@ -1,12 +1,15 @@
 //! Settings of the app. API keys are not here: they live in the OS keychain.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::commands::UserCommand;
 use crate::metadata::Provider;
-use crate::profile::Profile;
+use crate::profile::{MediaServer, Profile, RenameProfile};
+use crate::servers::{ServerConnection, SyncDirection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,13 +109,19 @@ impl Default for ScanSettings {
     }
 }
 
-/// Provider lists are in order of preference. The metadata language belongs to each library.
+/// Provider lists are in order of preference: the first one that can be used is the main source, the others fill what it
+/// left empty. The metadata language belongs to each library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScrapeSettings {
     pub movie_providers: Vec<Provider>,
     pub tv_providers: Vec<Provider>,
+    /// The metadata sources help out after these.
     pub artwork_providers: Vec<Provider>,
+    /// Titles and plots come from here where it has them; `None` for the main source.
+    pub text_provider: Option<Provider>,
+    /// This rating comes first, which makes it the main one; `None` keeps the order of the sources.
+    pub main_rating: Option<Provider>,
     /// Used where a provider has no text in the language of the library.
     pub fallback_language: String,
     pub certification_country: String,
@@ -125,6 +134,8 @@ impl Default for ScrapeSettings {
             // TMDB is used once it has a key; TVmaze needs none.
             tv_providers: vec![Provider::Tmdb, Provider::Tvmaze],
             artwork_providers: vec![Provider::Tmdb, Provider::FanartTv],
+            text_provider: None,
+            main_rating: None,
             fallback_language: "en".to_owned(),
             certification_country: "DE".to_owned(),
         }
@@ -133,23 +144,65 @@ impl Default for ScrapeSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct TrailerSettings {
+    /// `None` looks for `yt-dlp` on the search path.
+    pub ytdlp_path: Option<PathBuf>,
+    /// Gets the missing trailer of each title after its match.
+    pub after_match: bool,
+    /// Lines of the picture; a trailer that only exists larger is taken nevertheless.
+    pub max_height: u16,
+}
+
+impl Default for TrailerSettings {
+    fn default() -> Self {
+        Self { ytdlp_path: None, after_match: false, max_height: 1080 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitleSettings {
+    /// Codes of two letters. Empty stands for the metadata language of the library.
+    pub languages: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// Editing a field by hand protects it from later scrapes.
     pub lock_edited_fields: bool,
+    /// Shows what would happen to files in media folders before it happens.
+    pub ask_before_writing: bool,
     pub appearance: AppearanceSettings,
     pub default_profile: Profile,
+    /// Libraries can choose one of them for the names of their files.
+    pub rename_profiles: Vec<RenameProfile>,
     pub scan: ScanSettings,
     pub scrape: ScrapeSettings,
+    pub trailers: TrailerSettings,
+    pub subtitles: SubtitleSettings,
+    /// Servers that are told about changed files.
+    pub servers: BTreeMap<MediaServer, ServerConnection>,
+    pub trakt_direction: SyncDirection,
+    /// Programs the user can run on titles.
+    pub commands: Vec<UserCommand>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             lock_edited_fields: true,
+            ask_before_writing: true,
             appearance: AppearanceSettings::default(),
             default_profile: Profile::default(),
+            rename_profiles: Vec::new(),
             scan: ScanSettings::default(),
             scrape: ScrapeSettings::default(),
+            trailers: TrailerSettings::default(),
+            subtitles: SubtitleSettings::default(),
+            servers: BTreeMap::new(),
+            trakt_direction: SyncDirection::default(),
+            commands: Vec::new(),
         }
     }
 }
@@ -178,10 +231,11 @@ mod tests {
         assert_eq!(settings, expected);
     }
 
-    /// The map with artwork kinds as keys is the part of the settings most likely to break in JSON.
+    /// Maps with enums as keys are the part of the settings most likely to break in JSON.
     #[test]
     fn a_changed_profile_survives_a_round_trip() {
         let mut settings = Settings::default();
+        settings.servers.insert(MediaServer::Plex, ServerConnection::default());
         settings.default_profile.artwork_names.insert(ArtworkKind::Poster, vec!["folder".to_owned()]);
         let json = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);

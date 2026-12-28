@@ -4,6 +4,7 @@
 //! lose its newest marks, so the undo compares with the disk.
 
 mod check;
+mod detours;
 mod execute;
 mod overlay;
 mod paths;
@@ -16,9 +17,12 @@ use mm_domain::ids::{ItemRef, RenameOperationId, RootId};
 use mm_domain::rename::JournaledOperation;
 
 use crate::error::FileError;
+use crate::root::LibraryRoot;
 
+pub use detours::settle_detours;
 pub use execute::execute_rename;
 pub(crate) use paths::path_key;
+pub use step::is_same_entry;
 pub use undo::undo_rename;
 
 pub type JournalError = Box<dyn std::error::Error + Send + Sync>;
@@ -46,6 +50,29 @@ pub trait RenameObserver {
     /// The journal cannot be written. A rename takes the item back then.
     fn after(&mut self, operation: RenameOperationId, is_done: bool) -> Result<(), JournalError>;
 
+    /// Moves an unwanted file to the Trash, if it still is the one of the plan, and keeps the journal: the mark comes
+    /// first, because the journal must never say less than what happened.
+    ///
+    /// # Errors
+    /// The file stays where it is. The rename goes on without it.
+    fn trash(&mut self, _root: &LibraryRoot, _operation: &JournaledOperation) -> Result<(), FileError> {
+        Err(FileError::Trash("nobody takes it".to_owned()))
+    }
+
+    /// Whether the file or folder at a path, relative to the root of the item in work, is the one the library has there.
+    /// An undo asks when the journal does not tell which of two files this is.
+    fn is_known(&self, _path: &Path) -> bool {
+        false
+    }
+
+    /// An undo found the file of an operation at none of its names. It goes on without it.
+    ///
+    /// # Errors
+    /// The journal cannot be written.
+    fn missing(&mut self, _operation: RenameOperationId) -> Result<(), JournalError> {
+        Ok(())
+    }
+
     /// An item is finished: the time to store its new paths.
     fn item(&mut self, outcome: &ItemOutcome);
 }
@@ -66,7 +93,7 @@ pub struct ItemOutcome {
     pub item: ItemRef,
     pub root_id: RootId,
     pub state: ItemState,
-    /// Empty when done. The cause comes first, then what could not be taken back.
+    /// When done, only the unwanted files that stayed. Else the cause comes first, then what could not be taken back.
     pub failures: Vec<PathFailure>,
 }
 

@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use mm_domain::ids::{LibraryId, RootId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
+use mm_domain::profile::Profile;
 
 use super::folders::{choose_folder, lies_in};
 use super::looks::{color_choice, icon_choice};
@@ -161,11 +162,17 @@ impl LibraryDetails {
         let detail = library.profile.as_ref().map_or_else(
             || t("settings.uses_shared_rules_short").to_owned(),
             |own| {
-                let has_files =
-                    (&own.servers, own.write_nfo, &own.artwork) == (&shared.servers, shared.write_nfo, &shared.artwork);
+                let files = |profile: &Profile| {
+                    let nfo = (profile.write_nfo, profile.kodi_episode_nfos);
+                    (profile.servers.clone(), nfo, profile.artwork.clone(), profile.actor_images)
+                };
+                let images = |profile: &Profile| {
+                    let extra = (profile.extra_fanart_count, profile.extra_fanart_min_width);
+                    (profile.artwork_names.clone(), extra, profile.max_image_side, profile.converts_to_jpeg)
+                };
                 let parts = [
-                    (!has_files, t("settings.servers")),
-                    (own.artwork_names != shared.artwork_names, t("settings.artwork")),
+                    (files(own) != files(&shared), t("settings.servers")),
+                    (images(own) != images(&shared), t("settings.artwork")),
                     (own.templates != shared.templates, t("settings.renaming")),
                 ];
                 let parts: Vec<_> = parts.into_iter().filter_map(|(differs, name)| differs.then_some(name)).collect();

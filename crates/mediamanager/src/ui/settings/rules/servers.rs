@@ -90,7 +90,9 @@ impl Render for ServersPane {
             .children(SERVERS.map(|server| server_row(server, scope, cx)))
             .child(section(t("settings.write_files"), cx))
             .child(nfo_row(scope, cx))
-            .children(KINDS.map(|kind| kind_row(kind, scope, cx)));
+            .child(kodi_episodes_row(scope, cx))
+            .children(KINDS.map(|kind| kind_row(kind, scope, cx)))
+            .child(actors_row(scope, cx));
         let right = div().flex_1().flex_basis(relative(0.)).min_w_0().pt(px(11.)).child(self.preview(cx));
         div()
             .children(self.has_scope.then(|| scope_bar(&self.scope, cx)))
@@ -128,6 +130,18 @@ fn nfo_row(scope: Scope, cx: &App) -> SettingRow {
         .control(toggle("nfo", t("settings.nfo_files"), on, cx).on_change(move |on, _, cx| set(*on, cx)))
 }
 
+fn kodi_episodes_row(scope: Scope, cx: &App) -> SettingRow {
+    let key = "settings.kodi_episode_nfos";
+    let set = move |on: bool, cx: &mut App| scope.change(move |profile| profile.kodi_episode_nfos = on, cx);
+    let on = scope.profile(cx).kodi_episode_nfos;
+    SettingRow::new(key)
+        .detail(t("settings.kodi_episode_nfos_detail"))
+        .own_value(scope.differs(|profile| profile.kodi_episode_nfos, cx), move |_, cx| {
+            set(shared(cx).kodi_episode_nfos, cx);
+        })
+        .control(toggle(key, t(key), on, cx).on_change(move |on, _, cx| set(*on, cx)))
+}
+
 fn kind_row(kind: ArtworkKind, scope: Scope, cx: &App) -> SettingRow {
     let profile = scope.profile(cx);
     let on = profile.artwork.contains(&kind);
@@ -142,6 +156,17 @@ fn kind_row(kind: ArtworkKind, scope: Scope, cx: &App) -> SettingRow {
         return row.detail(t("settings.not_read"));
     }
     row
+}
+
+fn actors_row(scope: Scope, cx: &App) -> SettingRow {
+    let key = "settings.actor_images";
+    let profile = scope.profile(cx);
+    let set = move |on: bool, cx: &mut App| scope.change(move |profile| profile.actor_images = on, cx);
+    let is_read = profile.servers.contains(&MediaServer::Kodi);
+    SettingRow::new(key)
+        .detail(t(if is_read { "settings.actor_images_detail" } else { "settings.actor_images_kodi" }))
+        .own_value(scope.differs(|profile| profile.actor_images, cx), move |_, cx| set(shared(cx).actor_images, cx))
+        .control(toggle(key, t(key), profile.actor_images, cx).on_change(move |on, _, cx| set(*on, cx)))
 }
 
 fn server_key(server: MediaServer) -> &'static str {

@@ -7,7 +7,7 @@ use mm_domain::ids::{JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use tokio::runtime::Handle;
 
-use super::conflict::{conflict, key};
+use super::conflict::{conflict, conflicts_with_placing, key, uses_files};
 use super::{JobContext, JobStatus, Stop};
 use crate::AppEvent;
 use crate::events::Events;
@@ -17,6 +17,8 @@ use crate::retry::Task;
 const RUNNING_PER_KIND: usize = 2;
 /// Ended jobs that stay in the list.
 const ENDED_JOBS: usize = 50;
+/// The end of what the programs of one job wrote.
+const MOST_OUTPUT: usize = 64 * 1024;
 
 type Work = Box<dyn FnOnce(&JobContext) -> Result<(), Stop> + Send>;
 
@@ -40,11 +42,15 @@ struct State {
 struct Job {
     status: JobStatus,
     errors: Vec<ItemError>,
+    /// What programs of the user wrote.
+    output: String,
     cancel: Arc<AtomicBool>,
     /// `None` once it runs.
     work: Option<Work>,
     /// For another try.
     task: Option<Task>,
+    /// The library in which it places a file just now.
+    placing: Option<LibraryId>,
 }
 
 impl JobQueue {
@@ -62,6 +68,18 @@ impl JobQueue {
     ) -> JobId {
         let mut state = self.lock();
         let id = self.add(&mut state, kind, library, false, Box::new(work));
+        self.run_next(&mut state);
+        id
+    }
+
+    /// Like [`Self::start`], for what nobody asked for and that belongs to no library.
+    pub fn start_quietly(
+        &self,
+        kind: JobKind,
+        work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
+    ) -> JobId {
+        let mut state = self.lock();
+        let id = self.add(&mut state, kind, None, true, Box::new(work));
         self.run_next(&mut state);
         id
     }
@@ -99,6 +117,18 @@ impl JobQueue {
 
     pub fn errors(&self, id: JobId) -> Vec<ItemError> {
         self.lock().find(id).map_or_default(|job| job.errors.clone())
+    }
+
+    pub fn output(&self, id: JobId) -> String {
+        self.lock().find(id).map_or_default(|job| job.output.clone())
+    }
+
+    pub(super) fn add_output(&self, id: JobId, text: &str) {
+        if let Some(job) = self.lock().find(id) {
+            job.output.push_str(text);
+            let surplus = job.output.ceil_char_boundary(job.output.len().saturating_sub(MOST_OUTPUT));
+            job.output.drain(..surplus);
+        }
     }
 
     /// Remembers what the job does, for [`Self::task`].
@@ -165,10 +195,43 @@ impl JobQueue {
         }
     }
 
+    /// Keeps the jobs that need all files of a library from starting, until [`Self::end_placing`]. `false` while one of
+    /// them runs; those that wait do not matter, or a long queue would hold up a job that is almost done.
+    pub(super) fn begin_placing(&self, id: JobId, library: LibraryId) -> bool {
+        let mut state = self.lock();
+        let is_running = |job: &Job| job.status.progress.state == JobState::Running;
+        if state.jobs.iter().any(|job| is_running(job) && conflicts_with_placing(key(&job.status), library)) {
+            return false;
+        }
+        if let Some(job) = state.find(id) {
+            job.placing = Some(library);
+        }
+        true
+    }
+
+    pub(super) fn end_placing(&self, id: JobId) {
+        let mut state = self.lock();
+        if let Some(job) = state.find(id) {
+            job.placing = None;
+        }
+        self.run_next(&mut state);
+    }
+
     /// Whether a job of this kind would have to wait for another one of the library.
     pub fn is_blocked(&self, kind: JobKind, library: LibraryId) -> bool {
         let wanted = (kind, Some(library));
         self.lock().jobs.iter().any(|job| is_active(job) && conflict(key(&job.status), wanted))
+    }
+
+    /// Whether a job that can change files waits or runs. Trailers only count while one is placed.
+    pub fn is_busy(&self) -> bool {
+        let uses_files = |job: &Job| job.placing.is_some() || uses_files(job.status.progress.kind);
+        self.lock().jobs.iter().any(|job| is_active(job) && uses_files(job))
+    }
+
+    /// Whether a job of this kind waits or runs.
+    pub fn has(&self, kind: JobKind) -> bool {
+        self.lock().jobs.iter().any(|job| is_active(job) && job.status.progress.kind == kind)
     }
 
     pub fn is_running(&self) -> bool {
@@ -196,7 +259,15 @@ impl JobQueue {
         let status = JobStatus { progress, library, is_quiet };
         self.0.events.send(AppEvent::Job(status.clone()));
         let work = (!state.is_closed).then_some(work);
-        state.jobs.push(Job { status, errors: Vec::new(), cancel: Arc::default(), work, task: None });
+        state.jobs.push(Job {
+            status,
+            errors: Vec::new(),
+            output: String::new(),
+            cancel: Arc::default(),
+            work,
+            task: None,
+            placing: None,
+        });
         id
     }
 
@@ -258,7 +329,10 @@ impl State {
             && self.jobs.iter().filter(running).filter(|job| job.status.progress.kind == kind).count()
                 < RUNNING_PER_KIND
             && !self.jobs[..index].iter().any(|job| is_active(job) && conflict(key(&job.status), key(status)))
-            && !self.jobs.iter().filter(running).any(|job| conflict(key(&job.status), key(status)))
+            && !self.jobs.iter().filter(running).any(|job| {
+                conflict(key(&job.status), key(status))
+                    || job.placing.is_some_and(|library| conflicts_with_placing(key(status), library))
+            })
     }
 
     fn forget_old(&mut self) {
@@ -351,6 +425,34 @@ mod tests {
         assert_eq!(state(&queue, scan), Queued);
         drop(writers);
         wait_for(&queue, scan, Running);
+    }
+
+    #[test]
+    fn trailers_hold_the_files_only_while_one_is_placed() {
+        let (_runtime, queue, _events) = queue();
+        let ((load, loaded), (place, placed)) = (mpsc::channel::<()>(), mpsc::channel::<()>());
+        let (start_placing, is_placing) = mpsc::channel::<()>();
+        let trailers = queue.start(JobKind::Trailers, Some(A), move |job| {
+            let _ = loaded.recv();
+            job.place(A, || {
+                start_placing.send(()).unwrap();
+                let _ = placed.recv();
+            })
+        });
+        // It does not wait for the download.
+        let (scan, end_scan) = blocked(&queue, JobKind::Scan, A);
+        wait_for(&queue, scan, Running);
+        drop(load);
+        assert!(is_placing.recv_timeout(Duration::from_millis(300)).is_err(), "the scan still runs");
+        drop(end_scan);
+        is_placing.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let (rename, _end) = blocked(&queue, JobKind::Rename, A);
+        let (other, _end) = blocked(&queue, JobKind::Rename, B);
+        assert_eq!([rename, other].map(|id| state(&queue, id)), [Queued, Running]);
+        drop(place);
+        wait_for(&queue, rename, Running);
+        wait_for(&queue, trailers, JobState::Done);
     }
 
     #[test]

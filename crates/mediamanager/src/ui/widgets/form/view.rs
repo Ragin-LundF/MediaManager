@@ -20,12 +20,13 @@ impl Form {
         let state = &self.fields[index];
         let field = &state.field;
         let locked = self.locked.as_ref().zip(field.lock).is_some_and(|(locked, lock)| locked.contains(lock));
-        let below = match (&state.problem, field.hint) {
-            (Some(problem), _) => Some((problem.clone(), theme.colors.error)),
+        let problem = state.problem.clone().or_else(|| self.clears(index, cx));
+        let has_problem = problem.is_some();
+        let below = match (problem, field.hint) {
+            (Some(problem), _) => Some((problem, theme.colors.error)),
             (None, Some(hint)) => Some((SharedString::from(t(hint)), theme.colors.text_muted)),
             _ => None,
         };
-        let has_problem = state.problem.is_some();
         div()
             .debug_selector(|| format!("field-{}", field.id))
             .group(field.id)

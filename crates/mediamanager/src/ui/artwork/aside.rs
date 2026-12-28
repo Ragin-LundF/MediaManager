@@ -18,7 +18,7 @@ use crate::app::library_data::LibraryData;
 use crate::ui::images;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::media::{Fact, facts, image_of};
+use crate::ui::widgets::media::{Fact, facts};
 use crate::ui::widgets::shelf::{board, poster_or_sleeve};
 
 const PADDING: f32 = 20.;
@@ -32,7 +32,7 @@ impl ArtworkPage {
         let theme = theme(cx);
         let heading = |text| div().flex_none().font_weight(FontWeight::BOLD).text_size(theme.text.lead).child(t(text));
         let chosen = self.chosen_picture();
-        let current = self.owner.as_ref().and_then(|owner| image_of(&owner.files, self.kind));
+        let current = self.current();
         div()
             .id("aside")
             .debug_selector(|| "aside".into())
@@ -57,8 +57,9 @@ impl ArtworkPage {
                     .child(self.stand(chosen, window, cx))
                     .child(div().flex_none().child(facts("choice", 70., self.about(), cx)))
             })
-            .when_some(current, |aside, current| {
-                let remove = PushButton::new("remove", t("artwork.remove"))
+            .when(!current.is_empty(), |aside| {
+                let text = if current.len() > 1 { "artwork.remove_all" } else { "artwork.remove" };
+                let remove = PushButton::new("remove", t(text))
                     .with_icon("trash")
                     .hint(self.obstacle(cx))
                     .on_click(cx.listener(|page, _, window, cx| page.ask_to_remove(window, cx)));
@@ -68,9 +69,12 @@ impl ArtworkPage {
                         .debug_selector(|| "current-image".into())
                         .flex()
                         .flex_none()
+                        .flex_wrap()
                         .items_end()
                         .gap(px(12.))
-                        .child(self.front(current, small, window, cx))
+                        .children(current.into_iter().enumerate().map(|(index, current)| {
+                            self.front(current, small, window, cx).debug_selector(move || format!("current-{index}"))
+                        }))
                         .child(remove),
                 )
             })

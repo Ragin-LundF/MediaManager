@@ -287,10 +287,14 @@ impl ShowPage {
             let is_locked = self.detail().is_some_and(|detail| detail.show.locked.all);
             let acts = vec![
                 Act::Match,
+                Act::Order,
                 Act::watch(!shown.title.is_watched()),
                 Act::lock(!is_locked),
                 Act::Nfo,
                 Act::Artwork,
+                Act::Trailer,
+                Act::Subtitles,
+                Act::Ratings,
                 Act::hide(!shown.title.is_hidden()),
                 Act::Remove,
                 Act::Trash,

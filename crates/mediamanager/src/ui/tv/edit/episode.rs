@@ -16,7 +16,7 @@ use crate::ui::edit::fields::{
     CAST, IDS, RATINGS, apply_changes, crew, known_words, line, list, long, now, rows, set_user_field, short,
     user_fields,
 };
-use crate::ui::edit::{Saved, Setup};
+use crate::ui::edit::{Setup, save_item};
 use crate::ui::widgets::form::{Field, FieldId, Group, Kind, Value};
 use crate::ui::widgets::media::{image_of, source_text, words::SOURCES};
 
@@ -33,11 +33,12 @@ pub fn setup(episode: Episode, library: LibraryId, cx: &App) -> Setup {
         changed: changed_text(library, cx),
         saved: "form.saved",
         count: 1,
-        save: Rc::new(move |changes, locked, _, cx| {
+        save: Rc::new(move |changes, locked, window, cx| {
             let mut after = apply_changes(episode.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);
-            let saving = backend::save_episode(episode.clone(), after, cx);
-            Ok(cx.spawn(async move |_| Ok(Saved { problems: saving.await?.problems, next: None })))
+            let (before, name) = (episode.clone(), after.metadata.title.clone());
+            let save = move |files, cx: &mut App| backend::save_episode(before.clone(), after.clone(), files, cx);
+            Ok(save_item(&name, save, |_| None, window, cx))
         }),
     }
 }
@@ -47,7 +48,7 @@ fn groups(episode: &Episode, tags: Vec<String>) -> Vec<Group> {
     let source = episode.source.and_then(|source| SOURCES.iter().position(|known| *known == source));
     let sources = SOURCES.iter().map(|source| source_text(*source).into()).collect();
     let in_code = |number: Option<EpisodeNumber>| number.map(|number| code(Some(number)));
-    let title = vec![
+    let mut title = vec![
         line("title", "field.title", Some(Lock::Title), Some(&data.title)),
         line("original_title", "field.original_title", Some(Lock::OriginalTitle), data.original_title.as_deref()),
         short("aired", "tv.number", None, in_code(numbers.aired)).hint("tv.number_hint"),
@@ -57,6 +58,9 @@ fn groups(episode: &Episode, tags: Vec<String>) -> Vec<Group> {
         short("runtime", "field.runtime", Some(Lock::Runtime), data.runtime_minutes.map(|minutes| minutes.to_string())),
         Field::new("source", "field.source", Kind::Choice(sources), None, Some(Value::Choice(source))),
     ];
+    if numbers.alternative.is_some() {
+        title.insert(2, short("alternative", "tv.number_alternative", None, in_code(numbers.alternative)));
+    }
     let description = vec![
         long("plot", "field.plot", Some(Lock::Plot), data.plot.as_deref()),
         long("outline", "field.outline", Some(Lock::Plot), data.outline.as_deref()),
@@ -85,6 +89,7 @@ fn set(episode: &mut Episode, id: FieldId, value: Value) -> Result<(), Problem> 
             "title" => data.title = text,
             "original_title" => data.original_title = optional(text),
             "aired" => numbers.aired = number(&text)?,
+            "alternative" => numbers.alternative = number(&text)?,
             "dvd" => numbers.dvd = number(&text)?,
             "absolute" => numbers.absolute = values::whole_number(&text, 0..=99_999)?,
             "first_aired" => data.first_aired = values::date(&text)?,

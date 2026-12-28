@@ -1,5 +1,6 @@
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::profile::{MediaServer, Profile};
+use mm_domain::tv::EpisodeNumber;
 
 use super::pattern::{BASE, expand, own_patterns, word_of};
 use super::{Image, clean_extension};
@@ -76,6 +77,23 @@ pub fn season_nfo(profile: &Profile, season_folder: Option<&str>) -> Option<Stri
 #[must_use]
 pub fn episode_nfo(base: &str) -> String {
     format!("{base}.nfo")
+}
+
+/// What Kodi 22 looks for before [`episode_nfo`], when a video holds several episodes. `None` when the profile does not
+/// want it.
+#[must_use]
+pub fn kodi_episode_nfo(profile: &Profile, base: &str, number: EpisodeNumber) -> Option<String> {
+    let is_wanted = profile.kodi_episode_nfos && profile.servers.contains(&MediaServer::Kodi);
+    is_wanted.then(|| format!("{base}-S{:02}E{:02}.nfo", number.season, number.episode))
+}
+
+/// The episode that a file with a name of [`kodi_episode_nfo`] is about.
+#[must_use]
+pub fn number_of_kodi_nfo(base: &str, name: &str) -> Option<EpisodeNumber> {
+    let name = name.to_lowercase();
+    let number = name.strip_prefix(&base.to_lowercase())?.strip_prefix("-s")?.strip_suffix(".nfo")?;
+    let (season, episode) = number.split_once('e')?;
+    Some(EpisodeNumber { season: season.parse().ok()?, episode: episode.parse().ok()? })
 }
 
 #[must_use]

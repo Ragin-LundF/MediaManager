@@ -17,6 +17,7 @@ pub fn year(date: Option<Date>) -> Option<u16> {
 }
 
 /// "Episode 5", "Folge 5" or "Staffel 1": a name that says no more than the number.
+#[must_use]
 pub fn is_generic_name(name: &str, number: u32) -> bool {
     let mut words = name.split_whitespace();
     let is_word = words.next().is_some_and(|word| word.chars().all(char::is_alphabetic));

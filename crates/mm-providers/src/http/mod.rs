@@ -4,8 +4,11 @@ mod limiter;
 
 use std::time::Duration;
 
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
-use reqwest::{Response, StatusCode, redirect};
+pub use reqwest::Method;
+pub use reqwest::StatusCode;
+use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::{RequestBuilder, Response, redirect};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
@@ -24,9 +27,9 @@ const MAX_REDIRECTS: usize = 3;
 
 pub enum Auth {
     None,
-    Bearer(HeaderValue),
-    /// Sent as `api_key` in the URL, so no URL may get into an error or a log.
-    QueryKey(String),
+    Headers(HeaderMap),
+    /// A parameter with this name in the URL, so no URL may get into an error or a log.
+    Query(&'static str, String),
 }
 
 pub struct HttpConfig {
@@ -36,20 +39,36 @@ pub struct HttpConfig {
     pub rate: RateLimit,
     /// Wait before the first retry; doubles with each further one.
     pub first_backoff: Duration,
+    /// What the text of a 401 contains when not the key is wrong, but the user asked too often today.
+    pub limit_text: Option<&'static str>,
 }
 
 pub struct HttpClient {
     http: reqwest::Client,
     base_url: String,
-    query_key: Option<String>,
+    query_key: Option<(&'static str, String)>,
     limiter: Limiter,
     first_backoff: Duration,
+    limit_text: Option<&'static str>,
 }
 
 /// A failed attempt.
 enum Failure {
     Final(ProviderError),
     Retry { error: ProviderError, server_wants_pause: bool, retry_after: Option<Duration> },
+}
+
+struct Answer {
+    body: Vec<u8>,
+    has_pages: bool,
+}
+
+impl Failure {
+    fn error(self) -> ProviderError {
+        match self {
+            Self::Final(error) | Self::Retry { error, .. } => error,
+        }
+    }
 }
 
 impl HttpClient {
@@ -60,10 +79,8 @@ impl HttpClient {
         let mut query_key = None;
         match config.auth {
             Auth::None => {}
-            Auth::Bearer(value) => {
-                headers.insert(AUTHORIZATION, value);
-            }
-            Auth::QueryKey(key) => query_key = Some(key),
+            Auth::Headers(keys) => headers = keys,
+            Auth::Query(name, key) => query_key = Some((name, key)),
         }
         // The HTTP library logs redirect targets, which could repeat the key.
         let redirects = if query_key.is_some() { redirect::Policy::none() } else { same_origin_redirects() };
@@ -81,20 +98,86 @@ impl HttpClient {
             query_key,
             limiter: Limiter::new(config.rate),
             first_backoff: config.first_backoff,
+            limit_text: config.limit_text,
         }
     }
 
     /// Reads the JSON answer for `path`, which starts with a slash and holds no user data (it is logged).
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, ProviderError> {
+        self.send(path, || self.http.get(self.url(path)).query(query)).await
+    }
+
+    /// Like [`Self::get`], with a token that is only known by now.
+    pub async fn get_with<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, ProviderError> {
+        self.send(path, || self.http.get(self.url(path)).query(query).bearer_auth(token)).await
+    }
+
+    pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, ProviderError> {
+        self.send(path, || self.http.post(self.url(path)).json(body)).await
+    }
+
+    /// One page of a list, and whether the server has the list in pages at all.
+    pub async fn get_page<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(T, bool), ProviderError> {
+        let answer = self.answer(path, || self.http.get(self.url(path)).query(query).bearer_auth(token)).await?;
+        Ok((parse(path, &answer.body)?, answer.has_pages))
+    }
+
+    /// For [`Self::once`]. `path` as for [`Self::get`].
+    pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http.request(method, self.url(path))
+    }
+
+    /// Sends a request that must not be repeated, because the server may have done its work although no answer came.
+    /// Every answer counts, whatever its status, except that a server without time is asked once more.
+    pub async fn once(&self, path: &str, request: RequestBuilder) -> Result<(StatusCode, Vec<u8>), ProviderError> {
+        let again = request.try_clone();
+        let (status, wait, body) = self.exchange(path, request).await?;
+        let (Some(again), StatusCode::TOO_MANY_REQUESTS) = (again, status) else { return Ok((status, body)) };
+        self.limiter.pause(wait.unwrap_or(self.first_backoff));
+        let (status, _, body) = self.exchange(path, again).await?;
+        Ok((status, body))
+    }
+
+    /// Like [`Self::once`], but a server without time is not asked again.
+    pub async fn exchange(
+        &self,
+        path: &str,
+        request: RequestBuilder,
+    ) -> Result<(StatusCode, Option<Duration>, Vec<u8>), ProviderError> {
+        let _permit = self.limiter.acquire().await?;
+        let response = request.send().await.map_err(|error| failed_request(path, &error).error())?;
+        let (status, wait) = (response.status(), retry_after(response.headers()));
+        debug!(path, status = status.as_u16(), "server answered");
+        Ok((status, wait, read_body(path, response).await.map_err(Failure::error)?))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base_url)
+    }
+
+    async fn send<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        request: impl Fn() -> RequestBuilder,
+    ) -> Result<T, ProviderError> {
+        parse(path, &self.answer(path, request).await?.body)
+    }
+
+    async fn answer(&self, path: &str, request: impl Fn() -> RequestBuilder) -> Result<Answer, ProviderError> {
         let mut attempt = 0;
         loop {
-            match self.attempt(path, query).await {
-                Ok(body) => {
-                    return serde_json::from_slice(&body).map_err(|error| {
-                        debug!(path, line = error.line(), column = error.column(), "unexpected JSON");
-                        ProviderError::InvalidAnswer
-                    });
-                }
+            match self.attempt(path, request()).await {
+                Ok(answer) => return Ok(answer),
                 Err(Failure::Final(error)) => return Err(error),
                 Err(Failure::Retry { error, .. }) if attempt == MAX_RETRIES => return Err(error),
                 Err(Failure::Retry { server_wants_pause, retry_after, .. }) => {
@@ -110,20 +193,33 @@ impl HttpClient {
         }
     }
 
-    async fn attempt(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>, Failure> {
+    async fn attempt(&self, path: &str, mut request: RequestBuilder) -> Result<Answer, Failure> {
         let _permit = self.limiter.acquire().await.map_err(Failure::Final)?;
-        let mut request = self.http.get(format!("{}{path}", self.base_url)).query(query);
         if let Some(key) = &self.query_key {
-            request = request.query(&[("api_key", key)]);
+            request = request.query(&[key]);
         }
         let response = request.send().await.map_err(|error| failed_request(path, &error))?;
         let status = response.status();
         debug!(path, status = status.as_u16(), "provider answered");
         if status.is_success() {
-            return read_body(path, response).await;
+            let has_pages = response.headers().contains_key("x-pagination-page");
+            return Ok(Answer { has_pages, body: read_body(path, response).await? });
+        }
+        if let Some(text) = self.limit_text.filter(|_| status == StatusCode::UNAUTHORIZED) {
+            let body = read_body(path, response).await?;
+            let is_limit = String::from_utf8_lossy(&body).contains(text);
+            let error = if is_limit { ProviderError::RateLimited } else { ProviderError::RejectedKey };
+            return Err(Failure::Final(error));
         }
         Err(failed_status(status, retry_after(response.headers())))
     }
+}
+
+pub fn parse<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, ProviderError> {
+    serde_json::from_slice(body).map_err(|error| {
+        debug!(path, line = error.line(), column = error.column(), "unexpected JSON");
+        ProviderError::InvalidAnswer
+    })
 }
 
 /// `TVmaze` answers a lookup with a redirect to the show.
@@ -158,7 +254,7 @@ fn failed_request(path: &str, error: &reqwest::Error) -> Failure {
 fn failed_status(status: StatusCode, retry_after: Option<Duration>) -> Failure {
     match status {
         StatusCode::UNAUTHORIZED => Failure::Final(ProviderError::RejectedKey),
-        StatusCode::NOT_FOUND => Failure::Final(ProviderError::NotFound),
+        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => Failure::Final(ProviderError::NotFound),
         StatusCode::TOO_MANY_REQUESTS => {
             Failure::Retry { error: ProviderError::RateLimited, server_wants_pause: true, retry_after }
         }

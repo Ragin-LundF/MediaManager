@@ -8,7 +8,7 @@ use mm_domain::ids::{
     EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, SeasonId, ShowId, Timestamp,
 };
 use mm_domain::streams::MediaInfo;
-use rusqlite::{OptionalExtension, Params, Row, Transaction, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, named_params, params};
 
 use crate::sql::{Json, json, path, path_text, size, size_to_sql};
 use crate::{Result, Store};
@@ -175,7 +175,7 @@ fn owner(row: &Row<'_>) -> rusqlite::Result<Option<ItemRef>> {
 /// Loads files grouped by the item they belong to. `owner` is the column with its id, `source` the rest of the query
 /// after FROM; the files are `f` in it.
 pub fn load(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     source: &str,
     params: impl Params,
@@ -211,7 +211,7 @@ fn media_file(row: &Row<'_>) -> rusqlite::Result<MediaFile> {
 
 /// Makes `files` the files of `owner`. A path another item had goes to this one. Files keep their id when they are
 /// renamed, and their technical data as long as they do not change.
-pub fn save(tx: &Transaction<'_>, owner: ItemRef, files: &[MediaFile]) -> Result<()> {
+pub fn save(tx: &Connection, owner: ItemRef, files: &[MediaFile]) -> Result<()> {
     make_room(tx, files)?;
     let mut kept = HashSet::new();
     for file in files {
@@ -254,7 +254,7 @@ fn raw_id(item: ItemRef) -> i64 {
 }
 
 /// Moves renamed files out of the way first, so files can swap their names.
-fn make_room(tx: &Transaction<'_>, files: &[MediaFile]) -> Result<()> {
+fn make_room(tx: &Connection, files: &[MediaFile]) -> Result<()> {
     let mut park =
         tx.prepare_cached("UPDATE media_files SET path = '//' || id WHERE id = ?1 AND (root_id <> ?2 OR path <> ?3)")?;
     for file in files.iter().filter(|file| file.id != MediaFileId::NEW) {
@@ -263,7 +263,7 @@ fn make_room(tx: &Transaction<'_>, files: &[MediaFile]) -> Result<()> {
     Ok(())
 }
 
-fn save_file(tx: &Transaction<'_>, owner: ItemRef, file: &MediaFile) -> Result<i64> {
+fn save_file(tx: &Connection, owner: ItemRef, file: &MediaFile) -> Result<i64> {
     let owned_by = |matches: bool| matches.then(|| raw_id(owner));
     let path = path_text(&file.path)?;
     if file.id != MediaFileId::NEW {

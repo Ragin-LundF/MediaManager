@@ -4,11 +4,13 @@ use gpui_kit::SharedString;
 use mm_domain::ids::{ItemRef, Timestamp};
 use mm_domain::release::Resolution;
 use mm_domain::rows::{AttentionFlag, ImageRef, MovieRow, ShowRow};
+use serde::{Deserialize, Serialize};
 
 use super::spine::SpineColors;
 
 /// What a collector sees missing. The order decides which one a cover shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Gap {
     Episodes,
     Match,
@@ -138,6 +140,10 @@ impl Title {
             TitleRow::Movie(row) => row.video_codec.as_deref(),
             TitleRow::Show(_) => None,
         }
+    }
+
+    pub fn certification(&self) -> Option<&str> {
+        shared!(self, certification).as_deref()
     }
 
     /// Size of all videos in bytes.

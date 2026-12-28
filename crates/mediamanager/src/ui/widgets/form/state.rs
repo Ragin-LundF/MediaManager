@@ -89,6 +89,15 @@ impl Form {
         }
     }
 
+    /// What to say about a switch that empties a list now.
+    pub(super) fn clears(&self, index: usize, cx: &App) -> Option<SharedString> {
+        let state = &self.fields[index];
+        let (list, warning) = state.field.clears.as_ref()?;
+        let list = self.fields.iter().find(|state| state.field.id == *list)?;
+        let is_on = state.editor.value(cx) == Some(Value::YesNo(true));
+        (is_on && list.editor.value(cx) == Some(Value::List(Vec::new()))).then(|| warning.clone())
+    }
+
     pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.fields.first() {
             state.editor.focus(window, cx);

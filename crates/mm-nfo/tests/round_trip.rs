@@ -312,6 +312,7 @@ fn a_season_and_a_set_survive() {
 #[test]
 fn several_episodes_share_a_file() {
     let episode = |number| EpisodeNfo {
+        former_number: None,
         number: Some(EpisodeNumber { season: 1, episode: number }),
         display_number: Some(EpisodeNumber { season: 0, episode: 4 }),
         show_title: text("Dark"),
@@ -336,10 +337,10 @@ fn several_episodes_share_a_file() {
         media_info: Some(media_info()),
     };
     let both = [episode(1), episode(2)];
-    let written = episodes::write(&both, None, &all_servers()).unwrap();
+    let written = episodes::write(&both, &[], None, &all_servers()).unwrap();
     assert_eq!(episodes::read(written.as_bytes(), utc).unwrap().nfo, both);
     assert_eq!(written.matches("<?xml").count(), 1);
     assert_eq!(written.matches("<episodenumberend>2</episodenumberend>").count(), 2);
-    let one = episodes::write(&both[..1], None, &all_servers()).unwrap();
+    let one = episodes::write(&both[..1], &[], None, &all_servers()).unwrap();
     assert!(!one.contains("episodenumberend"));
 }

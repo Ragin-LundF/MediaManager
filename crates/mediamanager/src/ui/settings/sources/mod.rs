@@ -1,16 +1,23 @@
 //! Metadata sources: where titles, plots and images come from, and in which language.
 
 mod key;
+mod order;
+mod subtitles;
 
-pub use key::KeyField;
+pub use key::{KeyChanged, KeyField, Service, TMDB};
 
 use std::rc::Rc;
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
 };
-use mm_app::{TMDB_ATTRIBUTION, TMDB_URL, TVMAZE_ATTRIBUTION, TVMAZE_URL};
-use mm_domain::metadata::Provider;
+use mm_app::{
+    FANART_TV_ATTRIBUTION, FANART_TV_URL, OMDB_ATTRIBUTION, OMDB_URL, OPENSUBTITLES_ATTRIBUTION, OPENSUBTITLES_URL,
+    TMDB_ATTRIBUTION, TMDB_URL, TVDB_ATTRIBUTION, TVDB_URL, TVMAZE_ATTRIBUTION, TVMAZE_URL,
+};
+
+use mm_domain::languages::{REGIONAL, is_wanted_language};
+use subtitles::SubtitleRows;
 
 use super::edits::{change_settings, settings};
 use super::row::{SettingRow, explanation, section};
@@ -43,13 +50,26 @@ const COUNTRIES: [(&str, &str); 14] = [
 ];
 
 pub struct SourcesPane {
-    key: Entity<KeyField>,
+    tmdb: Entity<KeyField>,
+    tvdb: Entity<KeyField>,
+    fanart: Entity<KeyField>,
+    omdb: Entity<KeyField>,
+    subtitles: Entity<SubtitleRows>,
     show: Show,
 }
 
 impl SourcesPane {
     pub fn new(show: Show, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self { key: cx.new(|cx| KeyField::new(window, cx)), show }
+        let subtitles = cx.new(|cx| SubtitleRows::new(window, cx));
+        let mut key = |service| cx.new(|cx| KeyField::new(service, window, cx));
+        Self {
+            tmdb: key(&TMDB),
+            tvdb: key(&key::TVDB),
+            fanart: key(&key::FANART_TV),
+            omdb: key(&key::OMDB),
+            subtitles,
+            show,
+        }
     }
 }
 
@@ -61,11 +81,19 @@ impl Render for SourcesPane {
         let scrape = &settings(cx).scrape;
         div()
             .child(section(t("settings.sources_and_keys"), cx))
-            .child(self.key.clone())
+            .child(explanation(t("settings.keychain"), cx))
+            .child(self.tmdb.clone())
             .child(credit("tmdb", TMDB_ATTRIBUTION, TMDB_URL, cx))
+            .child(self.tvdb.clone())
+            .child(credit("tvdb", TVDB_ATTRIBUTION, TVDB_URL, cx))
+            .child(self.fanart.clone())
+            .child(credit("fanart", FANART_TV_ATTRIBUTION, FANART_TV_URL, cx))
+            .child(self.omdb.clone())
+            .child(credit("omdb", OMDB_ATTRIBUTION, OMDB_URL, cx))
             .child(SettingRow::new("settings.tvmaze").detail(t("settings.no_key_needed")))
             .child(credit("tvmaze", TVMAZE_ATTRIBUTION, TVMAZE_URL, cx))
-            .child(series_source(&scrape.tv_providers, cx))
+            .child(section(t("settings.combining"), cx))
+            .children(order::rows(scrape, cx))
             .child(section(t("settings.languages"), cx))
             .child(
                 SettingRow::new("settings.metadata_language")
@@ -76,34 +104,38 @@ impl Render for SourcesPane {
             .child(certification(&scrape.certification_country, cx))
             .child(section(t("settings.own_changes"), cx))
             .child(lock_edited(cx))
+            .child(section(t("settings.trailers"), cx))
+            .child(trailers_after_match(cx))
+            .child(trailer_quality(cx))
+            .child(section(t("settings.subtitles"), cx))
+            .child(self.subtitles.clone())
+            .child(credit("subtitles", OPENSUBTITLES_ATTRIBUTION, OPENSUBTITLES_URL, cx))
     }
 }
 
-/// Which source is asked first for series; the other one helps out.
-fn series_source(current: &[Provider], cx: &App) -> SettingRow {
-    let is_first = |provider| current.first() == Some(&provider);
-    let choice = |name: &'static str, first: Provider, second: Provider| {
-        Segment::new(name, is_first(first.clone()), move |_, cx| {
-            let order = vec![first.clone(), second.clone()];
-            change_settings(cx, |settings| settings.scrape.tv_providers = order);
-        })
-    };
-    let choices =
-        vec![choice("TMDB", Provider::Tmdb, Provider::Tvmaze), choice("TVmaze", Provider::Tvmaze, Provider::Tmdb)];
-    SettingRow::new("settings.series_source").detail(t("settings.series_source_detail")).control(segments(
-        "series-source",
-        t("settings.series_source"),
-        choices,
-        cx,
-    ))
+pub fn language_choices(current: &str, on_choose: impl Fn(&'static str, &mut App) + Clone + 'static) -> Vec<Segment> {
+    choices(LANGUAGES, current, on_choose)
 }
 
-pub fn language_choices(current: &str, on_choose: impl Fn(&'static str, &mut App) + Clone + 'static) -> Vec<Segment> {
+/// Like [`language_choices`], with the regions that subtitles differ in.
+pub fn subtitle_language_choices(
+    current: &str,
+    on_choose: impl Fn(&'static str, &mut App) + Clone + 'static,
+) -> Vec<Segment> {
+    let regions = |code| REGIONAL.into_iter().filter(move |region| is_wanted_language(code, region));
+    choices(LANGUAGES.into_iter().flat_map(|code| std::iter::once(code).chain(regions(code))), current, on_choose)
+}
+
+fn choices(
+    codes: impl IntoIterator<Item = &'static str>,
+    current: &str,
+    on_choose: impl Fn(&'static str, &mut App) + Clone + 'static,
+) -> Vec<Segment> {
     let choice = |code: &'static str| {
         let on_choose = on_choose.clone();
         Segment::new(language(code), code == current, move |_, cx| on_choose(code, cx))
     };
-    LANGUAGES.map(choice).into()
+    codes.into_iter().map(choice).collect()
 }
 
 fn fallback_language(current: &str, cx: &App) -> SettingRow {
@@ -132,6 +164,25 @@ fn lock_edited(cx: &App) -> SettingRow {
         toggle(title, t(title), on, cx)
             .on_change(|on, _, cx| change_settings(cx, |settings| settings.lock_edited_fields = *on)),
     )
+}
+
+fn trailers_after_match(cx: &App) -> SettingRow {
+    let title = "settings.trailer_after_match";
+    let switch = toggle(title, t(title), settings(cx).trailers.after_match, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.trailers.after_match = *on));
+    SettingRow::new(title).detail(t("settings.trailer_after_match_detail")).control(switch)
+}
+
+fn trailer_quality(cx: &App) -> SettingRow {
+    let title = "settings.trailer_quality";
+    let current = settings(cx).trailers.max_height;
+    let choices = [720, 1080, 2160].map(|height| {
+        Segment::new(format!("{height}p"), height == current, move |_, cx| {
+            change_settings(cx, |settings| settings.trailers.max_height = height);
+        })
+    });
+    let control = segments("trailer-quality", t(title), choices.into(), cx);
+    SettingRow::new(title).detail(t("settings.trailer_quality_detail")).control(control)
 }
 
 /// The text a source asks for, as it wants it, with its address.

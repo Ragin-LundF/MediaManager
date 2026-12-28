@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::App;
 use mm_domain::locks::LockableField as Lock;
 use mm_domain::metadata::PersonRole;
-use mm_domain::tv::{EpisodeOrder, Show, ShowStatus};
+use mm_domain::tv::{Show, ShowStatus};
 
 use super::super::side::status_text;
 use super::{changed_text, picture};
@@ -13,7 +13,7 @@ use crate::app::i18n::t;
 use crate::ui::edit::fields::{
     CAST, IDS, RATINGS, TRAILERS, apply_changes, crew, known_words, line, list, long, own_rating, rows, short,
 };
-use crate::ui::edit::{Saved, Setup};
+use crate::ui::edit::{Setup, save_item};
 use crate::ui::widgets::form::{Field, FieldId, Group, Kind, Value};
 
 const CREW: [(FieldId, &str, PersonRole); 3] = [
@@ -23,11 +23,6 @@ const CREW: [(FieldId, &str, PersonRole); 3] = [
 ];
 const STATUSES: [ShowStatus; 4] =
     [ShowStatus::Continuing, ShowStatus::Ended, ShowStatus::Canceled, ShowStatus::Planned];
-const ORDERS: [(EpisodeOrder, &str); 3] = [
-    (EpisodeOrder::Aired, "tv.order_aired"),
-    (EpisodeOrder::Dvd, "tv.order_dvd"),
-    (EpisodeOrder::Absolute, "tv.order_absolute"),
-];
 
 pub fn setup(show: Show, cx: &App) -> Setup {
     let library = show.library_id;
@@ -39,11 +34,12 @@ pub fn setup(show: Show, cx: &App) -> Setup {
         changed: changed_text(library, cx),
         saved: "form.saved",
         count: 1,
-        save: Rc::new(move |changes, locked, _, cx| {
+        save: Rc::new(move |changes, locked, window, cx| {
             let mut after = apply_changes(show.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);
-            let saving = backend::save_show(show.clone(), after, cx);
-            Ok(cx.spawn(async move |_| Ok(Saved { problems: saving.await?.problems, next: None })))
+            let (before, name) = (show.clone(), after.metadata.title.clone());
+            let save = move |files, cx: &mut App| backend::save_show(before.clone(), after.clone(), files, cx);
+            Ok(save_item(&name, save, |_| None, window, cx))
         }),
     }
 }
@@ -52,13 +48,10 @@ fn groups(show: &Show, (genres, tags): (Vec<String>, Vec<String>)) -> Vec<Group>
     let data = &show.metadata;
     let status = data.status.and_then(|status| STATUSES.iter().position(|known| *known == status));
     let statuses = STATUSES.iter().map(|status| status_text(*status).into()).collect();
-    let order = ORDERS.iter().position(|(order, _)| *order == show.order);
-    let orders = ORDERS.iter().map(|(_, name)| t(name).into()).collect();
     let title = vec![
         line("title", "field.title", Some(Lock::Title), Some(&data.title)).required("form.no_title"),
         line("original_title", "field.original_title", Some(Lock::OriginalTitle), data.original_title.as_deref()),
         line("sort_title", "field.sort_title", Some(Lock::SortTitle), data.sort_title.as_deref()),
-        Field::new("order", "tv.order", Kind::Choice(orders), None, Some(Value::Choice(order))).hint("tv.order_hint"),
         Field::new("status", "field.status", Kind::Choice(statuses), Some(Lock::Status), Some(Value::Choice(status))),
         short("year", "field.year", Some(Lock::ReleaseDate), data.year.map(|year| year.to_string())),
         short("first_aired", "tv.first_aired", Some(Lock::ReleaseDate), data.first_aired.map(values::date_text)),
@@ -130,7 +123,6 @@ fn set(show: &mut Show, id: FieldId, value: Value) -> Result<(), Problem> {
             "trailers" => data.trailers = values::trailers(rows)?,
             _ => unreachable!("no table {id}"),
         },
-        Value::Choice(choice) if id == "order" => show.order = choice.map_or_default(|index| ORDERS[index].0),
         Value::Choice(choice) => data.status = choice.map(|index| STATUSES[index]),
         Value::YesNo(_) => unreachable!("no switch {id}"),
     }

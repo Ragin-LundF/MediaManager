@@ -13,7 +13,8 @@ use mm_domain::ids::{ItemRef, LibraryId};
 use super::{Page, palette, rail, title_bar};
 use crate::app::actions::{
     AddLibrary, Back, CloseWindow, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, Quit, ScanLibrary,
-    ShowHistory, ShowMatch, ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers, ToggleActivity,
+    ShowDuplicates, ShowHistory, ShowMatch, ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers,
+    ToggleActivity, UpdateRatings,
 };
 use crate::app::add_library;
 use crate::app::arrange::Filter;
@@ -23,7 +24,7 @@ use crate::app::library_look::{Layout, LibraryLook, Looks};
 use crate::app::route::Route;
 use crate::ui::library::LibraryView;
 use crate::ui::theme::theme;
-use crate::ui::{artwork, firstrun, movie, rename, scrape, sets, tv};
+use crate::ui::{artwork, firstrun, movie, rename, scrape, sets, tv, versions};
 
 /// Points that one key press changes the covers by.
 const COVER_STEP: f32 = 16.;
@@ -78,6 +79,14 @@ impl Workspace {
 
     pub fn route(&self) -> &Route {
         &self.route
+    }
+
+    /// The library on screen, unless another page is.
+    pub(super) fn library_page(&self) -> Option<&Entity<LibraryView>> {
+        match &self.route {
+            Route::Library { id, .. } => self.libraries.get(id),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -205,7 +214,7 @@ fn library_of(route: &Route, cx: &App) -> Option<LibraryId> {
         Route::Movie(id) => ItemRef::Movie(*id),
         Route::Show(id) => ItemRef::Show(*id),
         Route::Edit(item) | Route::Artwork(item, _) => *item,
-        Route::RenameHistory | Route::FirstRun => return None,
+        Route::RenameHistory | Route::Duplicates | Route::FirstRun => return None,
     };
     LibraryData::global(cx).find(item).map(|(library, _)| library)
 }
@@ -243,6 +252,7 @@ fn build_page(
         Route::Artwork(item, kind) => artwork::page(*item, *kind, window, cx),
         Route::Rename(library, titles) => rename::page(*library, titles.as_deref(), window, cx),
         Route::RenameHistory => rename::history_page(window, cx),
+        Route::Duplicates => versions::duplicates_page(window, cx),
         Route::FirstRun => firstrun::page(window, cx),
     }
 }
@@ -293,6 +303,11 @@ impl Render for Workspace {
                     commands::run(Command::Scan(library), window, cx);
                 }
             }))
+            .on_action(cx.listener(|workspace, _: &UpdateRatings, window, cx| {
+                if let Some(library) = workspace.library {
+                    commands::update_ratings(library, window, cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &OpenPalette, window, cx| palette::open(cx.entity(), window, cx)))
             .on_action(cx.listener(|workspace, _: &ToggleActivity, window, cx| {
                 workspace.set_activity_open(!workspace.activity_open, window, cx);
@@ -308,6 +323,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &ShowHistory, window, cx| {
                 workspace.go(Route::RenameHistory, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowDuplicates, window, cx| {
+                workspace.go(Route::Duplicates, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NextLayout, _, cx| {
                 workspace.set_look(cx, |look| look.layout = look.layout.next());

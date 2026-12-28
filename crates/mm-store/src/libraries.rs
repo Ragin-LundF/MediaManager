@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use mm_domain::ids::{LibraryId, RootId};
 use mm_domain::library::{Library, LibraryRoot};
-use rusqlite::{Transaction, named_params, params};
+use rusqlite::{Connection, named_params, params};
 
 use crate::sql::{Json, json, path, path_text};
 use crate::{Error, Result, Store};
@@ -26,6 +26,7 @@ impl Store {
                     metadata_language: row.get("metadata_language")?,
                     set_info_folder: row.get::<_, Option<String>>("set_info_folder")?.map(PathBuf::from),
                     profile: json(row, "profile")?,
+                    rename_profile: row.get("rename_profile")?,
                 })
             })?;
             Ok(libraries.collect::<rusqlite::Result<_>>()?)
@@ -89,7 +90,7 @@ impl Store {
     }
 }
 
-fn save_library_row(tx: &Transaction<'_>, library: &Library) -> Result<LibraryId> {
+fn save_library_row(tx: &Connection, library: &Library) -> Result<LibraryId> {
     let set_info_folder = library.set_info_folder.as_deref().map(path_text).transpose()?;
     let values = named_params! {
         ":name": library.name,
@@ -98,31 +99,32 @@ fn save_library_row(tx: &Transaction<'_>, library: &Library) -> Result<LibraryId
         ":language": library.metadata_language,
         ":set_info_folder": set_info_folder,
         ":profile": library.profile.as_ref().map(Json),
+        ":rename_profile": library.rename_profile,
     };
     if library.id == LibraryId::NEW {
         tx.execute(
-            "INSERT INTO libraries (name, kind, color, icon, metadata_language, set_info_folder, profile)
-             VALUES (:name, :kind, :color, :icon, :language, :set_info_folder, :profile)",
+            "INSERT INTO libraries (name, kind, color, icon, metadata_language, set_info_folder, profile, rename_profile)
+             VALUES (:name, :kind, :color, :icon, :language, :set_info_folder, :profile, :rename_profile)",
             [values, named_params! { ":kind": Json(library.kind) }].concat().as_slice(),
         )?;
         return Ok(LibraryId(tx.last_insert_rowid()));
     }
     let changed = tx.execute(
         "UPDATE libraries SET name = :name, color = :color, icon = :icon, metadata_language = :language,
-             set_info_folder = :set_info_folder, profile = :profile
+             set_info_folder = :set_info_folder, profile = :profile, rename_profile = :rename_profile
          WHERE id = :id",
         [values, named_params! { ":id": library.id.0 }].concat().as_slice(),
     )?;
     if changed == 0 { Err(Error::LibraryNotFound(library.id)) } else { Ok(library.id) }
 }
 
-fn root_ids(tx: &Transaction<'_>, library: LibraryId) -> Result<Vec<i64>> {
+fn root_ids(tx: &Connection, library: LibraryId) -> Result<Vec<i64>> {
     let mut statement = tx.prepare_cached("SELECT id FROM library_roots WHERE library_id = ?1")?;
     let ids = statement.query_map([library.0], |row| row.get(0))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
-fn check_overlap(tx: &Transaction<'_>, root: &LibraryRoot) -> Result<()> {
+fn check_overlap(tx: &Connection, root: &LibraryRoot) -> Result<()> {
     let mut statement = tx.prepare_cached(
         "SELECT r.path, l.name FROM library_roots r JOIN libraries l ON l.id = r.library_id WHERE r.id <> ?1",
     )?;
@@ -136,7 +138,7 @@ fn check_overlap(tx: &Transaction<'_>, root: &LibraryRoot) -> Result<()> {
     Ok(())
 }
 
-fn roots_by_library(tx: &Transaction<'_>) -> Result<HashMap<i64, Vec<LibraryRoot>>> {
+fn roots_by_library(tx: &Connection) -> Result<HashMap<i64, Vec<LibraryRoot>>> {
     let mut statement = tx.prepare_cached("SELECT library_id, id, path FROM library_roots ORDER BY id")?;
     let mut rows = statement.query([])?;
     let mut roots: HashMap<i64, Vec<LibraryRoot>> = HashMap::new();

@@ -236,12 +236,13 @@ fn a_loose_disc_among_other_movies_is_a_conflict() {
 }
 
 #[test]
-fn a_file_outside_the_folders_of_its_movie_is_a_conflict() {
+fn a_file_outside_the_folders_of_its_movie_stays_and_is_listed() {
     let mut heat = movie(1, "Heat", 1995, "heat", &["heat.mkv"]);
     heat.files.push(common::file("elsewhere", "heat.srt", LibraryKind::Movies));
     let plan =
         plan_movies(&[MovieToRename { movie: &heat, set: None }], &RenameTemplates::default(), existing(&[])).unwrap();
-    assert_eq!(conflicts(&plan), [("elsewhere/heat.srt".to_owned(), ConflictReason::CannotMove)]);
+    assert_eq!(conflicts(&plan), []);
+    assert_eq!(plan.items[0].stays, [std::path::Path::new("elsewhere/heat.srt")]);
 }
 
 #[test]

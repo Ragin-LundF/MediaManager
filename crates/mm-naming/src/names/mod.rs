@@ -11,14 +11,22 @@ mod tv;
 
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
+use mm_domain::profile::{MediaServer, Profile};
 use mm_parser::find_stacks;
 
 use crate::discs::video_name;
+use crate::sanitize;
 
 pub use movies::{MoviePlace, movie_artwork, movie_nfo, movie_trailer};
 pub use recognize::{ImageOwner, ShowImage, recognize_movie_image, recognize_show_image};
 pub use sets::{set_artwork, set_folder, set_nfo};
-pub use tv::{episode_artwork, episode_nfo, season_artwork, season_nfo, show_artwork, show_nfo, show_trailer};
+pub use tv::{
+    episode_artwork, episode_nfo, kodi_episode_nfo, number_of_kodi_nfo, season_artwork, season_nfo, show_artwork,
+    show_nfo, show_trailer,
+};
+
+/// The folder for [`actor_image`]. Its name makes scans leave it out.
+pub const ACTORS_FOLDER: &str = ".actors";
 
 /// The image to be stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +35,21 @@ pub struct Image<'a> {
     pub extension: &'a str,
     /// Counts extra backgrounds from 1; other kinds ignore it.
     pub number: u32,
+}
+
+/// The image of an actor, relative to the folder of the movie or show: `.actors/Ada_Marlow.jpg`. `None` when no server
+/// of the profile reads it (only Kodi does), or the name has nothing a file can be called.
+#[must_use]
+pub fn actor_image(profile: &Profile, name: &str, extension: &str) -> Option<String> {
+    let mut stem = sanitize(name).replace(' ', "_");
+    if stem.is_empty() || !profile.servers.contains(&MediaServer::Kodi) {
+        return None;
+    }
+    // Kodi compares the whole name, and a dot does no harm in front of an ending.
+    if name.trim_end().ends_with('.') {
+        stem.push('.');
+    }
+    Some(format!("{ACTORS_FOLDER}/{stem}.{}", clean_extension(extension)))
 }
 
 /// `<base>.<language>[.forced|.sdh].<extension>`
@@ -47,8 +70,9 @@ pub fn video_bases(files: &[MediaFile]) -> Vec<String> {
     versions(&videos).iter().map(|parts| base_of(parts)).collect()
 }
 
-/// Groups videos so that the parts of a split video are together.
-pub(crate) fn versions<'a>(videos: &[&'a MediaFile]) -> Vec<Vec<&'a MediaFile>> {
+/// The versions of a movie: videos, with the parts of a split one together.
+#[must_use]
+pub fn versions<'a>(videos: &[&'a MediaFile]) -> Vec<Vec<&'a MediaFile>> {
     let mut versions: Vec<Vec<&MediaFile>> = Vec::new();
     for video in videos {
         let same = versions.iter_mut().find(|parts| {

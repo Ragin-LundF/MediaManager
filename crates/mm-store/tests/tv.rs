@@ -11,7 +11,9 @@ use mm_domain::locks::LockedFields;
 use mm_domain::metadata::{PersonRole, Provider};
 use mm_domain::release::{MediaSource, Resolution};
 use mm_domain::rows::AttentionFlag as Flag;
-use mm_domain::tv::{EpisodeNumber, EpisodeNumbers, EpisodeOrder, Season, SeasonMetadata, ShowStatus};
+use mm_domain::tv::{
+    AlternativeOrder, EpisodeNumber, EpisodeNumbers, EpisodeOrder, OrderKind, Season, SeasonMetadata, ShowStatus,
+};
 use time::macros::date;
 
 fn with_show() -> (Fixture, Library, ShowId) {
@@ -29,7 +31,10 @@ fn a_show_with_seasons_and_episodes_is_read_back_as_it_was_saved() {
     let (fixture, library, show_id) = with_show();
     let store = &fixture.store;
     let mut show = store.show(show_id).unwrap().unwrap();
-    show.order = EpisodeOrder::Dvd;
+    show.order = EpisodeOrder::Alternative;
+    let name = "Story".to_owned();
+    show.alternative =
+        Some(AlternativeOrder { provider: Provider::Tmdb, id: "g1".to_owned(), name, kind: OrderKind::StoryArc });
     show.user_rating = Some(9.5);
     show.note = Some("Rewatch".to_owned());
     store.save_shows(&[show.clone()]).unwrap();

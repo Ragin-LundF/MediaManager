@@ -1,9 +1,11 @@
 //! Renames files by the templates of the profile: a preview, then exactly this preview, with a journal for undo.
 
+mod before;
 mod check;
 mod leftovers;
 mod names;
 mod run;
+mod unwanted;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use mm_store::Store;
 use rayon::prelude::*;
 
 pub(crate) use names::{WrongNames, refresh};
+pub(crate) use run::folder_of;
 
 use crate::items::{Scope, Target, targets};
 use crate::series::Series;
@@ -30,7 +33,15 @@ impl App {
     pub fn preview_rename(&self, library: LibraryId, items: Vec<ItemRef>) -> Reply<RenamePlan> {
         self.run(move |core| {
             let scope = Scope::load(&core.store, library)?;
-            preview(&core.store, &scope, items)
+            preview(&core.store, &scope, items, false)
+        })
+    }
+
+    /// Like [`Self::preview_rename`], but unwanted files stay where they are.
+    pub fn preview_rename_without_trash(&self, library: LibraryId, items: Vec<ItemRef>) -> Reply<RenamePlan> {
+        self.run(move |core| {
+            let scope = Scope::load(&core.store, library)?;
+            preview(&core.store, &scope, items, true)
         })
     }
 
@@ -62,13 +73,13 @@ impl App {
     }
 
     /// Leaves an interrupted rename as it is; it does not count as interrupted any more. It can still be undone.
-    pub fn keep_rename(&self, run: RenameRunId) -> Reply<()> {
-        self.run(move |core| {
-            if core.interrupted_renames.contains(&run) {
-                core.store.set_rename_run_state(run, RenameRunState::Kept)?;
-            }
-            Ok(())
-        })
+    /// Gives the names of the files that are at none of them.
+    pub fn keep_rename(&self, run: RenameRunId) -> Reply<Vec<String>> {
+        self.run(
+            move |core| {
+                if core.interrupted_renames.contains(&run) { run::keep(core, run) } else { Ok(Vec::new()) }
+            },
+        )
     }
 
     /// Takes a rename back, as far as nothing else has the old names now.
@@ -84,13 +95,17 @@ pub(crate) fn open_runs(store: &Store) -> mm_store::Result<HashSet<RenameRunId>>
     Ok(runs.map(|run| run.id).collect())
 }
 
-fn preview(store: &Store, scope: &Scope, items: Vec<ItemRef>) -> Result<RenamePlan> {
-    let mut plan = plan(store, scope, &targets(store, &items)?)?;
+fn preview(store: &Store, scope: &Scope, items: Vec<ItemRef>, keeps_unwanted: bool) -> Result<RenamePlan> {
+    let targets = targets(store, &items)?;
+    let mut plan = plan(store, scope, &targets)?;
+    if !keeps_unwanted {
+        unwanted::add(store, scope, &targets, &mut plan)?;
+    }
     plan.items.par_iter_mut().try_for_each(|item| {
         item.stamp = Now::load(store, owners(item))?.map_or(0, |now| now.stamp);
         mm_store::Result::Ok(())
     })?;
-    plan.asked = items;
+    (plan.asked, plan.keeps_unwanted) = (items, keeps_unwanted);
     Ok(plan)
 }
 
@@ -102,7 +117,7 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
         known.iter().filter(|file| !file.missing).for_each(|file| existing.insert(file.root_id, &file.path));
         existing
     };
-    let templates = &scope.profile().templates;
+    let templates = scope.library.rename_templates(&scope.settings);
     let movies = targets.par_iter().filter_map(|target| match target {
         Target::Movie(id) => store.movie(*id).transpose(),
         _ => None,
@@ -133,7 +148,8 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
     // A few episodes do not take the folder of their show along.
     let without_folder = RenameTemplates { show_folder: String::new(), ..templates.clone() };
     let mut plan = RenamePlan::default();
-    for (is_whole, templates) in [(true, templates), (false, &without_folder)] {
+    // Whole shows can give the folders above them another case, so they come last.
+    for (is_whole, templates) in [(false, &without_folder), (true, templates)] {
         let shows = shows.iter().filter(|(_, whole)| *whole == is_whole).map(|(series, _)| ShowToRename {
             show: &series.show,
             seasons: &series.seasons,

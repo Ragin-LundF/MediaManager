@@ -13,7 +13,7 @@ use mm_app::ScrapeOptions;
 use mm_domain::locks::LockableField;
 
 use super::page::MatchPage;
-use crate::app::commands;
+use crate::app::commands::{self, WithFiles};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, toggle};
@@ -86,13 +86,20 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
         let blocked = commands::no_changes(library, cx);
         let start = {
             let options = options.clone();
-            move |window: &mut Window, cx: &mut App| {
+            move |with_files, window: &mut Window, cx: &mut App| {
                 let Options { page, chosen, .. } = options.read(cx);
                 let (page, chosen) = (page.clone(), chosen.clone());
-                page.update(cx, |page, cx| page.match_all(chosen, window, cx));
+                page.update(cx, |page, cx| page.match_all(chosen, with_files, window, cx));
             }
         };
-        let on_enter = start.clone();
+        let (on_enter, in_app) = (start.clone(), start.clone());
+        let asks = commands::asks_before_writing(cx) && options.read(cx).writes(cx).is_some();
+        let app_only = asks.then(|| {
+            PushButton::new("match-app-only", t("confirm.app_only")).hint(blocked).on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                in_app(WithFiles::No, window, cx);
+            })
+        });
         let buttons = div()
             .flex()
             .w_full()
@@ -101,13 +108,14 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
             .child(
                 PushButton::new("one-by-one", t("match.one_by_one")).on_click(|_, window, cx| window.close_dialog(cx)),
             )
+            .children(app_only)
             .child(
                 PushButton::new("start-matching", tr("match.start", &[("n", &count)]))
                     .primary()
                     .hint(blocked)
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
-                        start(window, cx);
+                        start(WithFiles::Yes, window, cx);
                     }),
             );
         let options = options.clone();
@@ -118,7 +126,7 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
             .footer(buttons)
             .on_ok(move |_, window, cx| {
                 if blocked.is_none() {
-                    on_enter(window, cx);
+                    on_enter(WithFiles::Yes, window, cx);
                 }
                 blocked.is_none()
             })
@@ -127,6 +135,11 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
 }
 
 impl Options {
+    /// What comes into the media folders, in words.
+    fn writes(&self, cx: &App) -> Option<String> {
+        commands::match_writes(self.page.read(cx).library, &self.chosen, cx)
+    }
+
     fn row(
         name: &'static str,
         text: &'static str,
@@ -187,6 +200,7 @@ impl Render for Options {
                 Self::row(group.name, group.text, on, set, cx)
             })
             .collect();
+        let writes = self.writes(cx).filter(|_| commands::asks_before_writing(cx));
         let theme = theme(cx);
         div()
             .track_focus(&self.focus)
@@ -202,5 +216,8 @@ impl Render for Options {
             .children(groups)
             .child(artwork)
             .child(only_empty)
+            .children(writes.map(|text| {
+                div().debug_selector(|| "match-writes".into()).mt(px(14.)).line_height(relative(1.5)).child(text)
+            }))
     }
 }

@@ -13,6 +13,9 @@ pub enum FileError {
     OutsideRoot,
     #[error("not found")]
     NotFound,
+    /// Its drive is there, but the file is at none of the names a rename gave it.
+    #[error("at none of its names")]
+    Missing,
     #[error("the target already exists")]
     TargetExists,
     #[error("it is not as it was before")]
@@ -40,9 +43,11 @@ impl FileError {
         match self {
             Self::InvalidPath | Self::OutsideRoot | Self::OtherVolume => ErrorCode::InvalidPath,
             Self::NotFound => ErrorCode::NotFound,
+            Self::Missing => ErrorCode::Missing,
             Self::TargetExists => ErrorCode::TargetExists,
             Self::Changed => ErrorCode::Changed,
-            Self::DependsOnFailed | Self::Unclear | Self::Journal(_) | Self::Trash(_) => ErrorCode::Internal,
+            Self::Unclear => ErrorCode::Unclear,
+            Self::DependsOnFailed | Self::Journal(_) | Self::Trash(_) => ErrorCode::Internal,
             Self::Io(error) => io_code(error),
         }
     }

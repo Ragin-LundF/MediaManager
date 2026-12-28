@@ -22,10 +22,12 @@ use mm_domain::files::KnownFile;
 use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::library::{LibraryKind, LibraryRoot};
 
-pub use names::{is_ignored, is_ignored_folder};
+pub use bases::Bases;
+pub use names::{before_marker, is_ignore_marker, is_ignored, is_ignored_folder, is_useful, stem};
 pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
 pub use touched::{has_changes, is_noise};
-pub use walk::modified_of;
+pub use videos::version_label;
+pub use walk::{is_disc_folder, modified_of};
 
 use crate::snapshot::Snapshot;
 use crate::walk::Walker;
@@ -72,7 +74,7 @@ pub fn scan_root(
     on_progress: &(dyn Fn(ScanProgress<'_>) + Sync),
 ) -> Result<RootScan, ScanError> {
     let root = &request.root.path;
-    let snapshot = Snapshot::new(request.root.id, request.known);
+    let snapshot = Snapshot::new(request.root, request.known);
     check_online(root, &snapshot)?;
 
     let walker = Walker::new(request, &snapshot, cancel, on_progress);
@@ -103,14 +105,17 @@ pub fn scan_root(
     Ok(scan)
 }
 
+/// Whether nothing is in a library folder for a scan: so looks the folder that a share or drive was mounted at.
+///
+/// # Errors
+/// The folder cannot be read.
+pub fn looks_empty(root: &Path) -> io::Result<bool> {
+    fs::read_dir(root)?
+        .try_fold(true, |is_empty, entry| Ok(is_empty && entry?.file_name().to_str().is_some_and(names::is_ignored)))
+}
+
 fn check_online(root: &Path, snapshot: &Snapshot<'_>) -> Result<(), ScanError> {
-    let is_empty = fs::read_dir(root)
-        .and_then(|mut entries| {
-            entries.try_fold(true, |is_empty, entry| {
-                Ok(is_empty && entry?.file_name().to_str().is_some_and(names::is_ignored))
-            })
-        })
-        .map_err(|error| ScanError::Offline(error_code(&error)))?;
+    let is_empty = looks_empty(root).map_err(|error| ScanError::Offline(error_code(&error)))?;
     if is_empty && snapshot.has_files() { Err(ScanError::Offline(ErrorCode::NotFound)) } else { Ok(()) }
 }
 

@@ -1,5 +1,6 @@
 //! The folder with NFO and artwork of a set, for servers that read one.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use mm_domain::artwork::ArtworkKind;
@@ -67,37 +68,56 @@ impl SetFolder {
 pub fn follow_name(core: &Core, before: &MovieSet, set: &MovieSet) -> mm_store::Result<Vec<ItemError>> {
     let store = &core.store;
     let old_name = set_folder(&before.name);
-    if old_name == set_folder(&set.name) {
+    if old_name == set_folder(&set.name) || !core.changes_files() {
         return Ok(Vec::new());
     }
     let (Some(Ok(old)), Some(Ok(new))) = (SetFolder::of(store, before)?, SetFolder::of(store, set)?) else {
         return Ok(Vec::new());
     };
     let is_same_place = (old.scope.library.id, old.root_id) == (new.scope.library.id, new.root_id);
-    let is_shared = || {
-        mm_store::Result::Ok(
-            store.movie_sets()?.iter().any(|other| other.id != set.id && set_folder(&other.name) == old_name),
-        )
-    };
-    if !is_same_place || is_shared()? {
+    if !is_same_place {
         return Ok(Vec::new());
     }
-    let own = own_files(store, &old, set)?;
-    let moves = match old.root.others_in(&old.folder, own.iter().map(PathBuf::as_path), is_ignored) {
-        Ok(others) if others.is_empty() => vec![(old.folder.clone(), new.folder.clone())],
+    move_files(core, &new, &old.folder, &mut set.clone())
+}
+
+/// Brings the files of a set that the library knows into its folder. They are elsewhere after a rename in the app only.
+/// The caller holds `Core::change_items`.
+pub fn gather(core: &Core, place: &SetFolder, set: &mut MovieSet) -> mm_store::Result<Vec<ItemError>> {
+    let Some(root_id) = place.root_id else { return Ok(Vec::new()) };
+    let files = set.files.iter().filter(|file| file.root_id == root_id && !file.missing);
+    let folders: BTreeSet<PathBuf> = files.filter_map(|file| file.path.parent()).map(Path::to_owned).collect();
+    let mut problems = Vec::new();
+    for folder in folders.iter().filter(|folder| !folder.starts_with(&place.folder)) {
+        problems.extend(move_files(core, place, folder, set)?);
+    }
+    Ok(problems)
+}
+
+/// Moves the files of a set from the folder `old` to `new`: as a whole, if nothing else is in there. A folder that is
+/// now the one of another set stays.
+fn move_files(core: &Core, new: &SetFolder, old: &Path, set: &mut MovieSet) -> mm_store::Result<Vec<ItemError>> {
+    let is_theirs = |other: &MovieSet| other.id != set.id && old.file_name() == Some(set_folder(&other.name).as_ref());
+    if core.store.movie_sets()?.iter().any(is_theirs) {
+        return Ok(Vec::new());
+    }
+    let own = own_files(&core.store, new, old, set)?;
+    let moves = match new.root.others_in(old, own.iter().map(PathBuf::as_path), is_ignored) {
+        Ok(others) if others.is_empty() => vec![(old.to_owned(), new.folder.clone())],
         Ok(_) => {
-            let target = |path: &PathBuf| Some((path.clone(), new.folder.join(path.strip_prefix(&old.folder).ok()?)));
+            let target = |path: &PathBuf| Some((path.clone(), new.folder.join(path.strip_prefix(old).ok()?)));
             own.iter().filter_map(target).collect()
         }
         Err(FileError::NotFound) => return Ok(Vec::new()),
         Err(error) => return Ok(kept(set, &error)),
     };
+    core.note_title(&set.name);
     let mut problems = Vec::new();
     let mut renamed = set.clone();
     for (from, to) in moves {
-        let is_folder = from == old.folder;
-        let result = if is_folder { Ok(()) } else { old.root.create_folders(&new.folder) };
-        match result.and_then(|()| old.root.rename(&from, &to)) {
+        let is_folder = from == old;
+        let result = if is_folder { Ok(()) } else { core.create_folders(&new.root, &new.folder) };
+        match result.and_then(|()| core.move_file(&new.root, &from, &to)) {
             Ok(()) => {
                 for file in &mut renamed.files {
                     match file.path.strip_prefix(&from) {
@@ -112,7 +132,8 @@ pub fn follow_name(core: &Core, before: &MovieSet, set: &MovieSet) -> mm_store::
         }
     }
     if renamed != *set {
-        store.save_movie_sets(&[renamed])?;
+        core.store.save_movie_sets(std::slice::from_ref(&renamed))?;
+        *set = renamed;
     }
     Ok(problems)
 }
@@ -122,11 +143,11 @@ fn kept(set: &MovieSet, error: &FileError) -> Vec<ItemError> {
     vec![problem(ItemRef::MovieSet(set.id), &set.name, error.code())]
 }
 
-/// The files in the folder that are of the set: those the library knows as such, and those with the name of one that no
+/// The files in `folder` that are of the set: those the library knows as such, and those with the name of one that no
 /// other item has.
-fn own_files(store: &Store, place: &SetFolder, set: &MovieSet) -> mm_store::Result<Vec<PathBuf>> {
+fn own_files(store: &Store, place: &SetFolder, folder: &Path, set: &MovieSet) -> mm_store::Result<Vec<PathBuf>> {
     let mut own: Vec<PathBuf> = set.files.iter().map(|file| file.path.clone()).collect();
-    own.retain(|path| path.starts_with(&place.folder));
+    own.retain(|path| path.starts_with(folder));
     let known = store.known_files(place.scope.library.id)?;
     let is_of_others = |path: &Path| {
         let mut same = known.iter().filter(|file| Some(file.root_id) == place.root_id && file.path == path);
@@ -139,7 +160,7 @@ fn own_files(store: &Store, place: &SetFolder, set: &MovieSet) -> mm_store::Resu
         ["jpg", "png", "webp"].map(|extension| set_artwork(&profile, Image { kind, extension, number: 1 }))
     });
     for name in images.flatten().chain(set_nfo(&profile)) {
-        let path = place.folder.join(name);
+        let path = folder.join(name);
         let exists = place.root.resolve(&path).is_ok_and(|path| path.is_file());
         if exists && !own.contains(&path) && !is_of_others(&path) {
             own.push(path);
@@ -150,6 +171,9 @@ fn own_files(store: &Store, place: &SetFolder, set: &MovieSet) -> mm_store::Resu
 
 /// Writes the NFO files of a set where a server of the profile reads one.
 pub fn write_files(core: &Core, id: MovieSetId, mode: NfoMode) -> mm_store::Result<Vec<ItemError>> {
+    if !core.changes_files() {
+        return Ok(Vec::new());
+    }
     let Some(mut set) = find(&core.store, id)? else { return Ok(Vec::new()) };
     let failed = |code: ErrorCode, set: &MovieSet| vec![problem(ItemRef::MovieSet(id), &set.name, code)];
     let place = match SetFolder::of(&core.store, &set)? {
@@ -158,10 +182,12 @@ pub fn write_files(core: &Core, id: MovieSetId, mode: NfoMode) -> mm_store::Resu
         Some(Err(error)) => return Ok(failed(error.code(), &set)),
     };
     let names = set_nfo(place.scope.profile());
-    if !mode.writes(&place.scope) || names.is_empty() {
+    if !mode.writes(core, &place.scope) || names.is_empty() {
         return Ok(Vec::new());
     }
-    if let Err(error) = place.root.create_folders(&place.folder) {
+    core.note_title(&set.name);
+    let mut problems = gather(core, &place, &mut set)?;
+    if let Err(error) = core.create_folders(&place.root, &place.folder) {
         return Ok(failed(error.code(), &set));
     }
     let nfo = MovieSetNfo {
@@ -186,5 +212,6 @@ pub fn write_files(core: &Core, id: MovieSetId, mode: NfoMode) -> mm_store::Resu
         set.files = files;
         core.store.save_movie_sets(std::slice::from_ref(&set))?;
     }
-    Ok(result.err().map_or_else(Vec::new, |code| failed(code, &set)))
+    problems.extend(result.err().into_iter().flat_map(|code| failed(code, &set)));
+    Ok(problems)
 }

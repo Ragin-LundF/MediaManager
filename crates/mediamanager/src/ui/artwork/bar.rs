@@ -4,19 +4,18 @@ use gpui_kit::{App, Context, IntoElement};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::rows::ImageRef;
 
+use super::offered_as;
 use super::page::ArtworkPage;
 use crate::app::backend::online::{self, Source};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::images;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::counter;
-use crate::ui::widgets::media::image_of;
 
 impl ArtworkPage {
     /// Whether the title has this candidate already. Known once both pictures are loaded.
     pub(super) fn is_in_use(&self, candidate: &ArtworkCandidate, cx: &App) -> bool {
-        let current = self.owner.as_ref().and_then(|owner| image_of(&owner.files, self.kind));
-        current.is_some_and(|current| images::are_alike(current, small_picture(candidate), cx))
+        self.current().into_iter().any(|current| images::are_alike(current, small_picture(candidate), cx))
     }
 
     pub(super) fn keeps_current(&self, cx: &App) -> bool {
@@ -24,15 +23,15 @@ impl ArtworkPage {
     }
 
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let count = self.candidates().iter().filter(|candidate| candidate.kind == self.kind).count();
+        let count = self.candidates().iter().filter(|candidate| candidate.kind == offered_as(self.kind)).count();
         let text = if count > 0 { tr("artwork.count", &[("n", &number(count))]) } else { String::new() };
-        let is_poster = self.kind == ArtworkKind::Poster;
         let keeps_current = self.keeps_current(cx);
-        let text = match (keeps_current, is_poster) {
-            (true, true) => t("artwork.is_poster").to_owned(),
-            (true, false) => t("artwork.is_image").to_owned(),
-            _ => text,
+        let (is_current, use_it) = match self.kind {
+            ArtworkKind::Poster => ("artwork.is_poster", "artwork.use_poster"),
+            ArtworkKind::Extrafanart => ("artwork.is_there", "artwork.add"),
+            _ => ("artwork.is_image", "artwork.use"),
         };
+        let text = if keeps_current { t(is_current).to_owned() } else { text };
         let hint = if self.is_saving { Some(t("artwork.saving")) } else { self.obstacle(cx) };
         let mut buttons = Vec::new();
         if self.own.is_some() || self.chosen_candidate().is_some() {
@@ -45,7 +44,7 @@ impl ArtworkPage {
         }
         if !buttons.is_empty() && !keeps_current {
             buttons.push(
-                PushButton::new("primary", t(if is_poster { "artwork.use_poster" } else { "artwork.use" }))
+                PushButton::new("primary", t(use_it))
                     .primary()
                     .large()
                     .key("⏎")

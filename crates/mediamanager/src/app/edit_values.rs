@@ -116,6 +116,7 @@ pub fn provider_name(provider: &Provider) -> &str {
         Provider::Trakt => "Trakt",
         Provider::Wikidata => "Wikidata",
         Provider::FanartTv => "fanart.tv",
+        Provider::Omdb => "OMDb",
         Provider::Metacritic => "Metacritic",
         Provider::RottenTomatoes => "Rotten Tomatoes",
         Provider::Other(name) => name,

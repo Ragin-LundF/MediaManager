@@ -113,10 +113,11 @@ mod tests {
             root_id: RootId(1),
             operations: vec![RenameOperation::Move { from: from.into(), to: to.into() }],
             conflicts: vec![RenameConflict { path: to.into(), reason: ConflictReason::DuplicateTarget }],
+            stays: Vec::new(),
             stamp: 0,
         };
         let items = vec![item(-1, "a.mkv", "Heat.mkv"), item(-2, "b.mkv", "Heat.mkv"), item(-3, "c.mkv", "Up.mkv")];
-        let plan = RenamePlan { items, asked: Vec::new() };
+        let plan = RenamePlan { items, ..RenamePlan::default() };
         let titles = crate::ui::rename::model::titles(&plan, &HashMap::new(), &HashMap::new());
         let preview = Preview::new(plan, titles);
         let place = |id| preview.titles.iter().position(|title| title.item == ItemRef::Movie(MovieId(id))).unwrap();

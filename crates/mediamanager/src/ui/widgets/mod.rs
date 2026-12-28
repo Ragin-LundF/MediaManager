@@ -9,6 +9,7 @@ pub mod form;
 mod leader;
 pub mod media;
 mod message;
+mod pick;
 pub mod shelf;
 mod table;
 mod turned;
@@ -21,5 +22,6 @@ pub use message::{
     OnClick, ask_to_remove, ask_to_save, choice, choices, confirm, toast, toast_anywhere, toast_with_undo,
     undo_anywhere,
 };
+pub use pick::pick_row;
 pub use table::{Column, ROW_HEIGHT, cell, table_header, table_row};
 pub use turned::Turned;

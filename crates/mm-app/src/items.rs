@@ -136,27 +136,50 @@ pub(crate) fn write_file(
     core: &Core,
     root: (&LibraryRoot, RootId),
     folder: &Path,
-    name: &str,
+    name: impl AsRef<Path>,
     role: FileRole,
     content: &[u8],
     files: &mut Vec<MediaFile>,
 ) -> Result<(), FileError> {
     let path = folder.join(name);
-    root.0.resolve(&folder.join("file"))?;
+    core.check_folder(root.0, folder)?;
     if let Some(folder) = path.parent() {
-        root.0.create_folders(folder)?;
+        core.create_folders(root.0, folder)?;
     }
-    core.services.write(root.0, &path, content)?;
-    let metadata = root.0.resolve(&path)?.metadata()?;
-    let (size, modified) = (metadata.len(), mm_scan::modified_of(&metadata));
+    let written = core.write_file(root.0, &path, content)?;
+    list(files, root.1, path, role, written);
+    Ok(())
+}
+
+/// Like [`write_file`], with the content of another file.
+pub(crate) fn place_file(
+    core: &Core,
+    root: (&LibraryRoot, RootId),
+    path: &Path,
+    role: FileRole,
+    source: &Path,
+    files: &mut Vec<MediaFile>,
+) -> Result<(), FileError> {
+    core.check_folder(root.0, path.parent().unwrap_or(Path::new("")))?;
+    let written = core.place_file(root.0, path, source)?;
+    list(files, root.1, path.to_owned(), role, written);
+    Ok(())
+}
+
+fn list(
+    files: &mut Vec<MediaFile>,
+    root_id: RootId,
+    path: std::path::PathBuf,
+    role: FileRole,
+    (size, modified): (u64, Timestamp),
+) {
     match files.iter_mut().find(|file| file.path == path) {
         Some(file) => {
             (file.size, file.modified, file.missing) = (size, modified, false);
             file.role = role;
         }
-        None => files.push(new_file(root.1, path, role, size, modified)),
+        None => files.push(new_file(root_id, path, role, size, modified)),
     }
-    Ok(())
 }
 
 fn new_file(root_id: RootId, path: std::path::PathBuf, role: FileRole, size: u64, modified: Timestamp) -> MediaFile {

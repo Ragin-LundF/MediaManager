@@ -25,8 +25,9 @@ const LEVEL: &str = "warn,MediaManager=info,mm_app=info,mm_store=info";
 
 static WRITER: OnceLock<LogWriter> = OnceLock::new();
 
-/// Logs to the terminal, and to a file in `folder` unless there is none. Call it once, at the start.
-pub fn start(folder: Option<PathBuf>) {
+/// Logs to a file in `folder` unless there is none, and to the terminal if that is not for the user. Call it once, at the
+/// start.
+pub fn start(folder: Option<PathBuf>, to_terminal: bool) {
     let filter = EnvFilter::try_from_env(LEVEL_VARIABLE).unwrap_or_else(|_| LEVEL.into());
     let subscriber = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
     let Some(folder) = folder else {
@@ -34,7 +35,8 @@ pub fn start(folder: Option<PathBuf>) {
         return;
     };
     let writer = WRITER.get_or_init(|| LogWriter::new(RollingFile::new(folder, LIMIT)));
-    subscriber.with_writer(io::stderr.and(|| writer.clone())).init();
+    let terminal = io::stderr.with_filter(move |_| to_terminal);
+    subscriber.with_writer(terminal.and(|| writer.clone())).init();
     let print = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         print(info);
@@ -172,7 +174,7 @@ mod tests {
     fn a_panic_is_in_the_log() {
         const FOLDER: &str = "MEDIAMANAGER_TEST_LOG";
         if let Some(folder) = std::env::var_os(FOLDER) {
-            start(Some(folder.into()));
+            start(Some(folder.into()), true);
             panic!("the reel is empty");
         }
         let folder = tempfile::tempdir().unwrap();

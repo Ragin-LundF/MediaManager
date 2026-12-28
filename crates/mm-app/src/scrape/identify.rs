@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
+use mm_domain::artwork::ArtworkCandidate;
 use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::metadata::ExternalId;
+use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::movies::Movie;
 use mm_domain::scraped::SearchResult;
-use mm_domain::tv::Show;
+use mm_domain::tv::{AlternativeOrder, Show};
 use mm_naming::names::video_bases;
-use mm_providers::{MovieProvider, ProviderError, ScrapeLocale, SearchQuery, ShowProvider, clear_match};
+use mm_providers::{ArtworkTarget, MovieProvider, ProviderError, ScrapeLocale, SearchQuery, ShowProvider, clear_match};
 
 use super::{Fetched, best};
 use crate::app::Core;
@@ -42,39 +43,66 @@ impl Source {
         }
     }
 
-    async fn fetch(&self, id: &ExternalId, locale: &ScrapeLocale) -> Answer<Fetched> {
+    pub async fn fetch(&self, id: &ExternalId, locale: &ScrapeLocale) -> Answer<Fetched> {
         Ok(match self {
             Self::Movies(provider) => Fetched::Movie(Box::new(provider.movie(id, locale).await?)),
             Self::Shows(provider) => Fetched::Show(Box::new(provider.show(id, locale).await?)),
         })
     }
 
-    /// The id this provider has for one of `ids`; its own comes first.
-    pub async fn own_id(&self, ids: &[ExternalId], locale: &ScrapeLocale) -> Answer<Option<ExternalId>> {
-        let own = match self {
+    pub fn provider(&self) -> Provider {
+        match self {
             Self::Movies(provider) => provider.provider(),
             Self::Shows(provider) => provider.provider(),
-        };
+        }
+    }
+
+    /// The title with the first of `ids` that this provider knows; its own comes first.
+    pub async fn by_ids(&self, ids: &[ExternalId], locale: &ScrapeLocale) -> Answer<Fetched> {
+        first_known(&self.provider(), ids, async |id| self.fetch(id, locale).await).await
+    }
+
+    /// The further orders of the episodes of a show.
+    pub async fn orders(&self, ids: &[ExternalId], locale: &ScrapeLocale) -> Answer<Vec<AlternativeOrder>> {
+        let id = self.own_id(ids, locale).await?;
+        match self {
+            Self::Movies(_) => Ok(Vec::new()),
+            Self::Shows(provider) => provider.orders(&id).await,
+        }
+    }
+
+    /// `target` is for shows only.
+    pub async fn images(
+        &self,
+        ids: &[ExternalId],
+        target: ArtworkTarget,
+        locale: &ScrapeLocale,
+    ) -> Answer<Vec<ArtworkCandidate>> {
+        let id = self.own_id(ids, locale).await?;
+        match self {
+            Self::Movies(provider) => provider.movie_artwork(&id, locale).await,
+            Self::Shows(provider) => provider.show_artwork(&id, target, locale).await,
+        }
+    }
+
+    /// The id this provider has for one of `ids`; its own comes first.
+    async fn own_id(&self, ids: &[ExternalId], locale: &ScrapeLocale) -> Answer<ExternalId> {
+        let own = self.provider();
         if let Some(id) = ids.iter().find(|id| id.provider == own) {
-            return Ok(Some(id.clone()));
+            return Ok(id.clone());
         }
-        for id in ids {
-            match self.lookup(id, locale).await {
-                Ok(result) => return Ok(Some(result.id)),
-                Err(ProviderError::NotFound | ProviderError::UnsupportedId) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(None)
+        first_known(&own, ids, async |id| Ok(self.lookup(id, locale).await?.id)).await
     }
 
     pub(super) async fn find(&self, ids: &[ExternalId], query: &SearchQuery, locale: &ScrapeLocale) -> Answer<Match> {
-        if let Some(id) = self.own_id(ids, locale).await? {
-            match self.fetch(&id, locale).await {
-                // The provider merged or removed it: the title still helps.
-                Err(ProviderError::NotFound | ProviderError::UnsupportedId) => {}
-                fetched => return fetched.map(Match::Found),
-            }
+        let known = match self.own_id(ids, locale).await {
+            Ok(id) => self.fetch(&id, locale).await,
+            Err(error) => Err(error),
+        };
+        match known {
+            // The provider merged or removed it, or there is no id: the title still helps.
+            Err(ProviderError::NotFound | ProviderError::UnsupportedId) => {}
+            fetched => return fetched.map(Match::Found),
         }
         let results = self.search(query, locale).await?;
         match clear_match(&results) {
@@ -82,6 +110,22 @@ impl Source {
             None => Ok(Match::Unclear(best(results))),
         }
     }
+}
+
+/// What `ask` says about the first id that is known, those of `own` before the others. Without any it is `NotFound`, or
+/// `UnsupportedId` when nothing could be asked.
+async fn first_known<T>(own: &Provider, ids: &[ExternalId], ask: impl AsyncFn(&ExternalId) -> Answer<T>) -> Answer<T> {
+    let mut ids: Vec<&ExternalId> = ids.iter().collect();
+    ids.sort_by_key(|id| id.provider != *own);
+    let mut reason = ProviderError::UnsupportedId;
+    for id in ids {
+        match ask(id).await {
+            Err(ProviderError::UnsupportedId) => {}
+            Err(ProviderError::NotFound) => reason = ProviderError::NotFound,
+            answer => return answer,
+        }
+    }
+    Err(reason)
 }
 
 pub(super) fn movie_query(movie: &Movie) -> SearchQuery {

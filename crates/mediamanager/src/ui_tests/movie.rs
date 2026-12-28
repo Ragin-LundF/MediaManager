@@ -4,13 +4,13 @@ use std::fs;
 use std::path::Path;
 
 use gpui_kit::{App, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
-use mm_app::BulkChange;
+use mm_app::{BulkChange, WordList};
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, RootId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::locks::LockableField;
 use mm_domain::movies::Movie;
 
-use super::harness::{start, start_real, wait};
+use super::harness::{ask_before_writing, start, start_real, wait};
 use crate::app::arrange::{Filter, arrange};
 use crate::app::backend::Backend;
 use crate::app::commands::{Command, obstacle, run};
@@ -66,6 +66,7 @@ pub fn add_library(folder: &Path, names: &[&str], cx: &mut VisualTestContext) ->
         metadata_language: "en".to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     };
     let id = cx.foreground_executor.block_test(app.save_library(library)).unwrap();
     app.start_scan(id);
@@ -181,7 +182,7 @@ fn an_edited_movie_is_checked_saved_and_locked(cx: &mut TestAppContext) {
 fn several_movies_change_together(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let (workspace, library, cx) = real_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
-    let watched = Command::Change(library, Vec::new(), BulkChange::Watched(true));
+    let watched = Command::Change(library, Vec::new(), vec![BulkChange::Watched(true)]);
     assert_eq!(cx.update(|_, cx| obstacle(&watched, library, cx)), None);
 
     go(&workspace, Route::library(library), cx);
@@ -193,6 +194,70 @@ fn several_movies_change_together(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-s");
     wait(cx, "both have the tag", move |_, cx| titles(library, cx).iter().all(|title| title.tags() == ["Seaside"]));
     assert!(matches!(route(&workspace, cx), Route::Library { .. }));
+
+    // One has a studio and a genre of its own: the form shows what both have, and the rest stays.
+    let item = |name: &str, cx: &mut VisualTestContext| ItemRef::Movie(movie_named(library, name, cx));
+    let (salt, tin) = (item("Salt Road", cx), item("Tin Moon", cx));
+    let own = vec![BulkChange::Add(WordList::Genres, vec!["Drama".to_owned()])];
+    cx.update(|window, cx| run(Command::Change(library, vec![salt], own), window, cx));
+    wait(cx, "one genre", move |_, cx| titles(library, cx).iter().any(|title| title.genres() == ["Drama"]));
+    go(&workspace, Route::EditMany(library, vec![salt, tin].into()), cx);
+    wait_for("field-genres", cx);
+    click("field-genres", cx);
+    cx.simulate_input("Western");
+    cx.simulate_keystrokes("cmd-s");
+    wait(cx, "both have the genre", move |_, cx| {
+        titles(library, cx).iter().all(|title| title.genres().contains(&"Western".to_owned()))
+    });
+    let genres = cx.update(|_, cx| titles(library, cx).iter().map(|title| title.genres().len()).sum::<usize>());
+    assert_eq!(genres, 3, "Drama is still there");
+}
+
+#[gpui_kit::test]
+fn a_bulk_edit_respells_a_word_and_removes_what_only_some_have(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, cx) = real_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let [salt, tin] = ["Salt Road", "Tin Moon"].map(|name| ItemRef::Movie(movie_named(library, name, cx)));
+    let genres = |cx: &App| {
+        let mut genres: Vec<_> = titles(library, cx).iter().map(|title| title.genres().join(" ")).collect();
+        genres.sort();
+        genres
+    };
+    let add = |items, words: &[&str], cx: &mut VisualTestContext| {
+        let words = words.iter().map(|word| (*word).to_owned()).collect();
+        let change = vec![BulkChange::Add(WordList::Genres, words)];
+        cx.update(|window, cx| run(Command::Change(library, items, change), window, cx));
+    };
+    add(vec![salt, tin], &["drama", "Crime"], cx);
+    wait(cx, "two genres", move |_, cx| genres(cx) == ["drama Crime", "drama Crime"]);
+    add(vec![salt], &["Noir"], cx);
+    wait(cx, "one more", move |_, cx| genres(cx) == ["drama Crime", "drama Crime Noir"]);
+
+    // By name: Crime, drama. The one that only one movie has is offered.
+    go(&workspace, Route::EditMany(library, vec![salt, tin].into()), cx);
+    wait_for("field-gone_genres", cx);
+    assert!(cx.debug_bounds("field-only_tags").is_none(), "there are no other tags");
+    click("field.genres-entry-1", cx);
+    cx.simulate_input("Drama");
+    cx.simulate_keystrokes("enter");
+    click("PushButton suggestion-0", cx);
+    cx.simulate_keystrokes("cmd-s");
+    wait(cx, "respelled in its place", move |_, cx| genres(cx) == ["Drama Crime", "Drama Crime"]);
+
+    // Whoever leaves no genre hears about it at the switch and in the question.
+    add(vec![salt], &["Noir"], cx);
+    wait(cx, "one more", move |_, cx| genres(cx) == ["Drama Crime", "Drama Crime Noir"]);
+    ask_before_writing(true, cx);
+    go(&workspace, Route::EditMany(library, vec![salt, tin].into()), cx);
+    wait_for("field-only_genres", cx);
+    click("only_genres-1", cx);
+    assert!(cx.debug_bounds("problem-only_genres").is_none(), "two stay");
+    click("field.genres-entry-1", cx);
+    click("field.genres-entry-0", cx);
+    assert!(cx.debug_bounds("problem-only_genres").is_some());
+    cx.simulate_keystrokes("cmd-s");
+    wait_for("confirm-text", cx);
+    assert_eq!(cx.update(|_, cx| genres(cx)), ["Drama Crime", "Drama Crime Noir"]);
 }
 
 #[gpui_kit::test]

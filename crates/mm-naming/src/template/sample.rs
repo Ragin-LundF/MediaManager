@@ -99,6 +99,7 @@ fn show() -> Show {
         },
         locked: LockedFields::default(),
         order: EpisodeOrder::Aired,
+        alternative: None,
         user_rating: None,
         note: None,
         added: Timestamp(0),
@@ -122,7 +123,12 @@ fn episode() -> Episode {
     Episode {
         id: EpisodeId::NEW,
         show_id: ShowId::NEW,
-        numbers: EpisodeNumbers { aired: Some(number), dvd: Some(number), absolute: Some(4), display: None },
+        numbers: EpisodeNumbers {
+            aired: Some(number),
+            dvd: Some(number),
+            absolute: Some(4),
+            ..EpisodeNumbers::default()
+        },
         metadata: EpisodeMetadata {
             title: "Snowed In".to_owned(),
             original_title: Some("Eingeschneit".to_owned()),

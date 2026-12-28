@@ -104,7 +104,7 @@ fn each_episode_keeps_its_own_unknown_elements() {
         <episodedetails><title>B</title><season>1</season><episode>2</episode><code>two</code></episodedetails>";
     let mut nfo = episodes::read(existing.as_bytes(), utc).unwrap().nfo;
     nfo.reverse();
-    let written = episodes::write(&nfo, Some(existing.as_bytes()), &options(&[Emby, Jellyfin])).unwrap();
+    let written = episodes::write(&nfo, &[], Some(existing.as_bytes()), &options(&[Emby, Jellyfin])).unwrap();
     let order = ["<title>B<", "<code>two<", "<title>A<", "<code>one<"].map(|text| written.find(text).unwrap());
     assert!(order.is_sorted(), "{written}");
 }
@@ -118,15 +118,15 @@ fn a_block_of_an_episode_that_is_not_written_stays() {
     let mut nfo = episodes::read(existing.as_bytes(), utc).unwrap().nfo;
     nfo.remove(0);
     nfo[0].metadata.title = "New".to_owned();
-    let written = episodes::write(&nfo, Some(existing.as_bytes()), &options).unwrap();
+    let written = episodes::write(&nfo, &[], Some(existing.as_bytes()), &options).unwrap();
     let order = ["<title>A<", "<code>one<", "<title>New<", "<episodenumberend>2<", "<code>two<"];
     assert!(order.map(|text| written.find(text).unwrap()).is_sorted(), "{written}");
-    assert_eq!(episodes::write(&nfo, Some(written.as_bytes()), &options).unwrap(), written);
+    assert_eq!(episodes::write(&nfo, &[], Some(written.as_bytes()), &options).unwrap(), written);
 
     // One of two numbers was corrected: no third block, and nothing gets lost.
     let mut both = episodes::read(existing.as_bytes(), utc).unwrap().nfo;
     both[1].number.as_mut().unwrap().episode = 3;
-    let written = episodes::write(&both, Some(existing.as_bytes()), &options).unwrap();
+    let written = episodes::write(&both, &[], Some(existing.as_bytes()), &options).unwrap();
     assert_eq!((written.matches("<title>").count(), written.matches("<code>two<").count()), (2, 1), "{written}");
 }
 

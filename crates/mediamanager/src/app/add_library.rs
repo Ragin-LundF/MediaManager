@@ -83,5 +83,6 @@ fn library(folder: PathBuf, kind: LibraryKind, cx: &App) -> Library {
         metadata_language: if i18n::is_german() { "de" } else { "en" }.to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     }
 }

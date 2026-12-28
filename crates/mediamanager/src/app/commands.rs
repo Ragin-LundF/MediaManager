@@ -1,18 +1,30 @@
 //! The one place where the UI asks `mm-app` to do something. Views build a [`Command`], show [`obstacle`] on a control
 //! that cannot work now, and call [`run`]. What comes of it arrives through `LibraryData` or as a toast.
 
-use gpui_kit::{App, Window};
-use mm_app::{BulkChange, Patience, Reply, ScrapeOptions};
+use std::time::Duration;
+
+use gpui_kit::{App, AppContext as _, Task, Window};
+use mm_app::names::actor_image;
+use mm_app::{BulkChange, Files, ItemWork, Patience, Reply, Retry, ScrapeOptions, check_command};
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, RenameRunId};
+use mm_domain::commands::UserCommand;
+use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, MediaFileId, MovieId, RenameRunId};
+use mm_domain::library::LibraryKind;
+use mm_domain::profile::Profile;
 use mm_domain::rename::RenamePlan;
 
 use super::backend::{Backend, error_text, show_jobs};
-use super::i18n::t;
+use super::i18n::{number, t, tr};
 use super::library_data::{LibraryData, Trouble};
 use super::library_look::Looks;
 use super::settings_model::SettingsModel;
+use super::title::{Gap, Title};
+use crate::ui::confirm::{Asked, Question, ask, ask_plainly};
+use crate::ui::user_commands;
 use crate::ui::widgets::{toast, toast_anywhere, toast_with_undo};
+
+/// How long nothing changes before media servers look at the changed folders.
+const SERVER_PAUSE: Duration = Duration::from_secs(5);
 
 /// The items of a command belong to its library.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,21 +32,44 @@ pub enum Command {
     /// Reads the folders of a library again.
     Scan(LibraryId),
     WriteNfo(LibraryId, Vec<ItemRef>),
-    /// Like [`Self::WriteNfo`], also over files that cannot be read as a whole; those go to the trash. Ask first.
+    /// Like [`Self::WriteNfo`], also over files that cannot be read as a whole; those go to the trash.
     ReplaceNfo(LibraryId, Vec<ItemRef>),
     /// Does the work of an ended job again, for what it had problems with.
     Retry(JobId),
-    /// Matches what is clear and gets the metadata. The rest waits for the user.
-    Match(LibraryId, Vec<ItemRef>, ScrapeOptions),
+    /// Matches what is clear and gets the metadata. The rest waits for the user. Asks nothing: the page where it starts
+    /// did, see [`match_writes`].
+    Match(LibraryId, Vec<ItemRef>, ScrapeOptions, WithFiles),
     /// Downloads the best artwork: one kind, or all that the library lacks.
     GetArtwork(LibraryId, Vec<ItemRef>, Option<ArtworkKind>),
-    Change(LibraryId, Vec<ItemRef>, BulkChange),
+    /// Downloads a trailer for each title that has none.
+    GetTrailers(LibraryId, Vec<ItemRef>),
+    /// Downloads the subtitles that are missing in the languages of the settings.
+    GetSubtitles(LibraryId, Vec<ItemRef>),
+    /// Gets new ratings and changes nothing else.
+    UpdateRatings(LibraryId, Vec<ItemRef>),
+    Change(LibraryId, Vec<ItemRef>, Vec<BulkChange>),
     /// Forgets the items; their files stay, so the next scan finds them again.
     Remove(Vec<ItemRef>),
     /// Keeps movies and shows out of sight for good, or shows them again.
     Hide(Vec<ItemRef>, bool),
     /// Moves the items with their files to the trash.
     Trash(LibraryId, Vec<ItemRef>),
+    /// Names the version a video belongs to; without a name its file decides.
+    NameVersions(LibraryId, MovieId, Vec<(MediaFileId, String)>),
+    /// Makes the version a video belongs to a movie of its own.
+    Split(LibraryId, MovieId, MediaFileId),
+    /// Makes the videos of the others versions of the first movie.
+    Merge(LibraryId, MovieId, Vec<MovieId>),
+    /// Runs a program of the user, who allows it first if it is new or has changed.
+    RunProgram(LibraryId, Vec<ItemRef>, UserCommand),
+}
+
+/// Whether files in the media folders follow a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithFiles {
+    Yes,
+    /// Only the library of the app changes.
+    No,
 }
 
 /// Why `command` cannot run on titles of `library` now, for a tooltip. `None` when it can.
@@ -44,6 +79,7 @@ pub fn obstacle(command: &Command, library: LibraryId, cx: &App) -> Option<&'sta
         Command::Scan(_) | Command::Remove(_) | Command::Hide(..) => {
             Backend::app(cx).is_none().then(|| t("command.demo"))
         }
+        Command::RunProgram(_, _, command) if check_command(command).is_err() => Some(t("command.unfinished")),
         _ => no_changes(library, cx),
     }
 }
@@ -58,8 +94,219 @@ pub fn no_changes(library: LibraryId, cx: &App) -> Option<&'static str> {
     is_offline.then(|| t("command.offline"))
 }
 
-/// Starts `command`. Progress shows in the activity, problems as a toast.
+/// Starts `command`, after a question if it changes files. Progress shows in the activity, problems as a toast.
 pub fn run(command: Command, window: &mut Window, cx: &mut App) {
+    let question = match &command {
+        Command::WriteNfo(_, items) => {
+            Question::new(about(items, ["confirm.nfo", "confirm.nfo_one", "confirm.nfo_many"], cx))
+        }
+        Command::ReplaceNfo(..) => Question::new(t("job.replace_nfo_title"))
+            .about(t("job.replace_nfo_text"))
+            .button(t("job.replace_nfo_do"))
+            .always(),
+        Command::Change(_, items, _) => change_question(items, cx),
+        Command::Trash(_, items) => {
+            Question::new(about(items, ["movie.trash_ask", "tv.trash_ask_one", "confirm.trash_many"], cx))
+        }
+        Command::RunProgram(library, items, wanted) if !wanted.is_allowed => {
+            let (library, items) = (*library, items.clone());
+            let run = move |allowed, window: &mut Window, cx: &mut App| {
+                start(Command::RunProgram(library, items.clone(), allowed), window, cx);
+            };
+            return user_commands::ask_to_allow(wanted, run, window, cx);
+        }
+        _ => return start(command, window, cx),
+    };
+    run_after(question, command, |_, _| {}, window, cx);
+}
+
+/// The question before `items` change; it can be answered with a change in the app only.
+pub fn change_question(items: &[ItemRef], cx: &App) -> Question {
+    Question::new(about(items, ["confirm.save", "confirm.save_one", "confirm.save_many"], cx)).can_keep_files()
+}
+
+/// The first text for a title with a known name, the second for one item, the last for several.
+fn about(items: &[ItemRef], [named, one, many]: [&'static str; 3], cx: &App) -> String {
+    let [item] = items else { return tr(many, &[("n", &number(items.len()))]) };
+    match LibraryData::global(cx).find(*item) {
+        Some((_, title)) => tr(named, &[("name", &title.name())]),
+        None => t(one).to_owned(),
+    }
+}
+
+/// Runs a command that changes files after `question`, and `then` once it has started.
+pub fn run_after(
+    question: Question,
+    command: Command,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    after(start_after(question, command, window, cx), |(), window, cx| then(window, cx), window, cx);
+}
+
+/// Runs `then` with what came of the work, or says what went wrong.
+pub fn after<T: 'static>(
+    asked: Asked<T>,
+    then: impl FnOnce(T, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            let Some(result) = asked.await else { return };
+            let _ = cx.update(|window, cx| match result {
+                Ok(done) => then(done, window, cx),
+                Err(error) => toast(error_text(&error), window, cx),
+            });
+        })
+        .detach();
+}
+
+/// Like [`run_after`], for who needs the answer. It ends when the work has started.
+pub fn start_after(question: Question, command: Command, window: &Window, cx: &App) -> Asked<()> {
+    let (Some(app), Some((library, items, work))) = (Backend::app(cx), work_of(command)) else {
+        return Task::ready(Some(Err(mm_app::Error::Internal)));
+    };
+    // The trash is asked about even by those who do not want questions.
+    let question =
+        if work == ItemWork::Trash { question.button(t("movie.trash")).always().dangerous() } else { question };
+    let question = question.of(items.len());
+    ask(
+        question,
+        move |files, cx| {
+            let items = items.clone();
+            match (&work, files) {
+                (_, Files::Preview(preview)) => {
+                    let previewed = app.preview_work(library, items, work.clone(), preview);
+                    return cx.background_spawn(previewed);
+                }
+                (ItemWork::Nfo { replace_damaged }, files) => {
+                    app.start_nfo_write(library, items, *replace_damaged, files);
+                }
+                (ItemWork::Change(changes), files) => {
+                    app.start_change(library, items, changes.clone(), files);
+                }
+                (ItemWork::Trash, files) => {
+                    app.start_trash(library, items, files);
+                }
+            }
+            Task::ready(Ok(()))
+        },
+        window,
+        cx,
+    )
+}
+
+fn work_of(command: Command) -> Option<(LibraryId, Vec<ItemRef>, ItemWork)> {
+    Some(match command {
+        Command::WriteNfo(library, items) => (library, items, ItemWork::Nfo { replace_damaged: false }),
+        Command::ReplaceNfo(library, items) => (library, items, ItemWork::Nfo { replace_damaged: true }),
+        Command::Change(library, items, changes) => (library, items, ItemWork::Change(changes)),
+        Command::Trash(library, items) => (library, items, ItemWork::Trash),
+        _ => return None,
+    })
+}
+
+fn command_of(library: LibraryId, items: Vec<ItemRef>, work: ItemWork) -> Command {
+    match work {
+        ItemWork::Nfo { replace_damaged: false } => Command::WriteNfo(library, items),
+        ItemWork::Nfo { replace_damaged: true } => Command::ReplaceNfo(library, items),
+        ItemWork::Change(changes) => Command::Change(library, items, changes),
+        ItemWork::Trash => Command::Trash(library, items),
+    }
+}
+
+/// What a match writes into the folders of `library`, in words. `None` if the library writes nothing.
+pub fn match_writes(library: LibraryId, options: &ScrapeOptions, cx: &App) -> Option<String> {
+    let library = LibraryData::global(cx).library(library)?;
+    let settings = &cx.global::<SettingsModel>().0;
+    let profile = library.effective_profile(&settings.default_profile);
+    let has_servers = !profile.servers.is_empty();
+    let has_sets = library.kind == LibraryKind::Movies && library.set_info_folder.is_some();
+    let has_images = has_servers && options.artwork && !profile.artwork.is_empty();
+    let kinds = [
+        (has_servers && profile.write_nfo, "confirm.kind_nfo"),
+        (has_images, "confirm.kind_images"),
+        (has_servers && options.artwork && writes_actors(profile), "confirm.kind_actors"),
+        (has_servers && has_sets, "confirm.kind_sets"),
+        // Every server reads the same names.
+        (settings.trailers.after_match, "confirm.kind_trailers"),
+    ];
+    let kinds: Vec<&str> = kinds.into_iter().filter(|(writes, _)| *writes).map(|(_, key)| t(key)).collect();
+    let mut text = tr("confirm.match_writes", &[("kinds", &kinds.join(", "))]);
+    if has_images && !options.only_empty {
+        text = format!("{text} {}", t("confirm.images_former"));
+    }
+    (!kinds.is_empty()).then(|| format!("{text} {}", t("confirm.match_exactly")))
+}
+
+/// Whether a server of the profile reads images of actors, and it wants them.
+fn writes_actors(profile: &Profile) -> bool {
+    profile.actor_images && actor_image(profile, "A", "jpg").is_some()
+}
+
+/// Whether the user wants to see what happens to files before it happens.
+pub fn asks_before_writing(cx: &App) -> bool {
+    cx.global::<SettingsModel>().0.ask_before_writing
+}
+
+fn retry(job: JobId, window: &mut Window, cx: &mut App) {
+    let Some(app) = Backend::app(cx) else { return };
+    let question = match app.retry_of(job) {
+        None => {
+            toast(t("error.not_found"), window, cx);
+            return;
+        }
+        Some(Retry::Harmless) => None,
+        Some(Retry::Match(library, count)) => match_writes(library, &ScrapeOptions::default(), cx).map(|text| {
+            Question::about_titles("confirm.match_one", "confirm.match_many", count)
+                .about(text)
+                .button(t("confirm.match_do"))
+                .can_keep_files()
+        }),
+        Some(Retry::Ratings(library, count)) => ratings_question(library, count, cx),
+        Some(Retry::Work(library, items, work)) => return run(command_of(library, items, work), window, cx),
+        Some(Retry::Artwork { count, replaces }) => Some(images_question(count, replaces)),
+        Some(Retry::Trailers(count)) => Some(trailers_question(count)),
+        Some(Retry::Subtitles(count)) => Some(subtitles_question(count)),
+    };
+    let files = question.map_or(Task::ready(Some(Files::Write)), |question| ask_plainly(question, window, cx));
+    cx.spawn(async move |_| files.await.map(|files| app.retry_job(job, files))).detach();
+}
+
+/// `None` if the library writes no NFO files.
+fn ratings_question(library: LibraryId, count: usize, cx: &App) -> Option<Question> {
+    let writes = LibraryData::global(cx).library(library).is_some_and(|library| {
+        let profile = library.effective_profile(&cx.global::<SettingsModel>().0.default_profile);
+        profile.write_nfo && !profile.servers.is_empty()
+    });
+    writes.then(|| {
+        Question::about_titles("confirm.ratings_one", "confirm.ratings_many", count)
+            .about(t("confirm.ratings_text"))
+            .button(t("confirm.ratings_do"))
+            .can_keep_files()
+    })
+}
+
+/// `replaces`: images of a former match go to the trash.
+fn images_question(count: usize, replaces: bool) -> Question {
+    let question = Question::about_titles("confirm.images_one", "confirm.images", count);
+    let others = t(if replaces { "confirm.images_former" } else { "confirm.images_stay" });
+    question.about(format!("{} {others}", t("confirm.images_text"))).button(t("confirm.images_do"))
+}
+
+fn trailers_question(count: usize) -> Question {
+    let question = Question::about_titles("trailer.ask_one", "trailer.ask_many", count);
+    question.about(t("trailer.ask_text")).button(t("trailer.do_many"))
+}
+
+fn subtitles_question(count: usize) -> Question {
+    let question = Question::about_titles("subtitle.ask_one", "subtitle.ask_many", count);
+    question.about(t("subtitle.ask_text")).button(t("subtitle.do_many"))
+}
+
+fn start(command: Command, window: &mut Window, cx: &mut App) {
     let Some(app) = Backend::app(cx) else {
         toast(t("command.demo"), window, cx);
         return;
@@ -68,28 +315,45 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
         Command::Scan(library) => {
             app.start_scan(library);
         }
-        Command::WriteNfo(library, items) => {
-            app.start_nfo_write(library, items, false);
-        }
-        Command::ReplaceNfo(library, items) => {
-            app.start_nfo_write(library, items, true);
-        }
-        Command::Retry(job) => {
-            if app.retry_job(job).is_none() {
-                toast(t("error.not_found"), window, cx);
-            }
-        }
-        Command::Match(library, items, options) => {
-            app.start_scrape(library, items, options);
+        Command::Retry(job) => retry(job, window, cx),
+        Command::Match(library, items, options, with_files) => {
+            let files = if with_files == WithFiles::Yes { Files::Write } else { Files::AppOnly };
+            app.start_scrape(library, items, options, files);
         }
         Command::GetArtwork(library, items, kind) => {
-            app.start_artwork(library, items, kind.map(|kind| vec![kind]));
+            let files = ask_plainly(images_question(items.len(), false), window, cx);
+            cx.spawn(async move |_| {
+                if files.await.is_some() {
+                    app.start_artwork(library, items, kind.map(|kind| vec![kind]));
+                }
+            })
+            .detach();
         }
-        Command::Change(library, items, change) => {
-            app.start_change(library, items, change);
+        Command::GetTrailers(library, items) => {
+            let files = ask_plainly(trailers_question(items.len()), window, cx);
+            cx.spawn(async move |_| files.await.map(|_| app.start_trailers(library, items))).detach();
         }
-        Command::Trash(library, items) => {
-            app.start_trash(library, items);
+        Command::GetSubtitles(library, items) => {
+            let files = ask_plainly(subtitles_question(items.len()), window, cx);
+            cx.spawn(async move |_| files.await.map(|_| app.start_subtitles(library, items))).detach();
+        }
+        Command::UpdateRatings(library, items) => {
+            let files = ratings_question(library, items.len(), cx)
+                .map_or(Task::ready(Some(Files::Write)), |question| ask_plainly(question, window, cx));
+            cx.spawn(async move |_| files.await.map(|files| app.start_rating_update(library, items, files))).detach();
+        }
+        Command::WriteNfo(..) | Command::ReplaceNfo(..) | Command::Change(..) | Command::Trash(..) => {}
+        Command::NameVersions(library, movie, names) => {
+            app.start_name_versions(library, movie, names);
+        }
+        Command::Split(library, movie, video) => {
+            app.start_split(library, movie, video);
+        }
+        Command::Merge(library, movie, others) => {
+            app.start_merge(library, movie, others);
+        }
+        Command::RunProgram(library, items, command) => {
+            app.start_command(library, items, command);
         }
         Command::Remove(items) => {
             tell_failure(app.remove_items(items), cx);
@@ -113,6 +377,18 @@ fn tell_failure(work: Reply<()>, cx: &App) {
         }
     })
     .detach();
+}
+
+/// Gets new ratings of all titles of a library that are identified.
+pub fn update_ratings(library: LibraryId, window: &mut Window, cx: &mut App) {
+    let shelf = LibraryData::global(cx).shelf(library);
+    let known =
+        shelf.iter().flat_map(|shelf| shelf.titles.iter()).filter(|title| !title.is_hidden() && !title.has(Gap::Match));
+    let command = Command::UpdateRatings(library, known.map(Title::item).collect());
+    match obstacle(&command, library, cx) {
+        Some(reason) => toast(reason, window, cx),
+        None => run(command, window, cx),
+    }
 }
 
 /// Runs exactly this preview; only the rename page calls it, with the preview on screen. `None` in demo mode.
@@ -142,10 +418,26 @@ pub fn scan_by_itself(cx: &App) {
     }
 }
 
+/// From now on the media servers of the settings hear of changed files.
+pub fn refresh_servers(cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        app.refresh_servers(SERVER_PAUSE);
+    }
+}
+
 /// Leaves an interrupted rename as it is.
 pub fn keep_rename(run: RenameRunId, cx: &App) {
     if let Some(app) = Backend::app(cx) {
-        tell_failure(app.keep_rename(run), cx);
+        let work = app.keep_rename(run);
+        cx.spawn(async move |cx| {
+            let text = match work.await {
+                Ok(missing) if missing.is_empty() => return,
+                Ok(missing) => tr("rename.kept_missing", &[("names", &missing.join("; "))]),
+                Err(error) => error_text(&error),
+            };
+            cx.update(|cx| toast_anywhere(text, cx));
+        })
+        .detach();
     }
 }
 

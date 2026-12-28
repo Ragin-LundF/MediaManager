@@ -2,6 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use mm_domain::ids::{JobId, LibraryId};
@@ -77,10 +78,25 @@ impl JobContext {
         })
     }
 
+    /// Runs `work` while no scan, rename or trash of the library does, for jobs that do not hold its files all the time.
+    pub fn place<T>(&self, library: LibraryId, work: impl FnOnce() -> T) -> Result<T, Stop> {
+        while !self.queue.begin_placing(self.id, library) {
+            self.check()?;
+            thread::sleep(CANCEL_INTERVAL);
+        }
+        let _end = Placing(self);
+        Ok(work())
+    }
+
     pub fn set_progress(&self, done: u32, total: Option<u32>, current: impl FnOnce() -> String) {
         let mut live = self.lock();
         (live.done, live.total) = (done, total);
         self.show(&mut live, current);
+    }
+
+    /// How far the item in work is.
+    pub fn set_current(&self, current: impl FnOnce() -> String) {
+        self.show(&mut self.lock(), current);
     }
 
     /// One more item is done. `label` is only called when it is shown.
@@ -93,6 +109,11 @@ impl JobContext {
     /// Notes what went wrong with one item. The job goes on.
     pub fn report(&self, error: ItemError) {
         self.queue.add_error(self.id, error);
+    }
+
+    /// Keeps what a program of the user wrote, for who wants to see it.
+    pub fn add_output(&self, text: &str) {
+        self.queue.add_output(self.id, text);
     }
 
     /// Runs the work on one item; a panic becomes an error of this item.
@@ -143,6 +164,15 @@ impl JobContext {
 
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Also when the work panics.
+struct Placing<'a>(&'a JobContext);
+
+impl Drop for Placing<'_> {
+    fn drop(&mut self) {
+        self.0.queue.end_placing(self.0.id);
     }
 }
 

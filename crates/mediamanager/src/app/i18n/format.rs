@@ -78,11 +78,15 @@ pub fn language(code: &str) -> String {
         ("no", "Norwegian", "Norwegisch"),
         ("pl", "Polish", "Polnisch"),
         ("pt", "Portuguese", "Portugiesisch"),
+        ("pt-BR", "Portuguese (Brazil)", "Portugiesisch (Brasilien)"),
+        ("pt-PT", "Portuguese (Portugal)", "Portugiesisch (Portugal)"),
         ("ru", "Russian", "Russisch"),
         ("sv", "Swedish", "Schwedisch"),
         ("tr", "Turkish", "Türkisch"),
         ("uk", "Ukrainian", "Ukrainisch"),
         ("zh", "Chinese", "Chinesisch"),
+        ("zh-CN", "Chinese (simplified)", "Chinesisch (vereinfacht)"),
+        ("zh-TW", "Chinese (traditional)", "Chinesisch (traditionell)"),
     ];
     let short = mm_domain::languages::to_two_letters(code);
     match NAMES.iter().find(|(known, ..)| *known == short) {

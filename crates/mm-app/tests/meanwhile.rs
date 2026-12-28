@@ -5,7 +5,7 @@ mod common;
 
 use common::world::{id, in_set, movie, picture, show};
 use common::{fixture, movies_in, scrape, wait};
-use mm_app::ScrapeOptions;
+use mm_app::{Files, ScrapeOptions};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ErrorCode;
@@ -22,10 +22,10 @@ fn a_picked_movie_wins_over_a_running_job() {
     fixture.world.add_movie(movie("111", "Heat Wave", 1986));
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
     fixture.world.hold_title("949");
-    let job = fixture.app.start_scrape(library, vec![item], ScrapeOptions::default());
+    let job = fixture.app.start_scrape(library, vec![item], ScrapeOptions::default(), Files::Write);
     fixture.world.wait_for_title("949");
 
-    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default(), Files::Write)).unwrap();
     fixture.world.let_go();
 
     assert_eq!(fixture.finish(job), [("Heat".to_owned(), ErrorCode::ChangedMeanwhile)]);
@@ -42,7 +42,7 @@ fn a_picked_movie_keeps_nothing_of_what_a_job_wrote_meanwhile() {
     fixture.world.add_movie(movie("111", "Heat Wave", 1986));
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
     fixture.world.hold_title("111");
-    let pick = fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default());
+    let pick = fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default(), Files::Write);
     fixture.world.wait_for_title("111");
 
     scrape(&fixture, library, "Heat");
@@ -67,10 +67,16 @@ fn a_picked_show_keeps_nothing_of_what_a_job_wrote_meanwhile() {
     fixture.world.add_tvmaze_show(show(id(Provider::Tvmaze, "2"), "Dark Matter", 2015, &[(1, 1, "Pilot")]));
     let show = wait(fixture.app.shows(Some(library))).unwrap()[0].id;
     fixture.world.hold_title("2");
-    let pick = fixture.app.apply_match(ItemRef::Show(show), id(Provider::Tvmaze, "2"), ScrapeOptions::default());
+    let pick =
+        fixture.app.apply_match(ItemRef::Show(show), id(Provider::Tvmaze, "2"), ScrapeOptions::default(), Files::Write);
     fixture.world.wait_for_title("2");
 
-    fixture.finish(fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default()));
+    fixture.finish(fixture.app.start_scrape(
+        library,
+        vec![ItemRef::Show(show)],
+        ScrapeOptions::default(),
+        Files::Write,
+    ));
     assert_eq!(wait(fixture.app.episodes(show)).unwrap()[0].title, "Secrets");
     fixture.world.let_go();
     wait(pick).unwrap();
@@ -87,10 +93,10 @@ fn a_late_question_does_not_mark_a_picked_movie() {
     fixture.world.add_movie(movie("111", "Heat", 1986));
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
     fixture.world.hold_title("Heat");
-    let job = fixture.app.start_scrape(library, vec![item], ScrapeOptions::default());
+    let job = fixture.app.start_scrape(library, vec![item], ScrapeOptions::default(), Files::Write);
     fixture.world.wait_for_title("Heat");
 
-    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default(), Files::Write)).unwrap();
     fixture.world.let_go();
 
     fixture.finish(job);
@@ -110,15 +116,15 @@ fn edits_of_a_movie_survive_a_job_and_a_pick() {
         let options = ScrapeOptions::default();
         let (mut job, mut pick) = (None, None);
         if is_pick {
-            pick = Some(fixture.app.apply_match(item, id(Provider::Tmdb, "949"), options));
+            pick = Some(fixture.app.apply_match(item, id(Provider::Tmdb, "949"), options, Files::Write));
         } else {
-            job = Some(fixture.app.start_scrape(library, vec![item], options));
+            job = Some(fixture.app.start_scrape(library, vec![item], options, Files::Write));
         }
         fixture.world.wait_for_title("949");
 
         let mut after = before.clone();
         after.metadata.plot = Some("Mine".to_owned());
-        wait(fixture.app.save_movie(before, after)).unwrap();
+        wait(fixture.app.save_movie(before, after, Files::Write)).unwrap();
         fixture.world.let_go();
         pick.map(|pick| wait(pick).unwrap());
         job.map(|job| fixture.finish(job));
@@ -141,19 +147,23 @@ fn a_picked_show_wins_and_edits_of_episodes_survive() {
         fixture.world.add_tvmaze_show(show(id(Provider::Tvmaze, "2"), "Dark Matter", 2015, &[(1, 1, "Pilot")]));
         let show = wait(fixture.app.shows(Some(library))).unwrap()[0].id;
         fixture.world.hold_title("1");
-        let job = fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default());
+        let job = fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default(), Files::Write);
         fixture.world.wait_for_title("1");
 
         if is_corrected {
-            let pick =
-                fixture.app.apply_match(ItemRef::Show(show), id(Provider::Tvmaze, "2"), ScrapeOptions::default());
+            let pick = fixture.app.apply_match(
+                ItemRef::Show(show),
+                id(Provider::Tvmaze, "2"),
+                ScrapeOptions::default(),
+                Files::Write,
+            );
             wait(pick).unwrap();
         } else {
             let row = wait(fixture.app.episodes(show)).unwrap()[0].id;
             let before = wait(fixture.app.episode(row)).unwrap().unwrap();
             let mut after = before.clone();
             after.metadata.title = "Mine".to_owned();
-            wait(fixture.app.save_episode(before, after)).unwrap();
+            wait(fixture.app.save_episode(before, after, Files::Write)).unwrap();
         }
         fixture.world.let_go();
         fixture.finish(job);
@@ -183,11 +193,12 @@ fn edits_of_a_set_survive() {
     });
     let before = wait(fixture.app.movie_sets()).unwrap().remove(0);
     fixture.world.hold_title("8091");
-    let job = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(before.id)], ScrapeOptions::default());
+    let job =
+        fixture.app.start_scrape(library, vec![ItemRef::MovieSet(before.id)], ScrapeOptions::default(), Files::Write);
     fixture.world.wait_for_title("8091");
 
     let after = MovieSet { name: "Mine".to_owned(), plot: Some("Mine too".to_owned()), ..before.clone() };
-    wait(fixture.app.save_movie_set(before, after)).unwrap();
+    wait(fixture.app.save_movie_set(before, after, Files::Write)).unwrap();
     fixture.world.let_go();
     fixture.finish(job);
 
@@ -202,14 +213,14 @@ fn undoing_a_match_keeps_later_edits() {
     fixture.world.add_movie(movie("111", "Heat Wave", 1986));
     scrape(&fixture, library, "Heat");
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
-    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default(), Files::Write)).unwrap();
     let before = fixture.movie(library, "Heat Wave");
     let mut after = before.clone();
     after.metadata.tagline = Some("Mine".to_owned());
     after.locked.fields.insert(mm_domain::locks::LockableField::Tagline);
-    wait(fixture.app.save_movie(before, after)).unwrap();
+    wait(fixture.app.save_movie(before, after, Files::Write)).unwrap();
 
-    wait(fixture.app.undo_match(item)).unwrap();
+    wait(fixture.app.undo_match(item, Files::Write)).unwrap();
 
     let movie = fixture.movie(library, "Heat");
     assert_eq!((movie.metadata.year, movie.metadata.tagline.as_deref()), (Some(1995), Some("Mine")));
@@ -227,15 +238,15 @@ fn undoing_the_match_of_a_show_keeps_later_edits_of_its_episodes() {
     let one = show(id(Provider::Tvmaze, "1"), "Dark", 2017, &[(1, 1, "Secrets"), (1, 2, "Lies")]);
     fixture.world.add_tvmaze_show(one);
     let show = ItemRef::Show(wait(fixture.app.shows(Some(library))).unwrap()[0].id);
-    wait(fixture.app.apply_match(show, id(Provider::Tvmaze, "1"), ScrapeOptions::default())).unwrap();
+    wait(fixture.app.apply_match(show, id(Provider::Tvmaze, "1"), ScrapeOptions::default(), Files::Write)).unwrap();
     let ItemRef::Show(show_id) = show else { panic!() };
     let row = wait(fixture.app.episodes(show_id)).unwrap()[0].id;
     let before = wait(fixture.app.episode(row)).unwrap().unwrap();
     let mut after = before.clone();
     after.metadata.plot = Some("Mine".to_owned());
-    wait(fixture.app.save_episode(before, after)).unwrap();
+    wait(fixture.app.save_episode(before, after, Files::Write)).unwrap();
 
-    wait(fixture.app.undo_match(show)).unwrap();
+    wait(fixture.app.undo_match(show, Files::Write)).unwrap();
 
     let episode = wait(fixture.app.episode(row)).unwrap().unwrap();
     assert_eq!((episode.metadata.title.as_str(), episode.metadata.plot.as_deref()), ("", Some("Mine")));

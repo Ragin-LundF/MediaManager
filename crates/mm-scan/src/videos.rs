@@ -131,6 +131,8 @@ fn is_version_of(folder: &Folder, own_name: &ParsedName, file_name: &str) -> boo
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(" - ") || rest.trim_start().starts_with(['[', '{']))
 }
 
+/// What the name says about a version: its label, or else the edition or the resolution.
+#[must_use]
 pub fn version_label(parsed: &ParsedName) -> Option<String> {
     let edition = || parsed.edition.as_ref().map(|edition| edition.as_str().to_owned());
     let resolution = || {

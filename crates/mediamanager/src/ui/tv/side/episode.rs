@@ -75,7 +75,16 @@ impl ShowPage {
 
         let watch = Act::watch(!self.seasons.blocks[block].is_watched);
         let is_locked = episode.is_some_and(|episode| episode.locked.all);
-        let acts = vec![watch, Act::Nfo, Act::Rename, Act::Artwork, Act::lock(!is_locked), Act::Trash];
+        let acts = vec![
+            watch,
+            Act::Numbers,
+            Act::Nfo,
+            Act::Rename,
+            Act::Artwork,
+            Act::Subtitle,
+            Act::lock(!is_locked),
+            Act::Trash,
+        ];
         let play = PushButton::new("play", t("movie.play"))
             .quiet()
             .with_icon("play")

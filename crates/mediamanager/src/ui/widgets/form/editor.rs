@@ -66,8 +66,9 @@ impl Editor {
                     Some(Value::List(entries)) => entries.clone(),
                     _ => Vec::new(),
                 };
-                let (label, suggestions, reveal) = (field.label, field.suggestions.clone(), reveal.clone());
-                let list = cx.new(|cx| ListEditor::new(label, entries, suggestions, reveal, window, cx));
+                let (suggestions, reveal) = (field.suggestions.clone(), reveal.clone());
+                let (label, at_once) = (field.label, field.offers_at_once);
+                let list = cx.new(|cx| ListEditor::new(label, entries, suggestions, at_once, reveal, window, cx));
                 let changes = cx.subscribe(&list, move |form, _, _: &Changed, cx| form.changed(index, cx));
                 (Self::List(list), Some(changes))
             }

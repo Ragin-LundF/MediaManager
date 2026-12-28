@@ -3,6 +3,7 @@
 //! `lib/movies?theme=videothek&mode=dark&lang=de&layout=shelf&gap=poster`, see [`link::Link`].
 
 mod art;
+pub mod confirm;
 pub mod link;
 pub mod movie;
 pub mod rename;
@@ -114,6 +115,7 @@ fn libraries(german: bool) -> Vec<Library> {
         metadata_language: "de".to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     };
     vec![
         library(MOVIES, ["Movies", "Filme"], LibraryKind::Movies, "red", "film", "/Volumes/Archive/Movies"),

@@ -77,7 +77,7 @@ fn the_label_leaves_only_sets_that_lack_a_movie(cx: &mut TestAppContext) {
 }
 
 /// Outside of [`wait`]: whatever arrives while this blocks needs the app for itself.
-fn wait_for_answer<T>(
+pub fn wait_for_answer<T>(
     cx: &mut VisualTestContext,
     ask: impl Fn(&mm_app::App) -> mm_app::Reply<T>,
     is_right: impl Fn(T) -> bool,
@@ -110,7 +110,8 @@ fn missing_movies_are_holes_and_the_others_still_move(cx: &mut TestAppContext) {
         files: Vec::new(),
     };
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
-    let set = cx.foreground_executor.block_test(app.save_movie_set(set.clone(), set)).unwrap().item.id;
+    let set =
+        cx.foreground_executor.block_test(app.save_movie_set(set.clone(), set, mm_app::Files::Write)).unwrap().item.id;
 
     go(&workspace, Route::Sets(library), cx);
     wait_for("PushButton look-up", cx);

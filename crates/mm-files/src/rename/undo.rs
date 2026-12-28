@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mm_domain::ids::RootId;
-use mm_domain::rename::{JournaledOperation, RenameOperation};
+use mm_domain::rename::{DETOUR_PREFIX, JournaledOperation, RenameOperation};
 
+use super::detours::first_uncertain;
 use super::execute::open_roots;
 use super::paths::{UnsafePaths, path_key, prefixes};
 use super::{ItemOutcome, ItemState, PathFailure, RenameObserver, items, step};
@@ -25,12 +26,7 @@ pub fn undo_rename(
     cancel: &AtomicBool,
 ) {
     let roots = open_roots(roots);
-    // Marks get lost from the end only: without one before the last known one, an operation did not run.
-    let first_uncertain = match operations.iter().rposition(|operation| operation.done) {
-        _ if !was_interrupted => operations.len(),
-        Some(last) => last + 1,
-        None => 0,
-    };
+    let first_uncertain = if was_interrupted { first_uncertain(operations) } else { operations.len() };
     let mut unsafe_paths = UnsafePaths::default();
     let mut end = operations.len();
     for item in items(operations).rev() {
@@ -97,6 +93,11 @@ impl TakeBack<'_> {
                         tracing::warn!(%error, "an undone operation could not be noted");
                     }
                 }
+                Err(PathFailure { error: FileError::Missing, path }) => {
+                    if let Err(error) = self.observer.missing(step.operation.id) {
+                        failures.push(PathFailure::new(&path, FileError::Journal(error)));
+                    }
+                }
                 Err(failure) => {
                     self.unsafe_paths.add(std::slice::from_ref(step.operation));
                     failures.push(failure);
@@ -122,6 +123,11 @@ impl TakeBack<'_> {
                 Err(FileError::NotFound) => Ok(false),
                 Err(error) => Err(PathFailure::new(path, error)),
             },
+            // Only the user can put it back, and then there is nothing left to say about it.
+            RenameOperation::Trash { path, size, .. } => {
+                let there = step::look_up(self.root, path).map_err(|error| PathFailure::new(path, error))?;
+                Ok(step.is_certain && there.is_some_and(|file| file.len() == *size))
+            }
             RenameOperation::Move { from, to } => {
                 self.move_back(step, from, to).map_err(|error| PathFailure::new(to, error))
             }
@@ -134,8 +140,15 @@ impl TakeBack<'_> {
         }
         let new = step::look_up(self.root, to)?;
         let old = step::look_up(self.root, from)?;
+        if !step.is_certain
+            && new.is_some()
+            && old.is_none()
+            && is_still_taken(self.root, self.run, step.operation, to)?
+        {
+            return Ok(false);
+        }
         if !step.is_certain && new.is_some() && old.is_none() && self.is_unclear(step.operation, from, to) {
-            return Err(FileError::Unclear);
+            return if self.observer.is_known(to) { Ok(false) } else { Err(FileError::Unclear) };
         }
         match (new, old) {
             (Some(new), old) if old.is_none() || step::is_same_entry(from, to, &new, old.as_ref()) => {
@@ -144,11 +157,20 @@ impl TakeBack<'_> {
                 Ok(true)
             }
             (None, Some(_)) => Ok(step.is_certain),
-            (None, None) if step.is_certain => {
-                if self.is_further_back(step.operation, from)? {
-                    Ok(true)
-                } else {
+            // A file under a hidden name must not be forgotten, also when no mark tells that it got there.
+            (None, None) if step.is_certain || step.operation.operation.is_detour() => {
+                if self.is_trashed_later(step.operation, to) {
+                    Ok(false)
+                } else if self.is_further_back(step.operation, from)? {
+                    Ok(step.is_certain)
+                } else if self.run.is_empty() {
+                    // An item that failed is taken back at once: nobody else had the time to take the file.
                     Err(FileError::NotFound)
+                } else if is_hidden(from) {
+                    // The step before knows the old name.
+                    Ok(false)
+                } else {
+                    Err(FileError::Missing)
                 }
             }
             (Some(_), Some(_)) if step.is_certain => {
@@ -188,6 +210,23 @@ impl TakeBack<'_> {
         is_source_made && is_target_vacated
     }
 
+    /// Whether the run moved the file at `to` to the Trash in the end: it is missed at none of its names.
+    fn is_trashed_later(&self, operation: &JournaledOperation, to: &Path) -> bool {
+        let later = self.run.iter().skip_while(|later| later.id != operation.id).skip(1);
+        let mut now = to.to_owned();
+        for later in later.filter(|later| later.done && later.root_id == operation.root_id) {
+            match &later.operation {
+                RenameOperation::Trash { path, .. } if path_key(path) == path_key(&now) => return true,
+                RenameOperation::Move { from, to } if is_at_or_below(&path_key(&now), from) => {
+                    let rest = now.components().skip(from.components().count());
+                    now = to.components().chain(rest).collect();
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Whether an earlier undo, cut off before that was noted, already took back the moves that led to `from` too.
     fn is_further_back(&self, operation: &JournaledOperation, from: &Path) -> Result<bool, FileError> {
         let mut path = from.to_owned();
@@ -217,7 +256,32 @@ impl TakeBack<'_> {
     }
 }
 
-fn is_at_or_below(key: &str, folder: &Path) -> bool {
+fn is_hidden(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(DETOUR_PREFIX))
+}
+
+/// Whether what is at `to` is no file of this move, but one that an earlier move without a mark had to take away first:
+/// it is not at its next name.
+pub(super) fn is_still_taken(
+    root: &LibraryRoot,
+    run: &[JournaledOperation],
+    operation: &JournaledOperation,
+    to: &Path,
+) -> Result<bool, FileError> {
+    let key = path_key(to);
+    let earlier = run.iter().take_while(|earlier| earlier.id != operation.id);
+    for earlier in earlier.filter(|earlier| !earlier.done && earlier.root_id == operation.root_id) {
+        if let RenameOperation::Move { from, to: next } = &earlier.operation
+            && is_at_or_below(&key, from)
+            && step::look_up(root, next)?.is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn is_at_or_below(key: &str, folder: &Path) -> bool {
     let folder = path_key(folder);
     prefixes(key).any(|prefix| prefix == folder)
 }

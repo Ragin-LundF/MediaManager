@@ -20,6 +20,7 @@ pub struct ListEditor {
     label: &'static str,
     entries: Vec<String>,
     suggestions: Vec<String>,
+    offers_at_once: bool,
     input: Entity<InputState>,
     reveal: Reveal,
     _subscription: Subscription,
@@ -34,11 +35,13 @@ impl ListEditor {
         label: &'static str,
         entries: Vec<String>,
         suggestions: Vec<String>,
+        offers_at_once: bool,
         reveal: Reveal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("form.add")));
+        let placeholder = if offers_at_once { t("form.choose") } else { t("form.add") };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe_in(&input, window, |list, input, event, window, cx| match event {
             InputEvent::Change => {
                 if input.read(cx).value().contains([',', ';']) {
@@ -50,7 +53,7 @@ impl ListEditor {
             InputEvent::PressEnter { .. } | InputEvent::Blur => list.take_text(window, cx),
             InputEvent::Focus => {}
         });
-        Self { label, entries, suggestions, input, reveal, _subscription: subscription }
+        Self { label, entries, suggestions, offers_at_once, input, reveal, _subscription: subscription }
     }
 
     /// The entries, and what is typed but not added yet.
@@ -84,7 +87,7 @@ impl ListEditor {
 
     fn matching(&self, cx: &gpui_kit::App) -> Vec<String> {
         let text = fold(self.input.read(cx).value().trim());
-        if text.is_empty() {
+        if text.is_empty() && !self.offers_at_once {
             return Vec::new();
         }
         let fits = |known: &&String| fold(known).contains(&text) && !self.entries.contains(known);

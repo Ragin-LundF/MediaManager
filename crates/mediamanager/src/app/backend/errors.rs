@@ -1,7 +1,8 @@
 //! Words for what went wrong: what happened, then what to do.
 
-use mm_app::Error;
+use mm_app::{Error, NumberedTitle};
 use mm_domain::jobs::ErrorCode;
+use mm_domain::tv::EpisodeNumber;
 
 use crate::app::i18n::{t, tr};
 
@@ -14,7 +15,11 @@ pub fn error_text(error: &Error) -> String {
         }
         Error::NotFound => t("error.gone").to_owned(),
         Error::NewerDatabase => t("error.newer_database").to_owned(),
+        Error::InUse => t("error.in_use").to_owned(),
+        Error::UnusableBackup => t("error.unusable_backup").to_owned(),
         Error::DataFolder(_) => t("error.data_folder").to_owned(),
+        Error::ForeignFolder => t("error.foreign_folder").to_owned(),
+        Error::UnconfirmedServer => t("error.unconfirmed_server").to_owned(),
         Error::Keychain => t("error.keychain").to_owned(),
         Error::Database(_) => t("error.database").to_owned(),
         Error::Provider(error) => code_text(error.code()).to_owned(),
@@ -22,8 +27,17 @@ pub fn error_text(error: &Error) -> String {
         Error::Template(_) => t("error.template").to_owned(),
         Error::NoTitle => t("error.no_title").to_owned(),
         Error::Locked => t("error.locked").to_owned(),
+        Error::EpisodeLocked(NumberedTitle { number, title }) => {
+            let number = number.map(|EpisodeNumber { season, episode }| format!("S{season:02}E{episode:02} "));
+            tr("error.episode_locked", &[("episode", &format!("{}{title}", number.unwrap_or_default()))])
+        }
+        Error::NumberTaken(EpisodeNumber { season, episode }) => {
+            tr("error.number_taken", &[("number", &format!("S{season:02}E{episode:02}"))])
+        }
         Error::NoMatch => t("error.not_matched").to_owned(),
         Error::UnusedArtwork => t("error.unused_artwork").to_owned(),
+        Error::OtherSync => t("error.other_sync").to_owned(),
+        Error::FilesChanged => t("error.files_changed").to_owned(),
         Error::Internal => t("error.internal").to_owned(),
     }
 }
@@ -37,13 +51,30 @@ pub fn code_text(code: ErrorCode) -> &'static str {
         ErrorCode::Changed => t("error.changed"),
         ErrorCode::ChangedMeanwhile => t("error.changed_meanwhile"),
         ErrorCode::OthersLeft => t("error.others_left"),
+        ErrorCode::Unclear => t("error.unclear"),
+        ErrorCode::NotTrashed => t("error.not_trashed"),
+        ErrorCode::InTrash => t("error.in_trash"),
+        ErrorCode::Missing => t("error.missing"),
         ErrorCode::InvalidPath => t("error.invalid_path"),
+        ErrorCode::OtherFolder => t("merge.other_folder"),
         ErrorCode::InvalidData => t("error.invalid_data"),
+        ErrorCode::UnconfirmedServer => t("error.unconfirmed_server"),
         ErrorCode::ToolMissing => t("error.tool_missing"),
+        ErrorCode::YtDlpMissing => t("error.ytdlp_missing"),
+        ErrorCode::TrailerFailed => t("error.trailer_failed"),
+        ErrorCode::NoTrailer => t("error.no_trailer"),
+        ErrorCode::NoSubtitle => t("error.no_subtitle"),
+        ErrorCode::NotProbed => t("error.not_probed"),
+        ErrorCode::QuotaUsed => t("error.quota_used"),
         ErrorCode::Network => t("error.network"),
         ErrorCode::RateLimited => t("error.rate_limited"),
         ErrorCode::Unauthorized => t("error.unauthorized"),
+        ErrorCode::AccountLimit => t("error.account_limit"),
+        ErrorCode::UnknownFolders => t("error.unknown_folders"),
         ErrorCode::NoMatch => t("error.no_match"),
+        ErrorCode::CommandFailed => t("error.command_failed"),
+        ErrorCode::TimedOut => t("error.timed_out"),
+        ErrorCode::LooksLikeOption => t("error.looks_like_option"),
         ErrorCode::Internal => t("error.internal"),
     }
 }

@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mm_domain::ids::{ItemRef, MovieId, RenameOperationId, RootId};
-use mm_domain::rename::{JournaledOperation, RenameOperation};
+use mm_domain::rename::{JournaledOperation, RenameOperation, missing_files};
 use mm_files::{
-    FileError, ItemOutcome, ItemState, JournalError, PathFailure, RenameObserver, execute_rename, undo_rename,
+    FileError, ItemOutcome, ItemState, JournalError, PathFailure, RenameObserver, execute_rename, settle_detours,
+    undo_rename,
 };
 use tempfile::TempDir;
 
@@ -49,6 +50,11 @@ impl RenameObserver for Journal {
             *left -= 1;
         }
         self.operations.iter_mut().find(|known| known.id == operation).unwrap().done = is_done;
+        Ok(())
+    }
+
+    fn missing(&mut self, operation: RenameOperationId) -> Result<(), JournalError> {
+        self.operations.iter_mut().find(|known| known.id == operation).unwrap().missing = true;
         Ok(())
     }
 
@@ -103,6 +109,7 @@ impl Library {
                     root_id: ROOT,
                     operation: operation.clone(),
                     done: false,
+                    missing: false,
                 });
             }
         }
@@ -361,8 +368,9 @@ fn undo_reports_what_it_cannot_restore_and_never_overwrites() {
 
     assert_eq!(library.states(), [ItemState::Partial]);
     let failures = &library.journal.outcomes[0].failures;
-    assert!(matches!(failures[0].error, FileError::NotFound));
-    assert!(matches!(failures[1].error, FileError::TargetExists));
+    assert!(matches!(&failures[..], [PathFailure { error: FileError::TargetExists, .. }]), "{failures:?}");
+    let missing = missing_files(&library.journal.operations).concat();
+    assert_eq!(missing, ["dl/alien.srt", "Alien (1979)/Alien.srt"].map(Path::new));
     assert_eq!(library.files()["dl/alien.mkv"], "new download");
     assert_eq!(library.files()["Alien (1979)/Alien.mkv"], "dl/alien.mkv");
 }
@@ -429,6 +437,7 @@ fn run_partly(library: &mut Library, count: usize, marks: usize) {
                 fs::rename(library.temp.path().join(from), library.temp.path().join(to)).unwrap();
             }
             RenameOperation::RemoveEmptyFolder { path } => fs::remove_dir(library.temp.path().join(path)).unwrap(),
+            RenameOperation::Trash { path, .. } => fs::remove_file(library.temp.path().join(path)).unwrap(),
         }
         library.journal.operations[index].done = index < marks;
     }
@@ -500,4 +509,155 @@ fn a_file_that_only_looks_renamed_is_left_alone() {
 
     assert!(library.path("b.mkv").exists());
     assert!(Path::new(&library.path("c.mkv")).exists());
+}
+
+/// Leaves the run at that, and gives the files as the library knows them from the marks.
+fn keep(library: &mut Library, known: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, FileError> {
+    let mut rows = known.clone();
+    let mut follow = |operation: &RenameOperation, is_done: bool| {
+        let RenameOperation::Move { from, to } = operation else { return };
+        let (from, to) = if is_done { (from, to) } else { (to, from) };
+        let (from, to) = (from.to_str().unwrap(), to.to_str().unwrap());
+        let is_at = |path: &str, place: &str| path == place || path.starts_with(&format!("{place}/"));
+        rows.retain(|path, _| !is_at(path, to) || is_at(path, from));
+        let rename = |path: String| if is_at(&path, from) { format!("{to}{}", &path[from.len()..]) } else { path };
+        rows = std::mem::take(&mut rows).into_iter().map(|(path, content)| (rename(path), content)).collect();
+    };
+    library.journal.operations.iter().filter(|known| known.done).for_each(|known| follow(&known.operation, true));
+    let (operations, roots) = (library.journal.operations.clone(), library.roots());
+    let journal = &mut library.journal.operations;
+    settle_detours(&operations, &roots, &mut |id, is_done| {
+        let operation = journal.iter_mut().find(|known| known.id == id).unwrap();
+        if operation.done != is_done {
+            follow(&operation.operation, is_done);
+        }
+        operation.done = is_done;
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+fn only_files(library: &Library) -> BTreeMap<String, String> {
+    library.files().into_iter().filter(|(path, _)| !path.ends_with('/')).collect()
+}
+
+#[test]
+fn a_kept_run_hides_no_file_and_the_library_loses_none() {
+    let mut plans = crashes();
+    plans.push(Crash {
+        files: &["1.mkv", "2.mkv", "a.mkv", "b.mkv"],
+        items: vec![vec![mv("2.mkv", "3.mkv"), mv("1.mkv", "2.mkv")], swap()],
+    });
+    plans.push(Crash {
+        files: &["1.mkv", "2.mkv", "a.mkv", "b.mkv"],
+        items: vec![vec![mv("2.mkv", "3.mkv")], vec![mv("1.mkv", "2.mkv")], swap()],
+    });
+    plans.push(Crash {
+        files: &["a.mkv", "b.mkv"],
+        items: vec![vec![
+            mv("a.mkv", ".mm-rename-1"),
+            mv("b.mkv", "a.mkv"),
+            create("New"),
+            mv(".mm-rename-1", "New/b.mkv"),
+        ]],
+    });
+    for Crash { files, items } in plans {
+        let items: Vec<&[RenameOperation]> = items.iter().map(Vec::as_slice).collect();
+        let total: usize = items.iter().map(|item| item.len()).sum();
+        for count in 0..=total {
+            for marks in 0..=count {
+                let mut library = Library::new(files, &items);
+                let before = only_files(&library);
+                run_partly(&mut library, count, marks);
+                let context = format!("{files:?}: {count} done, {marks} marks");
+
+                let rows = keep(&mut library, &before).unwrap_or_else(|error| panic!("{context}: {error}"));
+
+                let kept = only_files(&library);
+                assert!(!kept.keys().any(|path| path.contains(".mm-rename-")), "{context}: {kept:?}");
+                // A finished circle at the end without any marks looks like one that never ran.
+                let is_circle = items[items.len() - 1].len() == 3 && files.contains(&"a.mkv") && count == total;
+                if is_circle && marks <= total - 3 {
+                    assert_eq!(rows.len(), before.len(), "{context}");
+                } else {
+                    // A lost change of case alone does not show either; the next scan sees it.
+                    let folded = |files: BTreeMap<String, String>| -> BTreeMap<String, String> {
+                        files.into_iter().map(|(path, content)| (path.to_lowercase(), content)).collect()
+                    };
+                    assert_eq!(folded(rows), folded(kept), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hidden_file_whose_new_folder_was_never_made_goes_back() {
+    let steps = [mv("a.mkv", ".mm-rename-1"), create("a.mkv"), mv(".mm-rename-1", "a.mkv/a.mkv")];
+    let mut library = Library::new(&["a.mkv"], &[&steps]);
+    let before = library.files();
+    run_partly(&mut library, 1, 1);
+    keep(&mut library, &before).unwrap();
+    assert_eq!(library.files(), before);
+    assert!(library.journal.operations.iter().all(|operation| !operation.done));
+}
+
+#[test]
+fn a_file_that_may_be_hidden_on_an_offline_drive_is_not_given_up() {
+    for (count, marks) in [(1, 1), (1, 0), (2, 1)] {
+        let mut library = Library::new(&["a.mkv", "b.mkv"], &[&swap()]);
+        run_partly(&mut library, count, marks);
+        let offline = HashMap::from([(ROOT, library.path("offline"))]);
+        let result = settle_detours(&library.journal.operations, &offline, &mut |_, _| Ok(()));
+        assert!(matches!(result, Err(FileError::NotFound)), "{count} done, {marks} marks: {result:?}");
+    }
+    let mut library = Library::new(&["a.mkv", "b.mkv"], &[&swap()]);
+    run_partly(&mut library, 3, 3);
+    let offline = HashMap::from([(ROOT, library.path("offline"))]);
+    settle_detours(&library.journal.operations, &offline, &mut |_, _| Ok(())).unwrap();
+}
+
+#[test]
+fn a_file_that_is_at_none_of_its_names_is_named_and_the_rest_goes_on() {
+    // The hidden one is gone, with and without its mark; then the renamed one after a run that ended well.
+    for (count, marks) in [(1, 0), (1, 1), (3, 3)] {
+        let mut library = Library::new(&["a.mkv", "b.mkv", "c.mkv"], &[&swap(), &[mv("c.mkv", "d.mkv")]]);
+        run_partly(&mut library, count, marks);
+        let gone = if count == 1 { ".mm-rename-1" } else { "b.mkv" };
+        fs::remove_file(library.path(gone)).unwrap();
+        if count == 1 {
+            let roots = library.roots();
+            let missing = settle_detours(&library.journal.operations, &roots, &mut |_, _| Ok(())).unwrap();
+            assert_eq!(missing, [RenameOperationId(1)], "{marks} marks");
+        } else {
+            fs::rename(library.path("c.mkv"), library.path("d.mkv")).unwrap();
+            library.journal.operations[3].done = true;
+        }
+
+        library.undo(count == 1);
+
+        assert!(library.journal.outcomes.iter().all(|outcome| outcome.failures.is_empty()), "{marks} marks");
+        let names: Vec<_> = missing_files(&library.journal.operations).concat();
+        assert_eq!(names, ["a.mkv", "b.mkv", ".mm-rename-1"].map(Path::new), "{marks} marks");
+        let left = BTreeMap::from(["b.mkv", "c.mkv"].map(|name| (name.to_owned(), name.to_owned())));
+        assert_eq!(library.files(), left, "{marks} marks");
+    }
+}
+
+#[test]
+fn an_undo_after_keep_leaves_no_new_folder() {
+    let plain = vec![create("New"), create("New/Sub"), mv("a.mkv", "New/Sub/a.mkv")];
+    let detour = vec![mv("a.mkv", ".mm-rename-1"), create("New"), mv(".mm-rename-1", "New/a.mkv")];
+    for (steps, counts) in [(plain, 3..=3), (detour, 1..=3)] {
+        for count in counts {
+            for marks in 0..=count {
+                let mut library = Library::new(&["a.mkv"], &[&steps]);
+                let before = library.files();
+                run_partly(&mut library, count, marks);
+                keep(&mut library, &before).unwrap();
+                library.undo(true);
+                assert_eq!(library.files(), before, "{steps:?}: {count} done, {marks} marks");
+            }
+        }
+    }
 }

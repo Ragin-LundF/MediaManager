@@ -7,19 +7,7 @@ use crate::{Error, Result, Store};
 impl Store {
     /// Forgets items with everything below them. Nothing on disk changes.
     pub fn remove_items(&self, items: &[ItemRef]) -> Result<()> {
-        self.write(|tx| {
-            for item in items {
-                let (sql, id) = match *item {
-                    ItemRef::Movie(id) => ("DELETE FROM movies WHERE id = ?1", id.0),
-                    ItemRef::MovieSet(id) => ("DELETE FROM movie_sets WHERE id = ?1", id.0),
-                    ItemRef::Show(id) => ("DELETE FROM shows WHERE id = ?1", id.0),
-                    ItemRef::Season(id) => ("DELETE FROM seasons WHERE id = ?1", id.0),
-                    ItemRef::Episode(id) => ("DELETE FROM episodes WHERE id = ?1", id.0),
-                };
-                tx.prepare_cached(sql)?.execute([id])?;
-            }
-            Ok(())
-        })
+        self.write(|tx| remove(tx, items))
     }
 
     /// Keeps movies and shows out of the way without forgetting them, or shows them again. Other items stay as they are.
@@ -48,9 +36,23 @@ impl Store {
     }
 }
 
+pub fn remove(tx: &rusqlite::Connection, items: &[ItemRef]) -> Result<()> {
+    for item in items {
+        let (sql, id) = match *item {
+            ItemRef::Movie(id) => ("DELETE FROM movies WHERE id = ?1", id.0),
+            ItemRef::MovieSet(id) => ("DELETE FROM movie_sets WHERE id = ?1", id.0),
+            ItemRef::Show(id) => ("DELETE FROM shows WHERE id = ?1", id.0),
+            ItemRef::Season(id) => ("DELETE FROM seasons WHERE id = ?1", id.0),
+            ItemRef::Episode(id) => ("DELETE FROM episodes WHERE id = ?1", id.0),
+        };
+        tx.prepare_cached(sql)?.execute([id])?;
+    }
+    Ok(())
+}
+
 /// The id to bind for an upsert: NULL lets the database assign one. An existing id must still be there, or saving
 /// would bring back a deleted item.
-pub fn upsert_id(tx: &rusqlite::Transaction<'_>, table: &str, id: i64, item: ItemRef) -> Result<Option<i64>> {
+pub fn upsert_id(tx: &rusqlite::Connection, table: &str, id: i64, item: ItemRef) -> Result<Option<i64>> {
     if id == 0 {
         return Ok(None);
     }

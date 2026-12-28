@@ -44,6 +44,7 @@ impl TvMaze {
             auth: Auth::None,
             rate: RATE,
             first_backoff: Duration::from_secs(2),
+            limit_text: None,
         };
         Self { http: Arc::new(HttpClient::new(config)) }
     }

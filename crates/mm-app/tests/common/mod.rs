@@ -1,6 +1,8 @@
-//! An app on temp folders, without keychain and `ffprobe`.
+//! An app on temp folders, without keychain, `ffprobe` and `yt-dlp`.
 #![allow(dead_code, clippy::unwrap_used, reason = "every test file uses its own part, and helpers may panic too")]
 
+#[path = "../../../mm-providers/src/test_server.rs"]
+pub mod test_server;
 pub mod world;
 
 use std::collections::HashMap;
@@ -10,14 +12,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use mm_app::{App, AppEvent, KeychainError, Reply, Result, ScrapeOptions, SecretStore};
+use mm_app::{App, AppEvent, Files, KeychainError, Reply, Result, ScrapeOptions, SecretStore};
+use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
+use mm_domain::metadata::Provider;
+use mm_domain::movies::MovieSet;
 use mm_domain::rows::MovieRow;
+use mm_domain::scraped::ScrapedMovieSet;
 use mm_store::Store;
 use tempfile::TempDir;
-use world::World;
+use world::{World, id, in_set, movie, picture};
 
 #[derive(Clone, Default)]
 pub struct Secrets(pub Arc<Mutex<HashMap<String, String>>>);
@@ -51,10 +57,13 @@ pub fn fixture() -> Fixture {
     let secrets = Secrets::default();
     let world = World::default();
     let data = folder.path().join("data");
-    let (app, events) = App::open_with(&data, Box::new(secrets.clone()), Box::new(world.clone())).unwrap();
+    let (app, events) =
+        App::open_with(&data, &folder.path().join("config"), Box::new(secrets.clone()), Box::new(world.clone()))
+            .unwrap();
     let fixture = Fixture { app, events, secrets, world, folder };
     let mut settings = wait(fixture.app.settings()).unwrap();
     settings.scan.ffprobe_path = Some(fixture.folder.path().join("no-ffprobe"));
+    settings.trailers.ytdlp_path = Some(fixture.folder.path().join("no-yt-dlp"));
     wait(fixture.app.save_settings(settings)).unwrap();
     fixture
 }
@@ -74,6 +83,7 @@ pub fn library(name: &str, kind: LibraryKind, roots: &[&Path]) -> Library {
         metadata_language: "de".to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     }
 }
 
@@ -90,7 +100,36 @@ pub fn movies_in(files: &[(&str, &str)]) -> (Fixture, LibraryId) {
 
 pub fn scrape(fixture: &Fixture, library: LibraryId, title: &str) -> Vec<(String, mm_domain::jobs::ErrorCode)> {
     let item = ItemRef::Movie(fixture.movie(library, title).id);
-    fixture.finish(fixture.app.start_scrape(library, vec![item], ScrapeOptions::default()))
+    fixture.finish(fixture.app.start_scrape(library, vec![item], ScrapeOptions::default(), Files::Write))
+}
+
+/// Two movies in the set "Alien Collection", with a folder for the files of sets.
+pub fn with_info_folder(info: &str) -> (Fixture, LibraryId, MovieSet) {
+    let fixture = fixture().with_key();
+    fixture.write("Movies/Alien (1979)/a.mkv", "a");
+    fixture.write("Movies/Aliens (1986)/b.mkv", "bb");
+    std::fs::create_dir_all(fixture.path(info)).unwrap();
+    let mut movies = library("Movies", LibraryKind::Movies, &[&fixture.path("Movies")]);
+    movies.set_info_folder = Some(fixture.path(info));
+    let library = wait(fixture.app.save_library(movies)).unwrap();
+    fixture.scan(library);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    let items = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    fixture.finish(fixture.app.start_scrape(library, items, options, Files::Write));
+    let set = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    (fixture, library, set)
+}
+
+pub fn scraped_set() -> ScrapedMovieSet {
+    ScrapedMovieSet {
+        name: "Alien Collection".to_owned(),
+        plot: Some("In space.".to_owned()),
+        ids: vec![id(Provider::Tmdb, "8091")],
+        artwork: vec![picture(ArtworkKind::Poster, "https://images.test/set.jpg")],
+        movies: Vec::new(),
+    }
 }
 
 impl Fixture {
@@ -105,8 +144,30 @@ impl Fixture {
     }
 
     pub fn with_key(self) -> Self {
-        self.secrets.0.lock().unwrap().insert("api-key-tmdb".to_owned(), "secret".to_owned());
+        self.add_key("tmdb");
         self
+    }
+
+    pub fn add_key(&self, provider: &str) {
+        self.secrets.0.lock().unwrap().insert(format!("api-key-{provider}"), "secret".to_owned());
+    }
+
+    pub fn change_settings(&self, change: impl FnOnce(&mut mm_domain::settings::ScrapeSettings)) {
+        let mut settings = wait(self.app.settings()).unwrap();
+        change(&mut settings.scrape);
+        wait(self.app.save_settings(settings)).unwrap();
+    }
+
+    pub fn change_all_settings(&self, change: impl FnOnce(&mut mm_domain::settings::Settings)) {
+        let mut settings = wait(self.app.settings()).unwrap();
+        change(&mut settings);
+        wait(self.app.save_settings(settings)).unwrap();
+    }
+
+    pub fn change_profile(&self, change: impl FnOnce(&mut mm_domain::profile::Profile)) {
+        let mut settings = wait(self.app.settings()).unwrap();
+        change(&mut settings.default_profile);
+        wait(self.app.save_settings(settings)).unwrap();
     }
 
     /// Ends the app and starts it again on the same data.
@@ -114,7 +175,9 @@ impl Fixture {
         let Self { app, secrets, world, folder, .. } = self;
         drop(app);
         let data = folder.path().join("data");
-        let (app, events) = App::open_with(&data, Box::new(secrets.clone()), Box::new(world.clone())).unwrap();
+        let (app, events) =
+            App::open_with(&data, &folder.path().join("config"), Box::new(secrets.clone()), Box::new(world.clone()))
+                .unwrap();
         Self { app, events, secrets, world, folder }
     }
 

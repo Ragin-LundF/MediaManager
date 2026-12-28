@@ -1,7 +1,10 @@
 //! Images of items: candidates of the providers, downloads and the user's own files.
 
+mod actors;
 mod fetch;
 mod place;
+
+pub(crate) use place::rehearse;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,36 +15,49 @@ use mm_domain::ids::{ItemRef, JobId, LibraryId, MediaFileId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::ExternalId;
-use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::movies::{Movie, MovieLayout, MovieSet};
+use mm_domain::profile::{MediaServer, Profile};
 use mm_domain::scraped::ScrapedShow;
-use mm_domain::tv::Season;
-use mm_files::{DownloadedImage, ThumbnailSource, ThumbnailWidth};
+use mm_domain::tv::{Episode, Season};
+use mm_files::{DownloadedImage, ImageError, ImageKind, ThumbnailSource, ThumbnailWidth};
 use rayon::prelude::*;
 
 use crate::app::Core;
 use crate::items::{Picked, Scope, label_of, problem, targets, videos};
 use crate::jobs::{Connection, JobContext, Stop};
+use crate::preview::with_files;
 use crate::retry::{self, Task};
-use crate::scrape::{find_episode, is_other_title};
+use crate::scrape::{Sources, find_episode, is_other_title};
 use crate::series::Series;
 use crate::sets::{self, SetFolder};
-use crate::{App, AppEvent, Error, Reply, Result};
+use crate::{App, AppEvent, Error, Files, Reply, Result};
+use actors::{Actor, Place};
 
 const THREADS: usize = 4;
 /// How many images are tried when one cannot be downloaded.
 const TRIES: usize = 3;
 
-/// An image to download.
+/// Images to download.
 #[derive(Debug)]
 pub(crate) struct Order {
     item: ItemRef,
-    kind: ArtworkKind,
-    /// Best first. None at all takes away the image of another title.
-    urls: Vec<String>,
-    /// The match the image is for. Seasons and episodes have that of their show.
+    /// The match the images are for. Seasons and episodes have that of their show.
     ids: Vec<ExternalId>,
-    /// The images of this kind that were there.
-    images: Vec<Image>,
+    what: What,
+}
+
+#[derive(Debug)]
+enum What {
+    Images {
+        kind: ArtworkKind,
+        /// Best first. None at all takes away the images of another title.
+        urls: Vec<String>,
+        /// How many of them are wanted: more than one only of extra backgrounds.
+        count: usize,
+        /// The images of this kind that were there.
+        before: Vec<Image>,
+    },
+    Actors(Vec<Actor>),
 }
 
 type Image = (MediaFileId, u64, Timestamp);
@@ -54,6 +70,19 @@ fn images(files: &[MediaFile], kind: ArtworkKind) -> Vec<Image> {
 }
 
 impl Order {
+    fn kind(&self) -> Option<ArtworkKind> {
+        if let What::Images { kind, .. } = self.what { Some(kind) } else { None }
+    }
+
+    pub fn item(&self) -> ItemRef {
+        self.item
+    }
+
+    /// Whether images of another title go to the trash.
+    pub fn replaces(&self) -> bool {
+        matches!(&self.what, What::Images { before, .. } if !before.is_empty())
+    }
+
     /// Whether the user picked an image, corrected the match or locked the artwork since the order. The caller holds
     /// `Core::change_items`.
     fn is_outdated(&self, core: &Core) -> Result<bool> {
@@ -65,8 +94,8 @@ impl Order {
             }
             ItemRef::MovieSet(id) => {
                 let set = sets::find(store, id)?.ok_or(Error::NotFound)?;
-                if let Some(Ok(place)) = SetFolder::of(store, &set)?
-                    && place::has_unknown_image(&place, self.kind)
+                if let Some((Ok(place), kind)) = SetFolder::of(store, &set)?.zip(self.kind())
+                    && place::has_unknown_image(&place, kind)
                 {
                     return Ok(true);
                 }
@@ -90,7 +119,9 @@ impl Order {
         };
         let is_same_title =
             ids == self.ids || !is_other_title(&self.ids, &ids) && ids.iter().any(|id| self.ids.contains(id));
-        Ok(!is_same_title || locked.contains(LockableField::Artwork) || images(&files, self.kind) != self.images)
+        let has_other_images =
+            matches!(&self.what, What::Images { kind, before, .. } if images(&files, *kind) != *before);
+        Ok(!is_same_title || locked.contains(LockableField::Artwork) || has_other_images)
     }
 }
 
@@ -122,25 +153,30 @@ impl App {
         image.inspect_err(|error| tracing::debug!(%error, "no preview")).ok()
     }
 
-    /// Saves an image under all names the servers of the profile read. The one it replaces goes to the trash. Fails with
+    /// Saves an image under all names the servers of the profile read. The one it replaces goes to the trash; an extra
+    /// background is one more. It gets the size and format the profile wants. Fails with
     /// [`crate::Error::UnusedArtwork`] when no server reads this kind.
-    pub fn set_artwork(&self, item: ItemRef, kind: ArtworkKind, image: ImageChoice) -> Reply<()> {
+    pub fn set_artwork(&self, item: ItemRef, kind: ArtworkKind, image: ImageChoice, files: Files) -> Reply<()> {
         self.run(move |core| {
-            let image = match image {
-                ImageChoice::Url(url) => core.jobs.runtime().block_on(core.services.download(&url))?,
-                ImageChoice::File(path) => DownloadedImage::read(&path)?,
-            };
-            change(core, item, kind, Some(&image))
+            let image = files.answer(|| {
+                let scope = Scope::load(&core.store, place::library_of(core, item)?)?;
+                let image = match image {
+                    ImageChoice::Url(url) => core.jobs.runtime().block_on(core.services.download(&url))?,
+                    ImageChoice::File(path) => DownloadedImage::read(&path)?,
+                };
+                Ok(fitted(scope.profile(), image, false)?)
+            })?;
+            change(core, &files, item, kind, Some(&image))
         })
     }
 
     /// Moves the images of this kind to the trash.
-    pub fn remove_artwork(&self, item: ItemRef, kind: ArtworkKind) -> Reply<()> {
-        self.run(move |core| change(core, item, kind, None))
+    pub fn remove_artwork(&self, item: ItemRef, kind: ArtworkKind, files: Files) -> Reply<()> {
+        self.run(move |core| change(core, &files, item, kind, None))
     }
 
-    /// Downloads the best images for items that lack them: of `kinds`, or of those the profile wants. A show includes
-    /// its seasons and episodes. Items with locked artwork are left alone.
+    /// Downloads the best images for items that lack them: of `kinds`, or of those the profile wants, also of actors. A
+    /// show includes its seasons and episodes. Items with locked artwork are left alone.
     pub fn start_artwork(&self, library: LibraryId, items: Vec<ItemRef>, kinds: Option<Vec<ArtworkKind>>) -> JobId {
         start(&self.core, library, items, kinds, None)
     }
@@ -160,10 +196,10 @@ pub(crate) fn start(
         let core = &shared;
         let scope = Scope::load(&core.store, library)?;
         let targets = targets(&core.store, &retry::only(&core.store, items, failed)?)?;
-        let connection = Connection::new(job);
-        in_parallel(&targets, job, |target| {
+        let (connection, sources) = (Connection::new(job), Sources::new(core, &scope));
+        let result = in_parallel(&targets, job, |target| {
             let label = label_of(&core.store, target.item());
-            let work = || match fetch::orders(core, &scope, target, kinds.as_deref(), &connection)? {
+            let work = || match fetch::orders(core, &scope, &sources, target, kinds.as_deref(), &connection)? {
                 Ok(orders) => orders.iter().try_for_each(|order| download(core, library, order, job)),
                 Err(reason) => {
                     job.report(problem(target.item(), &label, reason));
@@ -173,7 +209,9 @@ pub(crate) fn start(
             job.guard(&label, work).transpose()?;
             job.advance(|| label);
             Ok(())
-        })
+        });
+        sources.problems().into_iter().for_each(|problem| job.report(problem));
+        result
     });
     core.jobs.keep_task(id, task);
     id
@@ -228,43 +266,130 @@ fn in_parallel<T: Sync>(
 }
 
 fn download(core: &Core, library: LibraryId, order: &Order, job: &JobContext) -> std::result::Result<(), Stop> {
-    let mut result = Ok(None);
-    for url in &order.urls {
-        result = job.wait(core.services.download(url))?.map(Some);
-        if result.is_ok() {
-            break;
+    let saved = match &order.what {
+        What::Images { kind, urls, count, .. } => {
+            let scope = Scope::load(&core.store, library)?;
+            match images_of(core, scope.profile(), *kind, urls, *count, job)? {
+                Ok(images) => save(core, order, |core| place::fill(core, order.item, *kind, &images)),
+                Err(error) => Err(error.into()),
+            }
         }
-    }
-    let saved = result.map_err(crate::Error::from).and_then(|image| {
-        let _changes = core.change_items();
-        // It may have waited for a long time.
-        if order.is_outdated(core)? {
-            return Ok(None);
-        }
-        place::change(core, order.item, order.kind, image.as_ref()).map(Some)
-    });
+        What::Actors(actors) => images_of_actors(core, order, actors, job)?,
+    };
     match saved {
-        Ok(None) => {}
-        Ok(Some(_)) => job.items_changed(library),
+        Ok(false) => {}
+        Ok(true) => job.items_changed(library),
         Err(error) => job.report(failure(core, order.item, &error)),
     }
     Ok(())
+}
+
+/// Saves what was downloaded, unless the order is outdated: it may have waited for a long time.
+fn save(core: &Core, order: &Order, save: impl FnOnce(&Core) -> Result<()>) -> Result<bool> {
+    let _changes = core.change_items();
+    if order.is_outdated(core)? {
+        return Ok(false);
+    }
+    save(core).map(|()| true)
+}
+
+/// The first `count` images that can be used. An error only if there is none because of it.
+fn images_of(
+    core: &Core,
+    profile: &Profile,
+    kind: ArtworkKind,
+    urls: &[String],
+    count: usize,
+    job: &JobContext,
+) -> std::result::Result<std::result::Result<Vec<DownloadedImage>, ImageError>, Stop> {
+    let mut images = Vec::new();
+    let mut failure = None;
+    for url in urls {
+        if images.len() == count {
+            break;
+        }
+        match job.wait(core.services.download(url))? {
+            Ok(image) if kind == ArtworkKind::Extrafanart && image.width < profile.extra_fanart_min_width => {}
+            Ok(image) => match fitted(profile, image, false) {
+                Ok(image) => images.push(image),
+                Err(error) => failure = Some(error),
+            },
+            Err(error) => failure = Some(error),
+        }
+    }
+    Ok(failure.filter(|_| images.is_empty()).map_or(Ok(images), Err))
+}
+
+/// Each image is saved at once, because there can be hundreds.
+fn images_of_actors(
+    core: &Core,
+    order: &Order,
+    actors: &[Actor],
+    job: &JobContext,
+) -> std::result::Result<Result<bool>, Stop> {
+    let missing = match Place::of(core, order.item).and_then(|place| place.missing(actors)) {
+        Ok(missing) => missing,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut result = Ok(());
+    for actor in missing {
+        let image = job.wait(core.services.download(&actor.url))?;
+        let saved = image.map_err(Error::from).and_then(|image| {
+            let place = Place::of(core, order.item)?;
+            let image = fitted(place.scope.profile(), image, true)?;
+            // The folder may have another name by now.
+            save(core, order, |core| Place::of(core, order.item)?.save(core, actor, &image))
+        });
+        match saved {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => result = Err(error),
+        }
+    }
+    // Nothing the library knows of has changed.
+    Ok(result.map(|()| false))
+}
+
+/// The image as it is saved: not larger than the profile wants, and in a format its servers read.
+fn fitted(
+    profile: &Profile,
+    image: DownloadedImage,
+    is_actor: bool,
+) -> std::result::Result<DownloadedImage, ImageError> {
+    let to_jpeg = becomes_jpeg(profile, image.kind, is_actor);
+    image.fitted(profile.max_image_side, to_jpeg)
+}
+
+/// Whether an image of this kind is saved as JPEG, unless it is see-through. Plex reads no WebP at all, and Kodi none of
+/// actors. With a limit for the size every WebP is, so that its name is known before its size.
+fn becomes_jpeg(profile: &Profile, kind: ImageKind, is_actor: bool) -> bool {
+    match kind {
+        ImageKind::Jpeg => false,
+        ImageKind::Png => profile.converts_to_jpeg,
+        ImageKind::WebP => {
+            let is_unread = is_actor || profile.servers.contains(&MediaServer::Plex);
+            profile.converts_to_jpeg || profile.max_image_side.is_some() || is_unread
+        }
+    }
 }
 
 fn failure(core: &Core, item: ItemRef, error: &crate::Error) -> ItemError {
     let reason = match error {
         crate::Error::File(reason) => *reason,
         crate::Error::NotFound => ErrorCode::NotFound,
+        crate::Error::FilesChanged => ErrorCode::Changed,
         _ => ErrorCode::Internal,
     };
     problem(item, &label_of(&core.store, item), reason)
 }
 
-fn change(core: &Core, item: ItemRef, kind: ArtworkKind, image: Option<&DownloadedImage>) -> Result<()> {
-    let _changes = core.change_items();
-    let library = place::change(core, item, kind, image)?;
-    core.events.send(AppEvent::ItemsChanged(library));
-    Ok(())
+fn change(core: &Core, files: &Files, item: ItemRef, kind: ArtworkKind, image: Option<&DownloadedImage>) -> Result<()> {
+    let changed = with_files(core, files, item, |core| {
+        let library = place::change(core, item, kind, image)?;
+        core.events.send(AppEvent::ItemsChanged(library));
+        Ok::<_, Error>(())
+    });
+    changed?.ok_or(Error::FilesChanged)
 }
 
 /// What an item lacks and the candidates have.
@@ -288,17 +413,27 @@ impl Wanted<'_> {
         if locked.contains(LockableField::Artwork) {
             return Vec::new();
         }
+        let profile = self.scope.profile();
         let kinds: Vec<ArtworkKind> = match self.kinds {
             Some(kinds) => kinds.to_vec(),
-            None => self.scope.profile().artwork.iter().copied().collect(),
+            None => profile.artwork.iter().copied().collect(),
         };
-        let orders = kinds.into_iter().filter(|kind| *kind != ArtworkKind::Extrafanart && is_used(*kind));
-        let orders = orders.filter_map(|kind| {
-            let images = images(files, kind);
-            let urls = candidates.iter().filter(|candidate| candidate.kind == kind).take(TRIES);
-            let urls: Vec<String> = urls.map(|candidate| candidate.url.clone()).collect();
-            let is_needed = if images.is_empty() { !urls.is_empty() } else { self.replaces };
-            is_needed.then(|| Order { item, kind, urls, ids: ids.to_vec(), images })
+        let orders = kinds.into_iter().filter(|kind| is_used(*kind)).filter_map(|kind| {
+            let before = images(files, kind);
+            let of_kind = |kind| candidates.iter().filter(move |candidate| candidate.kind == kind);
+            let (urls, count): (Vec<_>, _) = if kind == ArtworkKind::Extrafanart {
+                let is_wide = |candidate: &&ArtworkCandidate| {
+                    candidate.width.is_none_or(|width| width >= profile.extra_fanart_min_width)
+                };
+                let count = usize::from(profile.extra_fanart_count);
+                // The best one is the main background.
+                (of_kind(ArtworkKind::Fanart).skip(1).filter(is_wide).take(count + TRIES - 1).collect(), count)
+            } else {
+                (of_kind(kind).take(TRIES).collect(), 1)
+            };
+            let urls: Vec<String> = urls.into_iter().map(|candidate| candidate.url.clone()).collect();
+            let is_needed = if before.is_empty() { !urls.is_empty() } else { self.replaces };
+            is_needed.then(|| Order { item, ids: ids.to_vec(), what: What::Images { kind, urls, count, before } })
         });
         orders.collect()
     }
@@ -312,9 +447,15 @@ pub(crate) fn for_movie(
     replaces: bool,
 ) -> Vec<Order> {
     let wanted = Wanted { scope, kinds, replaces };
-    wanted.orders(ItemRef::Movie(movie.id), &movie.metadata.ids, &movie.locked, &movie.files, candidates, |kind| {
+    let (item, ids) = (ItemRef::Movie(movie.id), &movie.metadata.ids);
+    let mut orders = wanted.orders(item, ids, &movie.locked, &movie.files, candidates, |kind| {
         !place::movie_names(scope, movie, kind, "jpg", 1).is_empty()
-    })
+    });
+    // Between other movies nobody knows whose actors they are.
+    if kinds.is_none() && movie.layout != MovieLayout::SharedFolder {
+        orders.extend(actors::order(scope.profile(), item, ids, &movie.locked, &movie.metadata.cast));
+    }
+    orders
 }
 
 pub(crate) fn for_set(
@@ -356,7 +497,10 @@ pub(crate) fn for_series(
         let mut episodes = series.episodes.iter().filter(|episode| videos(&episode.files).next().is_some());
         episodes.any(|episode| series.number_of(episode).is_some_and(|number| number.season == season.number))
     };
-    for season in series.seasons.iter().filter(|season| picked.seasons.contains(&season.id)).filter(has_video) {
+    // The images of the providers are for the seasons of the usual order.
+    let is_usual = show.alternative.is_none();
+    let is_picked = |season: &&Season| is_usual && picked.seasons.contains(&season.id);
+    for season in series.seasons.iter().filter(is_picked).filter(has_video) {
         let found = scraped.seasons.iter().find(|found| found.number == season.number);
         let candidates = found.map_or(&[][..], |found| &found.artwork);
         orders.extend(wanted.orders(
@@ -384,6 +528,13 @@ pub(crate) fn for_series(
             candidates,
             |kind| !place::episode_names(scope, episode, kind, "jpg").is_empty(),
         ));
+    }
+    if kinds.is_none() {
+        let has_video = |episode: &&Episode| videos(&episode.files).next().is_some();
+        let guests = series.episodes.iter().filter(|episode| picked.episodes.contains(&episode.id)).filter(has_video);
+        let cast = show.metadata.cast.iter().filter(|_| picked.show);
+        let cast = cast.chain(guests.flat_map(|episode| &episode.metadata.cast));
+        orders.extend(actors::order(scope.profile(), ItemRef::Show(show.id), &show.metadata.ids, &show.locked, cast));
     }
     orders
 }

@@ -20,11 +20,12 @@ use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
+use crate::ui::confirm::{Question, ask};
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, on_demand};
 use crate::ui::widgets::shelf::{Standing, board, cover};
-use crate::ui::widgets::{confirm, crumb, empty, toast, toast_with_undo};
+use crate::ui::widgets::{crumb, empty, toast, toast_with_undo};
 
 const COVER_WIDTH: f32 = 132.;
 const GAP: f32 = 20.;
@@ -56,6 +57,8 @@ pub(super) struct SetPage {
     changed_again: bool,
     /// The set before the first change that is not saved yet.
     basis: Option<MovieSet>,
+    /// What to say once the change is saved, with the movies that were in the set before.
+    taken_out: Option<(String, Vec<MovieId>)>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -90,6 +93,7 @@ impl SetPage {
             saving: None,
             changed_again: false,
             basis: None,
+            taken_out: None,
             _subscriptions: subscriptions,
         };
         page.movies.update(library, cx);
@@ -150,20 +154,17 @@ impl SetPage {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((after, before)) = self.set().cloned().zip(self.basis.take()) else { return };
-        let saved = backend::save_movie_set(before, after.clone(), cx);
+        let question = Question::new(tr("confirm.save", &[("name", &after.name)])).can_keep_files();
+        let changed = after.clone();
+        let save = move |files, cx: &mut App| backend::save_movie_set(before.clone(), changed.clone(), files, cx);
+        let saved = ask(question, save, window, cx);
         self.saving = Some(cx.spawn_in(window, async move |page, cx| {
             let saved = saved.await;
             let _ = page.update_in(cx, |page, window, cx| {
                 page.saving = None;
+                let taken_out = if page.changed_again { None } else { page.taken_out.take() };
                 match saved {
-                    Err(error) => {
-                        toast(error_text(&error), window, cx);
-                        page.changed_again = false;
-                        page.basis = None;
-                        // Back to what is stored.
-                        page.load(cx);
-                    }
-                    Ok(saved) => {
+                    Some(Ok(saved)) => {
                         if page.changed_again {
                             page.basis = Some(after);
                         }
@@ -172,9 +173,22 @@ impl SetPage {
                                 [("n", &saved.problems.len()), ("cause", &code_text(first.code))];
                             toast(tr("form.saved_without_files", &values), window, cx);
                         }
+                        if let Some((name, before)) = taken_out.filter(|_| saved.problems.is_empty()) {
+                            Self::offer_undo(&name, before, window, cx);
+                        }
                         if std::mem::take(&mut page.changed_again) {
                             page.save(window, cx);
                         }
+                    }
+                    failed => {
+                        if let Some(Err(error)) = failed {
+                            toast(error_text(&error), window, cx);
+                        }
+                        page.changed_again = false;
+                        page.taken_out = None;
+                        page.basis = None;
+                        // Back to what is stored.
+                        page.load(cx);
                     }
                 }
             });
@@ -186,6 +200,10 @@ impl SetPage {
         let name = self.title(movie, cx).map_or_default(|title| title.name().to_owned());
         let others: Vec<MovieId> = before.iter().copied().filter(|other| *other != movie).collect();
         self.change(&others, window, cx);
+        self.taken_out = self.saving.is_some().then_some((name, before));
+    }
+
+    fn offer_undo(name: &str, before: Vec<MovieId>, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.weak_entity();
         let undo = move |window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.change(&before, window, cx));
@@ -210,8 +228,6 @@ impl SetPage {
     fn header(&self, set: &MovieSet, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let hint = commands::no_changes(self.library, cx);
-        let page = cx.entity();
-        let name = set.name.clone();
         let missing = missing_text(missing_count(&self.list));
         div()
             .flex()
@@ -251,28 +267,33 @@ impl SetPage {
                             .key("E")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(EditTitle), cx)),
                     )
-                    .child(PushButton::new("delete", t("sets.delete")).with_icon("trash").hint(hint).on_click(
-                        move |_, window, cx| {
-                            let page = page.clone();
-                            let delete = move |window: &mut Window, cx: &mut App| {
-                                page.update(cx, |page, cx| page.delete(window, cx));
-                            };
-                            let title = tr("sets.delete_ask", &[("name", &name)]);
-                            confirm(title, t("sets.delete_text"), t("sets.delete"), true, delete, window, cx);
-                        },
-                    )),
+                    .child(
+                        PushButton::new("delete", t("sets.delete"))
+                            .with_icon("trash")
+                            .hint(hint)
+                            .on_click(cx.listener(|page, _, window, cx| page.delete(window, cx))),
+                    ),
             )
     }
 
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let removed = backend::remove_movie_set(self.id, cx);
-        self.loading = cx.spawn_in(window, async move |_, cx| {
+        let Some(set) = self.set() else { return };
+        let question = Question::new(tr("sets.delete_ask", &[("name", &set.name)]))
+            .about(t("sets.delete_text"))
+            .button(t("sets.delete"))
+            .can_keep_files()
+            .always();
+        let id = self.id;
+        let removed = ask(question, move |files, cx| backend::remove_movie_set(id, files, cx), window, cx);
+        cx.spawn_in(window, async move |_, cx| {
             let removed = removed.await;
             let _ = cx.update(|window, cx| match removed {
-                Ok(_) => window.dispatch_action(Box::new(Back), cx),
-                Err(error) => toast(error_text(&error), window, cx),
+                None => {}
+                Some(Ok(_)) => window.dispatch_action(Box::new(Back), cx),
+                Some(Err(error)) => toast(error_text(&error), window, cx),
             });
-        });
+        })
+        .detach();
     }
 
     fn shelves(&self, set: &MovieSet, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

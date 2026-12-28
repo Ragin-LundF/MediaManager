@@ -34,10 +34,10 @@ impl ImageDownloader {
     /// # Errors
     /// The TLS setup of the system is broken.
     pub fn new() -> Result<Self, ImageError> {
-        Self::with_guard(Guard { allows_private: false })
+        Self::with_guard(Guard { allows_private: false, https_only: false })
     }
 
-    fn with_guard(guard: Guard) -> Result<Self, ImageError> {
+    pub(crate) fn with_guard(guard: Guard) -> Result<Self, ImageError> {
         let client = Client::builder()
             .user_agent("MediaManager")
             // A proxy would look up the names itself, past the guard.
@@ -57,6 +57,11 @@ impl ImageDownloader {
     /// # Errors
     /// The link is not allowed, the server fails, or the answer is no image or too large.
     pub async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
+        DownloadedImage::new(self.bytes(url, MAX_IMAGE_BYTES).await?)
+    }
+
+    /// Whatever is behind the link, up to `max` bytes after unpacking.
+    pub(crate) async fn bytes(&self, url: &str, max: u64) -> Result<Vec<u8>, ImageError> {
         let url = Url::parse(url).map_err(|_| ImageError::InvalidUrl)?;
         self.guard.check(&url).map_err(|blocked| match blocked {
             Blocked::Scheme => ImageError::InvalidUrl,
@@ -67,17 +72,17 @@ impl ImageDownloader {
             return Err(ImageError::Status(response.status().as_u16()));
         }
         let expected = response.content_length().unwrap_or(0);
-        if expected > MAX_IMAGE_BYTES {
+        if expected > max {
             return Err(ImageError::TooLarge);
         }
         let mut bytes = Vec::with_capacity(usize::try_from(expected).unwrap_or(0));
         while let Some(chunk) = response.chunk().await.map_err(network_error)? {
-            if (bytes.len() + chunk.len()) as u64 > MAX_IMAGE_BYTES {
+            if (bytes.len() + chunk.len()) as u64 > max {
                 return Err(ImageError::TooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
-        DownloadedImage::new(bytes)
+        Ok(bytes)
     }
 }
 
@@ -130,15 +135,16 @@ enum Blocked {
 
 /// Checks links and the addresses behind their names. The connection uses exactly the checked addresses.
 #[derive(Debug, Clone, Copy)]
-struct Guard {
+pub(crate) struct Guard {
     /// For tests with a server on this machine.
-    allows_private: bool,
+    pub allows_private: bool,
+    pub https_only: bool,
 }
 
 impl Guard {
     /// The resolver is not asked for links with an address instead of a name.
     fn check(self, url: &Url) -> Result<(), Blocked> {
-        if !matches!(url.scheme(), "http" | "https") {
+        if url.scheme() != "https" && (self.https_only || url.scheme() != "http") {
             return Err(Blocked::Scheme);
         }
         let host = url.host_str().unwrap_or_default();
@@ -202,7 +208,7 @@ mod tests {
     }
 
     async fn load(url: &str) -> Result<DownloadedImage, ImageError> {
-        ImageDownloader::with_guard(Guard { allows_private: true }).unwrap().download(url).await
+        ImageDownloader::with_guard(Guard { allows_private: true, https_only: false }).unwrap().download(url).await
     }
 
     #[tokio::test]
@@ -258,7 +264,7 @@ mod tests {
     async fn a_redirect_to_the_home_network_is_blocked() {
         // Reaches the first server by its name, like a public one, and is then sent to a private address.
         let url = serve(answer("302 Found\r\nLocation: http://192.168.1.1/a.png", &[]));
-        let guard = Guard { allows_private: false };
+        let guard = Guard { allows_private: false, https_only: false };
         let client = Client::builder().no_proxy().redirect(redirects(guard)).build().unwrap();
         let error = client.get(url).send().await.unwrap_err();
         assert!(matches!(network_error(error), ImageError::PrivateAddress));

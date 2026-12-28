@@ -47,7 +47,7 @@ fn build_season(
         files::sort(&mut season.files);
     }
     let old_files = stored.as_ref().map_or(&[][..], |season| &season.files);
-    let mut files = files::merge(found, old_files, import.root.id, &import.index);
+    let mut files = files::merge(found, old_files, import.root.id, &import.index, false);
     let candidates = nfo::candidates(&files, |_| Some(0));
     let (nfo, notes) =
         nfo::read_changed(&import.root.path, &mut files, &candidates, old_files, mm_nfo::tv::seasons::read);

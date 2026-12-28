@@ -50,11 +50,17 @@ pub fn job_text(job: &Job, cx: &App) -> String {
         JobKind::Probe => "job.probe",
         JobKind::Scrape => "job.scrape",
         JobKind::Artwork => "job.artwork",
+        JobKind::Trailers => "job.trailers",
+        JobKind::Subtitles => "job.subtitles",
+        JobKind::Ratings => "job.ratings",
         JobKind::Change => "job.change",
         JobKind::Nfo => "job.nfo",
         JobKind::Trash => "job.trash",
         JobKind::Rename => "job.rename",
         JobKind::UndoRename => "job.undo_rename",
+        JobKind::Sync => "job.sync",
+        JobKind::ServerRefresh => "job.server_refresh",
+        JobKind::Command => "job.command",
     };
     tr(key, &[("name", &name)])
 }

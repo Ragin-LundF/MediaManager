@@ -5,24 +5,28 @@ use std::thread;
 use std::time::Duration;
 
 use mm_domain::files::MediaFile;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
-use mm_domain::jobs::ErrorCode;
+use mm_domain::ids::{ItemRef, LibraryId, MediaFileId, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
+use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::movies::MovieLayout;
-use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRunState};
+use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRunState, missing_files};
 use mm_files::{
-    FileError, ItemOutcome, ItemState, JournalError, LibraryRoot, RenameObserver, execute_rename, undo_rename,
+    FileError, ItemOutcome, ItemState, JournalError, LibraryRoot, RenameObserver, execute_rename, settle_detours,
+    undo_rename,
 };
+use mm_naming::names::versions;
 use mm_parser::find_stacks;
-use mm_store::Store;
+use mm_store::{FileBefore, Store};
 use rayon::prelude::*;
 
+use super::before;
 use super::check::{Now, compare_with_disk, owners, refusal};
 use super::leftovers::Undone;
-use super::preview;
+use super::{preview, unwanted};
 use crate::app::{Core, now};
+use crate::commands::{After, follow};
 use crate::items::{Scope, label_of, problem, videos};
 use crate::jobs::{JobContext, Stop};
-use crate::scan;
+use crate::{Error, scan};
 
 /// Long enough for a waiting call to get its turn between two items.
 const PAUSE: Duration = Duration::from_micros(100);
@@ -36,7 +40,7 @@ pub fn rename(core: &Arc<Core>, library: LibraryId, mut plan: RenamePlan, job: &
         Ok((item.item, now.map(|now| now.print)))
     });
     let prints: HashMap<_, _> = prints.collect::<mm_store::Result<_>>()?;
-    let fresh = preview(&core.store, &scope, plan.asked.clone()).map_err(|error| {
+    let fresh = preview(&core.store, &scope, plan.asked.clone(), plan.keeps_unwanted).map_err(|error| {
         tracing::error!(%error, "no new plan to compare with");
         Stop::failed("", ErrorCode::Internal)
     })?;
@@ -62,10 +66,13 @@ pub fn rename(core: &Arc<Core>, library: LibraryId, mut plan: RenamePlan, job: &
     let mut observer =
         Observer::new(core, job, &roots, roots.keys().map(|root| (*root, library)).collect(), Way::There(prints));
     execute_rename(&operations, &roots, &mut observer, job.cancel_flag());
+    announce(core, &operations, &roots);
+    let renamed = std::mem::take(&mut observer.renamed);
     observer.finish()?;
     // Every mark is in the journal, also after a cancel.
     core.store.set_rename_run_state(run, RenameRunState::Finished)?;
-    job.check()
+    job.check()?;
+    Ok(follow(core, library, &renamed, After::Rename)?)
 }
 
 pub fn undo(core: &Arc<Core>, run: RenameRunId, job: &JobContext) -> Result<(), Stop> {
@@ -80,22 +87,102 @@ pub fn undo(core: &Arc<Core>, run: RenameRunId, job: &JobContext) -> Result<(), 
             roots.insert(root.id, root.path);
         }
     }
+    drop_offline(&mut roots, &operations);
     let is_interrupted = matches!(known.state, RenameRunState::Open | RenameRunState::Kept);
     job.set_progress(0, Some(known.item_count), String::new);
-    let mut observer =
-        Observer::new(core, job, &roots, libraries, Way::Back { started: known.started, operations: &operations });
+    let folders = core.store.folders_before_rename(run)?;
+    let mut files = core.store.files_before_rename(run)?;
+    before::follow(&mut files, &operations);
+    let way = Way::Back { started: known.started, operations: &operations, folders, files };
+    let mut observer = Observer::new(core, job, &roots, libraries, way);
     if is_interrupted {
         // A scan may have found files under names the journal does not know of.
         let touched = operations.iter().filter_map(|operation| observer.libraries.get(&operation.root_id));
         observer.to_scan = touched.copied().collect();
     }
     undo_rename(&operations, &roots, is_interrupted, &mut observer, job.cancel_flag());
+    announce(core, &operations, &roots);
     let is_complete = observer.finish()?;
+    for names in missing_names(&core.store.rename_operations(run)?) {
+        job.report(ItemError { item: None, label: names, code: ErrorCode::Missing });
+    }
+    report_trash(core, run, job)?;
     job.check()?;
     if is_complete {
         core.store.set_rename_run_state(run, RenameRunState::Undone)?;
     }
     Ok(())
+}
+
+/// Names what an undo left in the Trash.
+fn report_trash(core: &Core, run: RenameRunId, job: &JobContext) -> mm_store::Result<()> {
+    const SHOWN: usize = 5;
+    let operations = core.store.rename_operations(run)?;
+    let trashed =
+        operations.iter().filter(|operation| operation.done).filter_map(|operation| match &operation.operation {
+            RenameOperation::Trash { path, .. } => Some(path.file_name()?.to_string_lossy().into_owned()),
+            _ => None,
+        });
+    let mut names: Vec<String> = trashed.collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let more = names.len().saturating_sub(SHOWN);
+    names.truncate(SHOWN);
+    let mut label = names.join(", ");
+    if more > 0 {
+        label = format!("{label} (+{more})");
+    }
+    job.report(ItemError { item: None, label, code: ErrorCode::InTrash });
+    Ok(())
+}
+
+/// The old, the new and the hidden name of each file that is at none of them.
+fn missing_names(operations: &[JournaledOperation]) -> Vec<String> {
+    let names = missing_files(operations).into_iter();
+    names.map(|names| names.iter().map(|name| name.display().to_string()).collect::<Vec<_>>().join(", ")).collect()
+}
+
+/// Leaves an interrupted rename where it is, but no file under a name that hides it. Gives the names of those that are
+/// missing.
+pub fn keep(core: &Core, run: RenameRunId) -> Result<Vec<String>, Error> {
+    let _changes = core.change_items();
+    let operations = core.store.rename_operations(run)?;
+    let libraries = core.store.libraries()?.into_iter().flat_map(|library| library.roots);
+    let mut roots: HashMap<_, _> = libraries.map(|root| (root.id, root.path)).collect();
+    drop_offline(&mut roots, &operations);
+    let missing = settle_detours(&operations, &roots, &mut |operation, is_done| {
+        Ok(core.store.note_rename_operation(operation, is_done)?)
+    })?;
+    for operation in missing {
+        core.store.note_missing_file(operation)?;
+    }
+    core.store.set_rename_run_state(run, RenameRunState::Kept)?;
+    Ok(missing_names(&core.store.rename_operations(run)?))
+}
+
+/// A drive can be away although its folder is there. Files under a hidden name do not count for a scan, so the names of
+/// the journal do.
+fn drop_offline(roots: &mut HashMap<RootId, PathBuf>, operations: &[JournaledOperation]) {
+    roots.retain(|id, root| {
+        let is_there = |path: &PathBuf| root.join(path).symlink_metadata().is_ok();
+        let Ok(is_empty) = mm_scan::looks_empty(root) else { return false };
+        !is_empty
+            || operations.iter().filter(|operation| operation.root_id == *id).any(|operation| {
+                matches!(&operation.operation, RenameOperation::Move { from, to } if is_there(from) || is_there(to))
+            })
+    });
+}
+
+/// Also what was not reached before a cancel; looking at a folder in vain does no harm.
+fn announce(core: &Core, operations: &[JournaledOperation], roots: &HashMap<RootId, PathBuf>) {
+    for operation in operations {
+        if let (RenameOperation::Move { from, to }, Some(root)) = (&operation.operation, roots.get(&operation.root_id))
+        {
+            core.file_changed(root, from);
+            core.file_changed(root, to);
+        }
+    }
 }
 
 /// What the observer needs to know for one direction.
@@ -105,6 +192,10 @@ enum Way<'a> {
     Back {
         started: Timestamp,
         operations: &'a [JournaledOperation],
+        /// Where the movies were before the rename.
+        folders: HashMap<MovieId, PathBuf>,
+        /// Those that change names in a circle, as they were before, but where the journal has them now.
+        files: Vec<FileBefore>,
     },
 }
 
@@ -115,12 +206,19 @@ struct Observer<'a> {
     roots: &'a HashMap<RootId, PathBuf>,
     libraries: HashMap<RootId, LibraryId>,
     way: Way<'a>,
-    /// Files of the item in work, before anything happens.
+    /// The item in work, and those that are renamed with it.
+    owners: Vec<ItemRef>,
+    root_id: Option<RootId>,
+    /// Their files, before anything happens.
     files: Vec<MediaFile>,
+    /// Videos of the movies in work that were in the folder of their movie.
+    home: HashSet<MediaFileId>,
     /// Held while an item is in work, so that nobody writes to its old paths.
     changes: Option<MutexGuard<'a, ()>>,
     movies: Vec<MovieId>,
     to_scan: HashSet<LibraryId>,
+    /// Everything went well with them.
+    renamed: Vec<ItemRef>,
     has_failures: bool,
 }
 
@@ -138,10 +236,14 @@ impl<'a> Observer<'a> {
             roots,
             libraries,
             way,
+            owners: Vec::new(),
+            root_id: None,
             files: Vec::new(),
+            home: HashSet::new(),
             changes: None,
             movies: Vec::new(),
             to_scan: HashSet::new(),
+            renamed: Vec::new(),
             has_failures: false,
         }
     }
@@ -158,9 +260,23 @@ impl<'a> Observer<'a> {
         Ok(!self.has_failures)
     }
 
+    fn update_folder(&self, id: MovieId) -> mm_store::Result<()> {
+        let store = &self.core.store;
+        if let Way::Back { folders, operations, .. } = &self.way
+            && let Some(mut movie) = store.movie(id)?
+            && let Some(folder) = folders.get(&id).cloned().or_else(|| before::home_of(&movie, operations))
+        {
+            movie.folder = folder;
+            if videos(&movie.files).any(|video| movie.is_home(&video.path)) {
+                return store.save_movies(&[movie]).map(drop);
+            }
+        }
+        update_folder(store, id, |parts| parts.iter().any(|part| self.home.contains(&part.id)))
+    }
+
     /// Whether files of an undone item stayed under their new names.
     fn bring_along(&self, outcome: &ItemOutcome) -> mm_store::Result<bool> {
-        let Way::Back { started, operations } = &self.way else { return Ok(false) };
+        let Way::Back { started, operations, .. } = &self.way else { return Ok(false) };
         let is_same =
             |operation: &&JournaledOperation| (operation.item, operation.root_id) == (outcome.item, outcome.root_id);
         let operations: Vec<_> = operations.iter().filter(is_same).cloned().collect();
@@ -185,10 +301,18 @@ impl RenameObserver for Observer<'_> {
     fn start(&mut self, first: &JournaledOperation) -> Result<(), FileError> {
         self.changes = None;
         self.changes = Some(self.core.change_items());
-        let owners = std::iter::once(&first.item).chain(&first.also);
-        let now = Now::load(&self.core.store, owners).map_err(|error| FileError::Journal(error.into()))?;
+        self.owners = std::iter::once(&first.item).chain(&first.also).copied().collect();
+        self.root_id = Some(first.root_id);
+        let now = Now::load(&self.core.store, &self.owners).map_err(|error| FileError::Journal(error.into()))?;
         self.files = now.as_ref().map_or_default(|now| now.files.clone());
+        self.home.clear();
         if let Way::There(prints) = &self.way {
+            for id in movies(&self.owners) {
+                let movie = self.core.store.movie(id).map_err(|error| FileError::Journal(error.into()))?;
+                let home =
+                    movie.iter().flat_map(|movie| videos(&movie.files).filter(|video| movie.is_home(&video.path)));
+                self.home.extend(home.map(|video| video.id));
+            }
             let root = self.roots.get(&first.root_id).ok_or(FileError::NotFound)?;
             let now = now.ok_or(FileError::NotFound)?;
             if prints.get(&first.item) != Some(&Some(now.print)) {
@@ -199,12 +323,33 @@ impl RenameObserver for Observer<'_> {
         Ok(())
     }
 
+    fn trash(&mut self, root: &LibraryRoot, operation: &JournaledOperation) -> Result<(), FileError> {
+        let store = &self.core.store;
+        let path = unwanted::check(root, operation)?;
+        // An app that dies in between leaves a mark for a file that is still there, and the undo sees that.
+        store.announce_rename_operation(operation.id).map_err(|error| FileError::Journal(error.into()))?;
+        let result = self.core.move_to_trash(root, &path);
+        if let Err(error) = store.note_rename_operation(operation.id, result.is_ok()) {
+            tracing::error!(%error, "a file in the Trash cannot be noted");
+        }
+        result
+    }
+
+    fn is_known(&self, path: &Path) -> bool {
+        let (Way::Back { files, .. }, Some(root_id)) = (&self.way, self.root_id) else { return false };
+        self.roots.get(&root_id).is_some_and(|root| before::is_untouched(files, root_id, root, path))
+    }
+
     fn before(&mut self, _: RenameOperationId) -> Result<(), JournalError> {
         Ok(())
     }
 
     fn after(&mut self, operation: RenameOperationId, is_done: bool) -> Result<(), JournalError> {
         Ok(self.core.store.note_rename_operation(operation, is_done)?)
+    }
+
+    fn missing(&mut self, operation: RenameOperationId) -> Result<(), JournalError> {
+        Ok(self.core.store.note_missing_file(operation)?)
     }
 
     fn item(&mut self, outcome: &ItemOutcome) {
@@ -215,18 +360,24 @@ impl RenameObserver for Observer<'_> {
         }
         if let Some(failure) = outcome.failures.first() {
             self.has_failures = true;
-            self.job.report(problem(outcome.item, &label, failure.error.code()));
+            let is_renamed = outcome.state == ItemState::Done && matches!(self.way, Way::There(_));
+            let code = if is_renamed { ErrorCode::NotTrashed } else { failure.error.code() };
+            self.job.report(problem(outcome.item, &label, code));
         }
         let library = self.libraries.get(&outcome.root_id).copied();
         if outcome.state == ItemState::Partial {
             self.to_scan.extend(library);
         }
-        if let (ItemRef::Movie(id), true) = (outcome.item, outcome.state != ItemState::Unchanged) {
-            if let Err(error) = update_folder(store, id) {
+        let changed = if outcome.state == ItemState::Unchanged { &[][..] } else { &self.owners };
+        for id in movies(changed) {
+            if let Err(error) = self.update_folder(id) {
                 tracing::error!(%error, "the new folder of a movie cannot be stored");
                 self.to_scan.extend(library);
             }
             self.movies.push(id);
+        }
+        if outcome.state == ItemState::Done && outcome.failures.is_empty() {
+            self.renamed.extend(&self.owners);
         }
         if outcome.state == ItemState::Done {
             match self.bring_along(outcome) {
@@ -247,20 +398,30 @@ impl RenameObserver for Observer<'_> {
     }
 }
 
-/// The files know where they are; the folder of a movie follows when they moved one by one.
-fn update_folder(store: &Store, id: MovieId) -> mm_store::Result<()> {
+fn movies(items: &[ItemRef]) -> impl Iterator<Item = MovieId> {
+    items.iter().filter_map(|item| if let ItemRef::Movie(id) = item { Some(*id) } else { None })
+}
+
+/// The files know where they are; the folder of a movie follows its videos. Those of a merged movie can lie in several
+/// folders: it stays where it was as long as a version is there, or else goes with the ones for which `is_own` holds.
+fn update_folder(store: &Store, id: MovieId, is_own: impl Fn(&[&MediaFile]) -> bool) -> mm_store::Result<()> {
     let Some(mut movie) = store.movie(id)? else { return Ok(()) };
-    let Some(folder) = folder_of(&movie.files) else { return Ok(()) };
-    if folder != movie.folder {
-        movie.folder = folder;
-        store.save_movies(&[movie])?;
+    let present: Vec<_> = videos(&movie.files).collect();
+    let versions = versions(&present);
+    let folder = |parts: &Vec<&MediaFile>| folder_of(parts.iter().copied());
+    if versions.iter().any(|parts| folder(parts).as_ref() == Some(&movie.folder)) {
+        return Ok(());
     }
+    let own = versions.iter().find(|parts| is_own(parts)).or(versions.first());
+    let Some(folder) = own.and_then(folder) else { return Ok(()) };
+    movie.folder = folder;
+    store.save_movies(&[movie])?;
     Ok(())
 }
 
 /// As a scan sees it: the folder of the first part, or the one around folders that are only called `CD1` and `CD2`.
-fn folder_of(files: &[MediaFile]) -> Option<PathBuf> {
-    let mut videos: Vec<_> = videos(files).collect();
+pub(crate) fn folder_of<'a>(videos: impl Iterator<Item = &'a MediaFile>) -> Option<PathBuf> {
+    let mut videos: Vec<_> = videos.collect();
     videos.sort_by_key(|video| (video.part, &video.path));
     let mut folders: Vec<&Path> = videos.iter().filter_map(|video| video.path.parent()).collect();
     folders.dedup();

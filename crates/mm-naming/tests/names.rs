@@ -227,3 +227,15 @@ fn bases_of_a_movie_leave_out_the_parts() {
     film.files[2].version = Some("4K".to_owned());
     assert_eq!(MoviePlace::of(&film).bases, ["Heat", "Heat - 4K"]);
 }
+
+#[test]
+fn only_kodi_reads_images_of_actors_and_a_name_is_never_a_path() {
+    let kodi = profile(&[MediaServer::Kodi]);
+    let name = |name: &str| actor_image(&kodi, name, "jpg");
+    assert_eq!(name("Ada Marlow").as_deref(), Some(".actors/Ada_Marlow.jpg"));
+    assert_eq!(name("Tom Reed Jr.").as_deref(), Some(".actors/Tom_Reed_Jr..jpg"));
+    assert_eq!(name("../../a/b\\c:d").as_deref(), Some(".actors/abcd.jpg"));
+    assert_eq!((name(".."), name(" / "), name("")), (None, None, None));
+    assert!(name(&"x".repeat(999)).unwrap().len() < 255);
+    assert_eq!(actor_image(&Profile::default(), "Ada Marlow", "jpg"), None);
+}

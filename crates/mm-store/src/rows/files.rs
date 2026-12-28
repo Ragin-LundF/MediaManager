@@ -5,7 +5,7 @@ use mm_domain::ids::{MediaFileId, Timestamp};
 use mm_domain::release::Resolution;
 use mm_domain::rows::ImageRef;
 use mm_domain::streams::HdrFormat;
-use rusqlite::{Params, Row, Transaction};
+use rusqlite::{Connection, Params, Row};
 
 use crate::files::{FANART, NFO, POSTER, THUMB, VIDEO};
 use crate::sql::{json, path, size};
@@ -31,19 +31,20 @@ pub struct FileSummary {
 }
 
 /// Summarises files per item. `owner` is the column with the id of the item, `source` the rest of the query after
-/// FROM; the files are `f` in it.
+/// FROM; the files are `f` in it. `is_home` tells whether a file lies where the item does: its images come first.
 pub fn summarize(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     source: &str,
+    is_home: &str,
     params: impl Params,
 ) -> rusqlite::Result<HashMap<i64, FileSummary>> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT {owner} AS owner, f.id, f.path, f.role, f.size, f.modified, f.width, f.height, f.hdr, f.video_codec,
+        "SELECT {owner} AS owner, {is_home} AS is_home, f.id, f.path, f.role, f.size, f.modified, f.width, f.height, f.hdr, f.video_codec,
                 (SELECT json_group_array(DISTINCT value ->> 'language') FROM json_each(f.info, '$.audio')
                  WHERE value ->> 'language' IS NOT NULL) AS audio_languages
          FROM {source} AND NOT f.missing
-         ORDER BY f.id"
+         ORDER BY is_home DESC, f.id"
     ))?;
     let mut rows = statement.query(params)?;
     let mut summaries: HashMap<i64, FileSummary> = HashMap::new();

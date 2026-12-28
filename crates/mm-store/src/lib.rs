@@ -7,6 +7,8 @@
 
 #![expect(clippy::missing_errors_doc, reason = "the common errors are described once, above")]
 
+pub mod backup;
+mod duplicates;
 mod episodes;
 mod error;
 mod files;
@@ -22,6 +24,8 @@ mod settings;
 mod shows;
 mod sql;
 mod store;
+mod user_data;
 
 pub use error::{Error, Result};
+pub use rename_journal::FileBefore;
 pub use store::Store;

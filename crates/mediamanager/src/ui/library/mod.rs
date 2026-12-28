@@ -1,6 +1,8 @@
 //! A library: its titles as posters, spines or table, filtered by what they lack.
 
 mod bar;
+mod columns;
+mod export;
 mod facts;
 mod filters;
 mod letters;
@@ -13,6 +15,7 @@ mod strip;
 mod table;
 mod titles;
 mod unassigned;
+mod views;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,10 +34,11 @@ use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
 use crate::app::actions::{
-    Back, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, MoveDown, MoveLeft, MoveRight, MoveUp, Open, OpenFilter,
-    Primary, SelectAll, ToggleSelected,
+    Back, ExportList, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, MoveDown, MoveLeft, MoveRight, MoveUp, Open,
+    OpenFilter, Primary, SaveView, SelectAll, ToggleSelected,
 };
 use crate::app::arrange::{Arranged, Filter, arrange};
+use crate::app::field::Field;
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::route::Show;
@@ -42,6 +46,7 @@ use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::theme;
 use crate::ui::widgets::shelf::board;
+pub use bar::RunBulk;
 use rows::Rows;
 use selection::Selection;
 
@@ -73,6 +78,8 @@ pub struct LibraryView {
     scroll: VirtualListScrollHandle,
     /// Of a table that is wider than the window.
     table_scroll: ScrollHandle,
+    /// The header that was clicked for its menu.
+    menu_column: Option<Field>,
     size_slider: Entity<SliderState>,
     /// The page has the focus until the arrow keys move to the titles.
     focus: FocusHandle,
@@ -116,6 +123,7 @@ impl LibraryView {
             rows: None,
             scroll: VirtualListScrollHandle::new(),
             table_scroll: ScrollHandle::new(),
+            menu_column: None,
             size_slider,
             focus: cx.focus_handle(),
             titles_focus: cx.focus_handle(),
@@ -132,9 +140,12 @@ impl LibraryView {
         (self.arranged.shown.len(), self.selection.len())
     }
 
-    /// Replaces what the library is filtered by.
+    /// Replaces what the library is filtered by, and its order if `show` has one.
     pub fn show(&mut self, show: Show, cx: &mut Context<Self>) {
-        self.set_filter(Filter { gap: show.gap, text: show.text, criteria: Vec::new() }, cx);
+        if let Some(order) = show.order {
+            Looks::change(self.library, cx, |look| look.order = order);
+        }
+        self.set_filter(Filter { gap: show.gap, text: show.text, criteria: show.criteria }, cx);
     }
 
     fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
@@ -231,7 +242,7 @@ impl LibraryView {
         let layout = rows.layout;
         let sizes = Rc::clone(&rows.sizes);
         let color = theme(cx).library_color(&library.color);
-        let columns = Rc::new(Looks::of(self.library, cx).columns(library.kind));
+        let columns = Rc::new(Looks::columns(library, cx));
         let list = v_virtual_list(cx.entity(), "titles", sizes, {
             let columns = Rc::clone(&columns);
             move |view, range, window, cx| {
@@ -277,6 +288,7 @@ impl LibraryView {
             .min_h_0()
             .key_context("Titles")
             .track_focus(&self.titles_focus)
+            .capture_any_mouse_down(cx.listener(|view, _, _, _| view.menu_column = None))
             .child(body)
             .child(
                 div()
@@ -312,6 +324,8 @@ impl Render for LibraryView {
             .flex_col()
             .on_action(cx.listener(|view, _: &OpenFilter, window, cx| view.open_filter(true, window, cx)))
             .on_action(cx.listener(|view, _: &Back, _, cx| view.back(cx)))
+            .on_action(cx.listener(|view, _: &SaveView, window, cx| view.name_view(None, window, cx)))
+            .on_action(cx.listener(|_, _: &ExportList, window, cx| export::open(&cx.entity(), window, cx)))
             // They mean titles that nobody sees then.
             .when(!lists_unassigned, |page| {
                 page.on_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step(-1, 0, false, window, cx)))
@@ -325,6 +339,9 @@ impl Render for LibraryView {
                     .on_action(cx.listener(|view, _: &Open, window, cx| view.open(window, cx)))
                     .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| view.toggle(view.cursor, cx)))
                     .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
+                    .on_action(
+                        cx.listener(|view, bulk: &RunBulk, window, cx| view.run_from_palette(bulk.0, window, cx)),
+                    )
                     .on_action(cx.listener(|view, _: &Primary, window, cx| view.primary(window, cx)))
             })
             .children(self.notice(cx))

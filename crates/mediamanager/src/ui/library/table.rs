@@ -1,9 +1,6 @@
 //! The titles as a table that sorts by its header.
 
 use gpui_kit::base::Button;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::Button as MenuButton;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
@@ -12,7 +9,9 @@ use gpui_kit::{
 use mm_domain::library::{Library, LibraryKind};
 
 use super::LibraryView;
+use super::columns::{Moving, moving_label};
 use super::facts::{cell_text, field_text};
+use crate::app::columns::Columns;
 use crate::app::field::Field;
 use crate::app::i18n::t;
 use crate::app::library_look::Looks;
@@ -30,7 +29,10 @@ const CHOOSER: Column = Column::Fixed(28.);
 const GAP: f32 = 14.;
 const ENDS: f32 = 40.;
 
-fn column(field: Field) -> Column {
+pub(super) fn column(field: Field, columns: &Columns) -> Column {
+    if let Some(width) = columns.width(field) {
+        return Column::Fixed(width);
+    }
     match field {
         Field::Title => TITLE,
         Field::Year => Column::Fixed(56.),
@@ -47,12 +49,13 @@ fn column(field: Field) -> Column {
 
 /// Below this width the table scrolls sideways.
 #[expect(clippy::cast_precision_loss, reason = "a few columns")]
-pub fn min_width(columns: &[Field]) -> f32 {
+pub fn min_width(columns: &Columns) -> f32 {
     let width = |column| match column {
         Column::Fixed(width) | Column::Flexible(width, _) => width,
     };
-    let own = [CHECK, TITLE, CHOOSER].into_iter().map(width).sum::<f32>();
-    own + columns.iter().map(|field| width(column(*field))).sum::<f32>() + (columns.len() + 2) as f32 * GAP + ENDS
+    let fields = std::iter::once(&Field::Title).chain(&columns.shown);
+    let own = width(CHECK) + width(CHOOSER) + fields.map(|field| width(column(*field, columns))).sum::<f32>();
+    own + (columns.shown.len() + 2) as f32 * GAP + ENDS
 }
 
 pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
@@ -63,15 +66,15 @@ pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
 }
 
 impl LibraryView {
-    pub(super) fn table_header(&self, library: &Library, columns: &[Field], cx: &mut Context<Self>) -> Div {
+    pub(super) fn table_header(&self, library: &Library, columns: &Columns, cx: &mut Context<Self>) -> Div {
         let cells: Vec<_> = std::iter::once(&Field::Title)
-            .chain(columns)
-            .map(|field| self.header_cell(*field, library.kind, cx))
+            .chain(&columns.shown)
+            .map(|field| self.header_cell(*field, library, cx))
             .collect();
-        table_header(cx).child(cell(CHECK)).children(cells).child(cell(CHOOSER).child(self.chooser(library.kind, cx)))
+        table_header(cx).child(cell(CHECK)).children(cells).child(cell(CHOOSER).child(Self::chooser(library, cx)))
     }
 
-    fn header_cell(&self, field: Field, kind: LibraryKind, cx: &mut Context<Self>) -> Div {
+    fn header_cell(&self, field: Field, library: &Library, cx: &mut Context<Self>) -> Div {
         let theme = theme(cx);
         let order = self.order;
         let is_current = order.by == field;
@@ -91,7 +94,7 @@ impl LibraryView {
             .hover(|style| style.bg(theme.colors.hover))
             .focus_visible(|style| style.border_2().border_color(theme.colors.focus))
             .map(|button| match field {
-                Field::Gaps => button.children(gaps_of(kind).iter().map(|gap| {
+                Field::Gaps => button.children(gaps_of(library.kind).iter().map(|gap| {
                     slot().id(gap_icon(*gap)).tooltip(tooltip(gap_text(*gap))).child(icon(gap_icon(*gap), px(13.)))
                 })),
                 _ => button.child(div().truncate().line_height(relative(1.4)).child(field_text(field))),
@@ -100,42 +103,18 @@ impl LibraryView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 Looks::change(view.library, cx, |look| look.order = look.order.choose(field));
             }));
-        cell(column(field)).h_full().child(button)
+        let button = button.when(field != Field::Title, |button| {
+            button.on_drag(Moving(field), move |_, _, _, cx| moving_label(field, cx))
+        });
+        Self::header_frame(field, library, button, cx)
     }
 
-    fn chooser(&self, kind: LibraryKind, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let library = self.library;
-        let shown = Looks::of(library, cx).columns(kind);
-        MenuButton::new("columns")
-            .xsmall()
-            .icon(icon("columns-3", px(14.)))
-            .tooltip(t("library.columns"))
-            .accessibility_label(t("library.columns"))
-            .dropdown_menu(move |menu, _, _| {
-                Field::columns(kind).iter().fold(menu, |menu, field| {
-                    let field = *field;
-                    let item = PopupMenuItem::new(field_text(field)).checked(shown.contains(&field));
-                    menu.item(item.on_click(move |_, _, cx| {
-                        Looks::change(library, cx, |look| {
-                            let mut columns = look.columns(kind);
-                            if columns.contains(&field) {
-                                columns.retain(|shown| *shown != field);
-                            } else {
-                                columns.push(field);
-                            }
-                            look.columns = Some(columns);
-                        });
-                    }))
-                })
-            })
-    }
-
-    pub(super) fn table_row(&mut self, position: usize, columns: &[Field], cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn table_row(&mut self, position: usize, columns: &Columns, cx: &mut Context<Self>) -> AnyElement {
         let Some(title) = self.title(position) else { return div().into_any_element() };
         let theme = theme(cx);
         let selected = self.selection.contains(title.item());
         let name = if title.has(Gap::Match) { title.file_name.clone() } else { title.name().to_owned().into() };
-        let cells: Vec<_> = columns.iter().map(|field| data_cell(title, *field, cx)).collect();
+        let cells: Vec<_> = columns.shown.iter().map(|field| data_cell(title, *field, columns, cx)).collect();
         let tick = Button::new(("tick", position))
             .focusable(false)
             .accessibility_label(t("library.select"))
@@ -161,7 +140,11 @@ impl LibraryView {
                 row.child(div().absolute().inset_0().border_2().border_color(theme.colors.focus))
             })
             .child(cell(CHECK).child(tick))
-            .child(cell(TITLE).font_weight(FontWeight::SEMIBOLD).child(div().truncate().child(name)))
+            .child(
+                cell(column(Field::Title, columns))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().truncate().child(name)),
+            )
             .children(cells)
             .child(cell(CHOOSER))
             .on_mouse_down(MouseButton::Right, cx.listener(move |view, _, _, cx| view.choose_for_menu(position, cx)))
@@ -172,9 +155,9 @@ impl LibraryView {
     }
 }
 
-fn data_cell(title: &Title, field: Field, cx: &gpui_kit::App) -> Div {
+fn data_cell(title: &Title, field: Field, columns: &Columns, cx: &gpui_kit::App) -> Div {
     let theme = theme(cx);
-    let cell = cell(column(field)).when(is_right(field), Styled::justify_end);
+    let cell = cell(column(field, columns)).when(is_right(field), Styled::justify_end);
     match field {
         Field::Gaps => {
             let kind = match title.row {

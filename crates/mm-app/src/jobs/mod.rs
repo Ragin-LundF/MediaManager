@@ -10,6 +10,8 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobProgress};
 
 use mm_providers::ProviderError;
 
+use crate::Error;
+
 pub(crate) use connection::Connection;
 pub(crate) use context::JobContext;
 pub(crate) use queue::JobQueue;
@@ -33,6 +35,16 @@ pub(crate) enum Stop {
 impl Stop {
     pub fn failed(label: impl Into<String>, code: ErrorCode) -> Self {
         Self::Failed(ItemError { item: None, label: label.into(), code })
+    }
+
+    pub fn from_error(label: &str, error: &Error) -> Self {
+        let code = match error {
+            Error::Provider(error) => error.code(),
+            Error::Keychain => ErrorCode::PermissionDenied,
+            Error::UnconfirmedServer => ErrorCode::UnconfirmedServer,
+            _ => ErrorCode::Internal,
+        };
+        Self::failed(label, code)
     }
 }
 

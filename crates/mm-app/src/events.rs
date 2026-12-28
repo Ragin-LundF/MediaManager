@@ -30,6 +30,11 @@ impl Events {
         Self { sender, changes: Arc::default(), watch: Arc::default() }
     }
 
+    /// Events that nobody hears.
+    pub fn silent() -> Self {
+        Self::new(async_channel::unbounded().0)
+    }
+
     /// Never blocks: the channel has no limit. Without a listener the event is lost.
     pub fn send(&self, event: AppEvent) {
         if !matches!(event, AppEvent::Job(_)) {

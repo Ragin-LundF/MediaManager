@@ -2,6 +2,8 @@
 //!
 //! Every setting is a [`row::SettingRow`]; its text key is also what the search in [`groups`] knows it by.
 
+mod commands;
+mod connections;
 mod edits;
 mod general;
 mod groups;
@@ -16,8 +18,9 @@ pub use groups::Group;
 #[cfg(test)]
 pub use groups::Hit;
 pub use libraries::{Added, NewLibrary, library_card};
+pub use row::explanation;
 pub use rules::{Scope, ServersPane};
-pub use sources::KeyField;
+pub use sources::{KeyField, TMDB, subtitle_language_choices};
 pub use view::SettingsView;
 
 use std::rc::Rc;

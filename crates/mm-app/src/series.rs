@@ -1,7 +1,7 @@
 //! A show with everything below it, loaded, changed and stored as one.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mm_domain::ids::{ItemRef, ShowId};
 use mm_domain::jobs::{ErrorCode, ItemError};
@@ -96,7 +96,9 @@ impl Series {
         mode: NfoMode,
         picked: &Picked,
     ) -> mm_store::Result<Vec<ItemError>> {
-        let problems = if mode.writes(scope) { self.write_nfos(core, scope, before, mode, picked) } else { Vec::new() };
+        core.note_title(&self.show.metadata.title);
+        let problems =
+            if mode.writes(core, scope) { self.write_nfos(core, scope, before, mode, picked) } else { Vec::new() };
         let store = &core.store;
         if before.is_none_or(|before| before.show != self.show) {
             store.save_shows(std::slice::from_ref(&self.show))?;
@@ -128,9 +130,20 @@ impl Series {
             })
             .collect();
         let mut groups = self.groups();
+        let numbers = before.map_or_default(Self::numbers_by_video);
+        // Those of the episodes or of the file of a group until now.
+        let former = |series: &Self, group: &[usize]| -> Vec<EpisodeNumber> {
+            let episodes = || group.iter().map(|index| &series.episodes[*index]);
+            let in_file =
+                videos(&series.episodes[group[0]].files).filter_map(|video| numbers.get(&video.path)).flatten();
+            let own = episodes().filter_map(|episode| before?.number_of(differs.episodes.get(&episode.id.0)?));
+            let old = in_file.copied().chain(own);
+            old.filter(|old| episodes().all(|episode| series.number_of(episode) != Some(*old))).collect()
+        };
         groups.retain(|group| {
             let mut episodes = group.iter().map(|index| &self.episodes[*index]);
             episodes.any(|episode| picked.episodes.contains(&episode.id) || differs.episode(episode))
+                || !former(self, group).is_empty()
         });
         if !show && seasons.is_empty() && groups.is_empty() {
             return Vec::new();
@@ -156,9 +169,22 @@ impl Series {
         }
         for group in groups {
             let episode = &self.episodes[group[0]];
-            note(ItemRef::Episode(episode.id), episode_label(self, episode), writer.episodes(self, &group));
+            let (item, label) = (ItemRef::Episode(episode.id), episode_label(self, episode));
+            let former = former(self, &group);
+            note(item, label, writer.episodes(self, before, &group, &former));
         }
         problems
+    }
+
+    /// The numbers of the episodes in each video.
+    fn numbers_by_video(&self) -> HashMap<PathBuf, Vec<EpisodeNumber>> {
+        let mut numbers: HashMap<PathBuf, Vec<EpisodeNumber>> = HashMap::new();
+        for episode in &self.episodes {
+            for video in videos(&episode.files) {
+                numbers.entry(video.path.clone()).or_default().extend(self.number_of(episode));
+            }
+        }
+        numbers
     }
 
     /// The file of the show also holds the names of the seasons and whether all was watched.

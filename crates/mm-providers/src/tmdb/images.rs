@@ -97,12 +97,7 @@ fn is_vector(path: &str) -> bool {
 }
 
 fn sort(images: &mut [Image], locale: &ScrapeLocale) {
-    let language_rank = |image: &Image| match image.iso_639_1.as_deref() {
-        Some(language) if language == locale.language => 0,
-        Some(language) if language == locale.fallback_language => 1,
-        None => 2,
-        Some(_) => 3,
-    };
+    let language_rank = |image: &Image| locale.rank(image.iso_639_1.as_deref());
     images.sort_by(|left, right| {
         language_rank(left)
             .cmp(&language_rank(right))

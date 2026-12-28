@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::Duration;
 
-use gpui_kit::{Modifiers, TestAppContext, point, px};
+use gpui_kit::TestAppContext;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 
@@ -76,7 +76,8 @@ fn an_image_is_saved_replaced_and_removed(cx: &mut TestAppContext) {
     wait_for("PushButton match", cx);
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     let found = cx.foreground_executor.block_test(app.suggestions(item)).unwrap();
-    let applied = app.apply_match(item, found[0].id.clone(), mm_app::ScrapeOptions::default());
+    let options = mm_app::ScrapeOptions::default();
+    let applied = app.apply_match(item, found[0].id.clone(), options, mm_app::Files::Write);
     cx.foreground_executor.block_test(applied).unwrap();
     go(&workspace, Route::Movie(id), cx);
 
@@ -90,8 +91,9 @@ fn an_image_is_saved_replaced_and_removed(cx: &mut TestAppContext) {
     go(&workspace, page, cx);
     wait_for("PushButton remove", cx);
     click("PushButton remove", cx);
-    let question = cx.debug_bounds("dialog-0").expect("the question");
-    cx.simulate_click(question.bottom_right() - point(px(40.), px(30.)), Modifiers::default());
+    wait_for("PushButton confirm-write", cx);
+    assert!(poster.exists(), "nothing happens before the answer");
+    click("PushButton confirm-write", cx);
     wait(cx, "removed", |_, _| !poster.exists());
 
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -107,4 +109,46 @@ fn an_image_is_saved_replaced_and_removed(cx: &mut TestAppContext) {
     wait_for("artwork-own", cx);
     cx.simulate_keystrokes("enter");
     wait(cx, "the own image is saved", |_, _| content().ends_with("/own.jpg"));
+}
+
+#[gpui_kit::test]
+fn several_backdrops_are_added_one_after_the_other(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, _, cx) = matching_library(temp.path(), &["Salt Road (1998)"], cx);
+    let item = ItemRef::Movie(movie_named(library, "Salt Road", cx));
+    let page = Route::Artwork(item, ArtworkKind::Extrafanart);
+    go(&workspace, page.clone(), cx);
+    for number in [1, 2] {
+        wait_for("PushButton own-image", cx);
+        click("PushButton own-image", cx);
+        cx.simulate_input(&format!("https://images.test/{number}.jpg"));
+        cx.simulate_keystrokes("enter");
+        wait_for("artwork-own", cx);
+        cx.simulate_keystrokes("enter");
+        let file = temp.path().join(format!("Films/Salt Road (1998)/backdrop{number}.jpg"));
+        wait(cx, "saved", |_, _| fs::read_to_string(&file).is_ok_and(|text| text.ends_with(&format!("/{number}.jpg"))));
+        // The page is ready for the next one.
+        wait_for("artwork-Extrafanart-0", cx);
+        assert_eq!(route(&workspace, cx), page);
+        cx.executor().advance_clock(Duration::from_secs(1));
+    }
+    wait_for("current-1", cx);
+    assert!(cx.debug_bounds("current-2").is_none(), "the copies for other servers do not count");
+    let folder = temp.path().join("Films/Salt Road (1998)");
+    assert!(folder.join("extrafanart/fanart1.jpg").exists(), "there are copies");
+    click("PushButton remove", cx);
+    wait_for("PushButton confirm-write", cx);
+    click("PushButton confirm-write", cx);
+    wait(cx, "all removed", |_, _| !folder.join("backdrop2.jpg").exists() && !folder.join("extrafanart").exists());
+}
+
+#[gpui_kit::test]
+fn all_backdrops_can_be_more_backdrops(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("lib/movies", cx);
+    go(&workspace, Link::parse("artwork/movies-9/extrafanart").route, cx);
+    assert!(cx.debug_bounds("image-0").is_some());
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("artwork-Extrafanart-1").is_some());
+    assert!(cx.debug_bounds("PushButton primary").is_some());
 }

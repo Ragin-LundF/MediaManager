@@ -9,6 +9,7 @@ use mm_store::Store;
 use crate::series::Series;
 
 /// A movie or show at some moment.
+#[derive(Clone)]
 pub enum Title {
     Movie(Box<Movie>),
     Show(Box<Series>),
@@ -54,5 +55,6 @@ pub fn is_other_movie(asked: &Movie, now: &Movie) -> bool {
 
 pub fn is_other_show(asked: &Show, now: &Show) -> bool {
     let of = |show: &Show| (show.metadata.ids.clone(), show.metadata.title.clone(), show.metadata.year);
-    asked.locked != now.locked || asked.order != now.order || of(asked) != of(now)
+    let order = |show: &Show| (show.order, show.alternative.clone());
+    asked.locked != now.locked || order(asked) != order(now) || of(asked) != of(now)
 }

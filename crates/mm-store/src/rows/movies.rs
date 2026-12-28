@@ -15,7 +15,10 @@ impl Store {
         self.read(|tx| {
             let library = library.map(|id| id.0);
             let source = "movies m JOIN media_files f ON f.movie_id = m.id WHERE (?1 IS NULL OR m.library_id = ?1)";
-            let mut files = summarize(tx, "m.id", source, [library])?;
+            // Of a movie directly in the root, only what is there itself.
+            let is_home = "CASE m.folder WHEN '' THEN instr(f.path, '/') = 0
+                           ELSE substr(f.path, 1, length(m.folder) + 1) = m.folder || '/' END";
+            let mut files = summarize(tx, "m.id", source, is_home, [library])?;
             let mut statement = tx.prepare_cached(
                 "SELECT m.id, m.library_id, m.set_id, m.title, m.original_title, m.sort_title, m.year, m.genres, m.tags,
                         m.certification, m.rating, m.runtime_minutes, m.edition, m.source, m.watched, m.added,

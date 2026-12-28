@@ -62,7 +62,7 @@ fn keep(store: &Store, Wanted(set, collection): &Wanted, answer: Result<Vec<SetM
 /// For one title the user picked. Nobody waits for the answer, also not when the app ends.
 pub fn after_pick(core: &Arc<Core>, item: ItemRef, scope: &Scope, locale: ScrapeLocale) {
     let wanted = wanted(&core.store, &HashSet::from([item])).pop();
-    let (Some(wanted), Ok(provider)) = (wanted, core.set_provider(&scope.settings)) else { return };
+    let (Some(wanted), Ok(provider)) = (wanted, core.set_provider()) else { return };
     let (core, library) = (Arc::clone(core), scope.library.id);
     core.jobs.runtime().clone().spawn(async move {
         keep(&core.store, &wanted, provider.set_movies(&wanted.1, &locale).await);
@@ -77,10 +77,10 @@ impl Scrape<'_> {
         if wanted.is_empty() {
             return Ok(());
         }
-        let Ok(provider) = self.core.set_provider(&self.scope.settings) else { return Ok(()) };
-        let locale = self.locale();
+        let Ok(provider) = self.core.set_provider() else { return Ok(()) };
+        let locale = self.sources.locale();
         let result = wanted.par_iter().try_for_each(|wanted| {
-            let answer = self.job.wait(provider.set_movies(&wanted.1, &locale)).map_err(Some)?;
+            let answer = self.job.wait(provider.set_movies(&wanted.1, locale)).map_err(Some)?;
             let goes_on = keep(&self.core.store, wanted, answer);
             self.job.items_changed(self.scope.library.id);
             if goes_on { Ok(()) } else { Err(None) }

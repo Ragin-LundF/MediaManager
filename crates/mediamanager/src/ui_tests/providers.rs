@@ -1,8 +1,8 @@
 //! A metadata source without a network: it knows a movie for every name.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -13,9 +13,12 @@ use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::ids::LibraryId;
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::movies::{MovieMetadata, SetMovie};
-use mm_domain::scraped::{MatchReason, ScrapedMovie, ScrapedMovieSet, SearchResult};
+use mm_domain::scraped::{MatchReason, ScrapedEpisode, ScrapedMovie, ScrapedMovieSet, ScrapedShow, SearchResult};
+use mm_domain::tv::{AlternativeOrder, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, OrderKind, ShowMetadata};
 use mm_files::{Existing, LibraryRoot};
-use mm_providers::{MovieProvider, MovieSetProvider, ScrapeLocale, ShowProvider};
+use mm_providers::{
+    ArtworkTarget, MovieProvider, MovieSetProvider, Numbering, OpenSubtitles, ScrapeLocale, ShowProvider, Trakt,
+};
 
 use time::macros::date;
 
@@ -28,8 +31,31 @@ use crate::ui::shell::Workspace;
 pub struct World {
     /// Searching works, but nothing can be fetched.
     pub is_broken: Arc<AtomicBool>,
-    /// Fetching takes until this is `false` again.
+    /// The alternative order of the shows is another one than before.
+    pub is_reordered: Arc<AtomicBool>,
+    /// Fetching and writing take until this is `false` again.
     pub is_slow: Arc<AtomicBool>,
+    /// Where Trakt is.
+    pub trakt: Arc<Mutex<Option<String>>>,
+    /// Where `OpenSubtitles.com` is.
+    pub subtitles: Arc<Mutex<Option<String>>>,
+    /// What went into the keychain.
+    pub secrets: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+/// An app without a library that asks this source.
+pub fn start_with_source<'a>(
+    folder: &Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, World, &'a mut VisualTestContext) {
+    cx.executor().allow_parking();
+    let world = World::default();
+    let opening = backend::open_with(folder.join("data"), Box::new(world.clone()), Box::new(world.clone()));
+    let mut opened = cx.foreground_executor.block_test(opening).unwrap();
+    opened.settings.scan.ffprobe_path = Some(folder.join("no-ffprobe"));
+    opened.settings.trailers.ytdlp_path = Some(folder.join("no-yt-dlp"));
+    let (workspace, cx) = start_on(opened, cx);
+    (workspace, world, cx)
 }
 
 /// A library of movies that nobody has matched yet, and the source for them.
@@ -38,24 +64,18 @@ pub fn matching_library<'a>(
     names: &[&str],
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workspace>, LibraryId, World, &'a mut VisualTestContext) {
-    cx.executor().allow_parking();
-    let world = World::default();
-    let opening = backend::open_with(folder.join("data"), Box::new(Key), Box::new(world.clone()));
-    let mut opened = cx.foreground_executor.block_test(opening).unwrap();
-    opened.settings.scan.ffprobe_path = Some(folder.join("no-ffprobe"));
-    let (workspace, cx) = start_on(opened, cx);
+    let (workspace, world, cx) = start_with_source(folder, cx);
     let library = add_library(folder, names, cx);
     (workspace, library, world, cx)
 }
 
-struct Key;
-
-impl SecretStore for Key {
-    fn get(&self, _: &str) -> Result<Option<String>, KeychainError> {
-        Ok(Some("key".to_owned()))
+impl SecretStore for World {
+    fn get(&self, name: &str) -> Result<Option<String>, KeychainError> {
+        Ok(Some(if name == "opensubtitles-login" { "ada word" } else { "key" }.to_owned()))
     }
 
-    fn set(&self, _: &str, _: &str) -> Result<(), KeychainError> {
+    fn set(&self, name: &str, secret: &str) -> Result<(), KeychainError> {
+        self.secrets.lock().unwrap().push((name.to_owned(), secret.to_owned()));
         Ok(())
     }
 
@@ -74,8 +94,23 @@ impl Services for World {
         Some(Arc::new(self.clone()))
     }
 
-    fn shows(&self, _: &Provider, _: Option<&str>) -> Option<Arc<dyn ShowProvider>> {
-        None
+    fn shows(&self, provider: &Provider, _: Option<&str>) -> Option<Arc<dyn ShowProvider>> {
+        (*provider == Provider::Tmdb).then(|| Arc::new(self.clone()) as _)
+    }
+
+    fn trakt(&self, app: &str) -> Result<Trakt, ProviderError> {
+        let url = self.trakt.lock().unwrap().clone().ok_or(ProviderError::Offline)?;
+        Trakt::at(app, &url, &url)
+    }
+
+    fn subtitles(&self, secrets: &str) -> Result<OpenSubtitles, ProviderError> {
+        let url = self.subtitles.lock().unwrap().clone().ok_or(ProviderError::Offline)?;
+        OpenSubtitles::at(secrets, &url)
+    }
+
+    /// The content is the link.
+    async fn download_subtitle(&self, url: &str) -> Result<Vec<u8>, ImageError> {
+        Ok(url.as_bytes().to_vec())
     }
 
     async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
@@ -83,12 +118,25 @@ impl Services for World {
     }
 
     fn write(&self, root: &LibraryRoot, path: &Path, content: &[u8]) -> Result<(), FileError> {
+        self.wait();
         root.write(path, content, Existing::Replace)
+    }
+
+    fn place(&self, root: &LibraryRoot, path: &Path, source: &Path) -> Result<(), FileError> {
+        self.write(root, path, &std::fs::read(source)?)
     }
 
     /// Nothing may reach the trash of whoever runs the tests.
     fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
         Ok(std::fs::remove_file(root.resolve(path)?)?)
+    }
+}
+
+impl World {
+    fn wait(&self) {
+        while self.is_slow.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -127,9 +175,7 @@ impl MovieProvider for World {
         if self.is_broken.load(Ordering::Relaxed) {
             return Err(ProviderError::Offline);
         }
-        while self.is_slow.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        self.wait();
         let metadata = MovieMetadata { title: id.value.clone(), ids: vec![id.clone()], ..MovieMetadata::default() };
         Ok(ScrapedMovie { metadata, artwork: self.movie_artwork(id, locale).await? })
     }
@@ -172,5 +218,65 @@ impl MovieSetProvider for World {
             movie("last", Some(date!(2001 - 01 - 01))),
             movie("someday", None),
         ])
+    }
+}
+
+/// Every show has the episodes "One", "Two" and "Three" in season 1, and an order that starts with "Three".
+#[async_trait]
+impl ShowProvider for World {
+    fn provider(&self) -> Provider {
+        Provider::Tmdb
+    }
+
+    async fn search_shows(
+        &self,
+        query: &SearchQuery,
+        locale: &ScrapeLocale,
+    ) -> Result<Vec<SearchResult>, ProviderError> {
+        self.search_movies(query, locale).await
+    }
+
+    async fn lookup_show(&self, _: &ExternalId, _: &ScrapeLocale) -> Result<SearchResult, ProviderError> {
+        Err(ProviderError::NotFound)
+    }
+
+    async fn show(&self, show: &ExternalId, _: &ScrapeLocale) -> Result<ScrapedShow, ProviderError> {
+        if self.is_broken.load(Ordering::Relaxed) {
+            return Err(ProviderError::Offline);
+        }
+        let episode = |(title, episode): (&str, u32)| ScrapedEpisode {
+            numbers: EpisodeNumbers { aired: Some(EpisodeNumber { season: 1, episode }), ..EpisodeNumbers::default() },
+            metadata: EpisodeMetadata { title: title.to_owned(), ids: vec![id(title)], ..EpisodeMetadata::default() },
+            artwork: Vec::new(),
+        };
+        Ok(ScrapedShow {
+            metadata: ShowMetadata { title: show.value.clone(), ids: vec![show.clone()], ..ShowMetadata::default() },
+            episodes: [("One", 1), ("Two", 2), ("Three", 3)].map(episode).into(),
+            ..ScrapedShow::default()
+        })
+    }
+
+    async fn orders(&self, _: &ExternalId) -> Result<Vec<AlternativeOrder>, ProviderError> {
+        let name = "Box".to_owned();
+        Ok(vec![AlternativeOrder { provider: Provider::Tmdb, id: "box".to_owned(), name, kind: OrderKind::Dvd }])
+    }
+
+    async fn numbering(&self, _: &ExternalId, _: &str) -> Result<Numbering, ProviderError> {
+        let place = |(title, episode): (&str, u32)| (title.to_owned(), EpisodeNumber { season: 1, episode });
+        let order = if self.is_reordered.load(Ordering::Relaxed) {
+            [("Two", 1), ("One", 2), ("Three", 3)]
+        } else {
+            [("Three", 1), ("One", 2), ("Two", 3)]
+        };
+        Ok(Numbering { seasons: Vec::new(), episodes: order.map(place).into() })
+    }
+
+    async fn show_artwork(
+        &self,
+        _: &ExternalId,
+        _: ArtworkTarget,
+        _: &ScrapeLocale,
+    ) -> Result<Vec<ArtworkCandidate>, ProviderError> {
+        Ok(Vec::new())
     }
 }

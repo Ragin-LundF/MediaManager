@@ -1,0 +1,26 @@
+{
+  "status": "success",
+  "data": [
+    {
+      "objectID": "series-1",
+      "tvdb_id": "1",
+      "name": "Darkness",
+      "type": "series",
+      "year": "2017",
+      "image_url": null
+    },
+    {
+      "objectID": "series-334824",
+      "tvdb_id": "334824",
+      "name": "La Casa de Papel",
+      "type": "series",
+      "year": "2017",
+      "aliases": ["Money Heist"],
+      "translations": { "deu": "Haus des Geldes", "eng": "Money Heist" },
+      "overview": "In the original language.",
+      "overviews": { "deu": "Ein Überfall." },
+      "image_url": "https://artworks.thetvdb.com/banners/posters/1.jpg"
+    }
+  ],
+  "links": { "prev": null, "self": "x", "next": null }
+}

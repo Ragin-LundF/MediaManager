@@ -13,6 +13,8 @@ use gpui_kit::{
     Subscription, Task, Window, div, px, relative,
 };
 
+use super::commands::CommandsPane;
+use super::connections::ConnectionsPane;
 use super::edits::LibraryEdits;
 use super::general::{AppearancePane, ShortcutsPane, SystemPane};
 use super::groups::{Group, Hit, search};
@@ -130,8 +132,10 @@ impl SettingsView {
             }
             Group::Servers => cx.new(|cx| ServersPane::new(scope, true, cx)).into(),
             Group::Sources => cx.new(|cx| SourcesPane::new(show, window, cx)).into(),
+            Group::Connections => cx.new(|cx| ConnectionsPane::new(window, cx)).into(),
             Group::Artwork => cx.new(|cx| ArtworkPane::new(scope, window, cx)).into(),
             Group::Renaming => cx.new(|cx| RenamingPane::new(scope, window, cx)).into(),
+            Group::Commands => cx.new(|cx| CommandsPane::new(window, cx)).into(),
             Group::Appearance => cx.new(|_| AppearancePane).into(),
             Group::Shortcuts => cx.new(|_| ShortcutsPane).into(),
             Group::System => cx.new(|cx| SystemPane::new(window, cx)).into(),

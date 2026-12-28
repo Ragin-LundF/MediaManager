@@ -28,11 +28,21 @@ pub struct Unit {
     /// A folder the item needs for itself.
     pub claim: Option<PathBuf>,
     pub conflicts: Vec<RenameConflict>,
+    /// See [`mm_domain::rename::ItemRename::stays`].
+    pub stays: Vec<PathBuf>,
 }
 
 impl Unit {
     pub fn new(item: ItemRef, root: RootId) -> Self {
-        Self { items: vec![item], root, parent: None, phases: Default::default(), claim: None, conflicts: Vec::new() }
+        Self {
+            items: vec![item],
+            root,
+            parent: None,
+            phases: Default::default(),
+            claim: None,
+            conflicts: Vec::new(),
+            stays: Vec::new(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {

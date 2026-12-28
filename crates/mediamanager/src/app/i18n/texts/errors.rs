@@ -39,8 +39,13 @@ pub const TEXTS: &[Text] = &[
     ("error.target_exists", "A file with this name exists already.", "Eine Datei mit diesem Namen gibt es schon."),
     (
         "error.changed",
-        "It has changed since the preview. Look at a new one.",
-        "Es hat sich seit der Vorschau geändert. Bitte neu ansehen.",
+        "It has changed meanwhile, so nothing was written. Do it again to see a new preview.",
+        "Es hat sich inzwischen geändert, deshalb wurde nichts geschrieben. Starte es noch einmal, um eine neue Vorschau zu sehen.",
+    ),
+    (
+        "error.files_changed",
+        "Something has changed since the preview, so nothing was written. Look at a new one.",
+        "Seit der Vorschau hat sich etwas geändert, deshalb wurde nichts geschrieben. Bitte neu ansehen.",
     ),
     (
         "error.changed_meanwhile",
@@ -52,6 +57,26 @@ pub const TEXTS: &[Text] = &[
         "Files that do not belong to the title stayed there.",
         "Dateien, die nicht zum Titel gehören, sind dort geblieben.",
     ),
+    (
+        "error.unclear",
+        "Files that change names with each other: it is not certain whether that had happened. Check the names yourself.",
+        "Dateien, die ihre Namen tauschen: Es ist nicht sicher, ob das schon passiert war. Prüfe die Namen selbst.",
+    ),
+    (
+        "error.not_trashed",
+        "Renamed, but an unwanted file could not go to the Trash. It is still there.",
+        "Umbenannt, aber eine unerwünschte Datei konnte nicht in den Papierkorb. Sie ist noch da.",
+    ),
+    (
+        "error.in_trash",
+        "The rename put this in the Trash, and it is still there. Put it back yourself if you need it.",
+        "Das hat die Umbenennung in den Papierkorb gelegt, und dort liegt es noch. Hole es selbst zurück, wenn du es brauchst.",
+    ),
+    (
+        "error.missing",
+        "The file has none of these names any more. Everything else was finished.",
+        "Die Datei gibt es unter keinem dieser Namen mehr. Alles andere ist erledigt.",
+    ),
     ("error.invalid_path", "This path cannot be used.", "Dieser Pfad ist nicht benutzbar."),
     ("error.invalid_data", "The content cannot be read.", "Der Inhalt ist nicht lesbar."),
     (
@@ -59,12 +84,63 @@ pub const TEXTS: &[Text] = &[
         "ffprobe is not installed. Install FFmpeg to read video details.",
         "ffprobe ist nicht installiert. Installiere FFmpeg, um Videodaten zu lesen.",
     ),
+    (
+        "error.ytdlp_missing",
+        "yt-dlp is not installed. Install it to load trailers, or choose it in Settings, System.",
+        "yt-dlp ist nicht installiert. Installiere es, um Trailer zu laden, oder wähle es in Einstellungen, System.",
+    ),
+    (
+        "error.trailer_failed",
+        "The trailer could not be loaded. Choose it once more, or another one, in the menu of the title. If none works, update yt-dlp; the log file says more.",
+        "Der Trailer ließ sich nicht laden. Wähle ihn im Menü des Titels noch einmal aus, oder einen anderen. Klappt keiner, aktualisiere yt-dlp; mehr steht in der Protokolldatei.",
+    ),
+    (
+        "error.no_trailer",
+        "No trailer is known. Another match may find one.",
+        "Kein Trailer bekannt. Neu zuordnen findet vielleicht einen.",
+    ),
+    (
+        "error.not_probed",
+        "Its video data is not read yet, so subtitles inside it are unknown and none was loaded. Try again when it is there; it needs ffprobe (Settings, System).",
+        "Die Videodaten sind noch nicht gelesen. Untertitel im Video sind damit unbekannt, und es wurde keiner geladen. Versuche es wieder, wenn sie da sind; dafür ist ffprobe nötig (Einstellungen, System).",
+    ),
+    ("error.no_subtitle", "A subtitle was not found in every language.", "Nicht in jeder Sprache gibt es Untertitel."),
+    (
+        "error.quota_used",
+        "Your account has no downloads left today.",
+        "Dein Konto hat heute keine Downloads mehr übrig.",
+    ),
     ("error.network", "No connection to the server.", "Keine Verbindung zum Server."),
     ("error.rate_limited", "Too many requests. Try again later.", "Zu viele Anfragen. Versuche es später erneut."),
     ("error.unauthorized", "The API key is missing or wrong.", "Der API-Schlüssel fehlt oder ist falsch."),
+    (
+        "error.account_limit",
+        "The account there is full. The rest was sent.",
+        "Das Konto dort ist voll. Der Rest wurde übertragen.",
+    ),
+    (
+        "error.unknown_folders",
+        "The server has none of the changed folders. Check its folders in Settings, Connections.",
+        "Der Server hat keinen der geänderten Ordner. Prüfe seine Ordner in Einstellungen, Verbindungen.",
+    ),
+    (
+        "error.other_sync",
+        "Another sync came first. Compare again when it is done.",
+        "Ein anderer Abgleich kam zuvor. Vergleiche noch einmal, wenn er fertig ist.",
+    ),
     ("error.no_match", "No title fits well enough.", "Kein Titel passt gut genug."),
     ("error.no_title", "A title is needed.", "Ein Titel ist nötig."),
     ("error.locked", "This title is locked.", "Dieser Titel ist gesperrt."),
+    (
+        "error.episode_locked",
+        "{episode} is locked. Unlock this episode first; nothing was changed.",
+        "{episode} ist gesperrt. Entsperre diese Folge zuerst; nichts wurde geändert.",
+    ),
+    (
+        "error.number_taken",
+        "Another file is {number} already. Change the numbers of both files together.",
+        "Eine andere Datei ist schon {number}. Ändere die Nummern beider Dateien zusammen.",
+    ),
     ("error.not_matched", "Match this title first.", "Ordne diesen Titel zuerst zu."),
     (
         "error.unused_artwork",

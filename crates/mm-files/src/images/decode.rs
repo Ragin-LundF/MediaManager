@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Limits};
 
 use super::error::ImageError;
 
@@ -10,6 +10,8 @@ use super::error::ImageError;
 pub const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 /// Twice an 8K image.
 const MAX_PIXELS: u64 = 66_000_000;
+/// Real ones have less than a tenth; a JPEG cannot hold more than 16 MB.
+const MAX_PROFILE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DECODER_BYTES: u64 = 600 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,19 @@ pub fn decode(content: &[u8]) -> Result<DynamicImage, ImageError> {
         image::ImageError::Limits(_) => ImageError::TooLarge,
         _ => ImageError::Unreadable,
     })
+}
+
+/// Like [`decode`], and turned the way a camera noted it: a new file does not have that note any more. Also gives the
+/// colour profile, if it is for the RGB colours that decoding gives.
+pub fn decode_upright(content: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), ImageError> {
+    let mut image = decode(content)?;
+    let notes = reader(content)?.into_decoder().and_then(|mut decoder| {
+        // A damaged profile is no reason to have no image.
+        Ok((decoder.orientation()?, decoder.icc_profile().unwrap_or_default()))
+    });
+    let (orientation, profile) = notes.map_err(|_| ImageError::Unreadable)?;
+    image.apply_orientation(orientation);
+    Ok((image, profile.filter(|profile| profile.get(16..20) == Some(b"RGB ") && profile.len() <= MAX_PROFILE_BYTES)))
 }
 
 pub fn read_image(path: &Path) -> Result<Vec<u8>, ImageError> {

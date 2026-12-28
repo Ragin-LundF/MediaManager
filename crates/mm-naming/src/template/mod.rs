@@ -14,7 +14,7 @@ mod values;
 use mm_domain::profile::RenameTemplates;
 use thiserror::Error;
 
-pub(crate) use media::resolution_name;
+pub use media::resolution_name;
 pub use sample::example;
 pub use token::tokens;
 

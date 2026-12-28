@@ -32,6 +32,8 @@ pub enum Row {
     Title(usize),
     Reason(usize, usize),
     Change(usize, usize),
+    Stays(usize, usize),
+    Trash(usize, usize),
 }
 
 /// Conflicts of one title that get a row of their own.
@@ -44,6 +46,8 @@ pub fn rows(titles: &[TitleChange], closed: &HashSet<usize>) -> Vec<Row> {
         rows.extend((0..title.conflicts.len().min(REASONS)).map(|reason| Row::Reason(index, reason)));
         if !closed.contains(&index) {
             rows.extend((0..title.changes.len()).map(|change| Row::Change(index, change)));
+            rows.extend((0..title.stays.len()).map(|file| Row::Stays(index, file)));
+            rows.extend((0..title.trash.len()).map(|file| Row::Trash(index, file)));
         }
     }
     rows
@@ -90,6 +94,8 @@ fn draw_row(page: &RenamePage, preview: &Preview, row: Row, cx: &mut Context<Ren
         Row::Title(title) => title_row(preview, title, cx),
         Row::Reason(title, reason) => reason_row(page, preview, title, reason, cx),
         Row::Change(title, change) => change_row(preview, title, change, cx),
+        Row::Stays(title, file) => stays_row(preview, title, file, cx),
+        Row::Trash(title, file) => trash_row(preview, title, file, cx),
     }
 }
 
@@ -125,7 +131,10 @@ fn title_row(preview: &Preview, index: usize, cx: &mut Context<RenamePage>) -> A
             });
         }));
     let key = if title.file_count() == 1 { "rename.files_one" } else { "rename.files" };
-    let files = if can_run { tr(key, &[("n", &number(title.file_count()))]) } else { t("rename.stays").to_owned() };
+    let mut files = if can_run { tr(key, &[("n", &number(title.file_count()))]) } else { t("rename.stays").to_owned() };
+    if !title.trash.is_empty() {
+        files = tr("rename.and_trash", &[("files", &files), ("n", &number(title.trash.len()))]);
+    }
     let label = if is_closed { t("rename.expand") } else { t("rename.collapse") };
     let fold = PushButton::icon(("fold", index), if is_closed { "chevron-right" } else { "chevron-down" }, label)
         .on_click(cx.listener(move |page, _, _, cx| {
@@ -188,7 +197,7 @@ fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<R
     let change = &title.changes[at];
     let (from, to) = title.sides(change);
     let look = ChangeLook {
-        is_folder: change.is_folder,
+        kind: if change.is_folder { LineKind::Folder } else { LineKind::File },
         has_conflict: change.conflicted,
         is_off: change.conflicted || preview.left_out.contains(&index),
     };
@@ -197,9 +206,42 @@ fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<R
         .into_any_element()
 }
 
+/// A file of a merged movie that keeps its place, beside the word that says so.
+fn stays_row(preview: &Preview, index: usize, file: usize, cx: &App) -> AnyElement {
+    let title = &preview.titles[index];
+    let look = ChangeLook { is_off: true, ..ChangeLook::default() };
+    let path = title.stays[file].display().to_string();
+    change_line(index * 100_000 + title.changes.len() + file, &path, t("rename.left"), look, cx)
+        .debug_selector(move || format!("stays {index} {file}"))
+        .into_any_element()
+}
+
+/// An unwanted file, beside the word for where it goes.
+fn trash_row(preview: &Preview, index: usize, file: usize, cx: &App) -> AnyElement {
+    let title = &preview.titles[index];
+    let is_out = preview.left_out.contains(&index);
+    let look = ChangeLook { is_off: is_out, kind: LineKind::Trash, ..ChangeLook::default() };
+    let text = if is_out { t("rename.left") } else { t("rename.to_trash") };
+    let id = index * 100_000 + title.changes.len() + title.stays.len() + file;
+    change_line(id, &title.trash[file].display().to_string(), text, look, cx)
+        .debug_selector(move || format!("trash {index} {file}"))
+        .into_any_element()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineKind {
+    #[default]
+    File,
+    Folder,
+    /// The new side is no name but says that the file goes to the Trash.
+    Trash,
+    /// The old side has all names of a file that is at none of them.
+    Missing,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct ChangeLook {
-    pub is_folder: bool,
+    pub kind: LineKind,
     pub has_conflict: bool,
     /// It keeps its name, so the differences do not matter.
     pub is_off: bool,
@@ -208,7 +250,11 @@ pub struct ChangeLook {
 /// An old and a new name beside each other, with their differences marked. `id` tells the lines of a list apart.
 pub fn change_line(id: usize, from: &str, to: &str, look: ChangeLook, cx: &App) -> gpui_kit::Div {
     let theme = theme(cx);
-    let (removed, added) = if look.is_off { Default::default() } else { changed(from, to) };
+    let (removed, added) = if look.is_off || matches!(look.kind, LineKind::Trash | LineKind::Missing) {
+        Default::default()
+    } else {
+        changed(from, to)
+    };
     let cut = HighlightStyle {
         background_color: Some(theme.colors.diff_cut),
         strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: None }),
@@ -230,10 +276,15 @@ pub fn change_line(id: usize, from: &str, to: &str, look: ChangeLook, cx: &App) 
             .child(StyledText::new(full.clone()).with_highlights(marks.into_iter().map(|mark| (mark, style))))
             .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
     };
-    let kind = if look.is_folder { "folder" } else { "file" };
+    let kind = match look.kind {
+        LineKind::File => "file",
+        LineKind::Folder => "folder",
+        LineKind::Trash => "trash-2",
+        LineKind::Missing => "triangle-alert",
+    };
     line(cx)
         .gap(px(12.))
-        .when(look.is_folder, |row| row.font_weight(FontWeight::SEMIBOLD))
+        .when(look.kind == LineKind::Folder, |row| row.font_weight(FontWeight::SEMIBOLD))
         .when(look.has_conflict, |row| row.bg(theme.colors.error.opacity(0.08)))
         .when(look.is_off, |row| row.text_color(theme.colors.text_muted))
         .child(

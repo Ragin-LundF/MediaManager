@@ -1,7 +1,7 @@
 //! Writes files in one step: a reader sees the old content or the new one, never a part.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read};
 use std::path::Path;
 
 use tempfile::{Builder, TempPath};
@@ -29,13 +29,21 @@ impl LibraryRoot {
     /// The path is not inside the root, a file is there and must be kept, or the disk refuses it. The old file is
     /// untouched then, or in the trash when the very last step failed.
     pub fn write(&self, path: &Path, content: &[u8], existing: Existing) -> Result<(), FileError> {
+        self.write_with(path, &mut &*content, existing, trash::send)
+    }
+
+    /// Like [`Self::write`], with what is left in `content`, however large.
+    ///
+    /// # Errors
+    /// The same, or `content` cannot be read.
+    pub fn write_from(&self, path: &Path, content: &mut dyn Read, existing: Existing) -> Result<(), FileError> {
         self.write_with(path, content, existing, trash::send)
     }
 
     fn write_with(
         &self,
         path: &Path,
-        content: &[u8],
+        content: &mut dyn Read,
         existing: Existing,
         trash: impl Fn(&Path) -> Result<(), FileError>,
     ) -> Result<(), FileError> {
@@ -67,7 +75,7 @@ impl LibraryRoot {
 }
 
 /// The file is removed again when the result is dropped.
-fn write_temp(folder: &Path, content: &[u8], old: Option<&fs::Metadata>) -> io::Result<TempPath> {
+fn write_temp(folder: &Path, content: &mut dyn Read, old: Option<&fs::Metadata>) -> io::Result<TempPath> {
     let mut builder = Builder::new();
     builder.prefix(".mm-write-").suffix(".tmp");
     // Media servers often run as another user: as readable as any new file, not private as temporary files are.
@@ -76,7 +84,7 @@ fn write_temp(folder: &Path, content: &[u8], old: Option<&fs::Metadata>) -> io::
     #[cfg(unix)]
     builder.permissions(permissions);
     let mut file = builder.tempfile_in(folder)?;
-    file.write_all(content)?;
+    io::copy(content, &mut file)?;
     if let Some(old) = old
         && let Err(error) = file.as_file().set_permissions(old.permissions())
     {
@@ -127,7 +135,7 @@ mod tests {
         root.write(Path::new(NFO), b"old", Existing::Trash).unwrap();
         let trashed = Cell::new(false);
 
-        root.write_with(Path::new(NFO), b"new", Existing::Trash, |path| {
+        root.write_with(Path::new(NFO), &mut &b"new"[..], Existing::Trash, |path| {
             assert_eq!(fs::read(path).unwrap(), b"old");
             trashed.set(true);
             Ok(fs::remove_file(path)?)
@@ -143,8 +151,9 @@ mod tests {
         let (temp, root) = folder();
         root.write(Path::new(NFO), b"old", Existing::Keep).unwrap();
 
-        let result =
-            root.write_with(Path::new(NFO), b"new", Existing::Trash, |_| Err(FileError::Trash("no trash".into())));
+        let result = root.write_with(Path::new(NFO), &mut &b"new"[..], Existing::Trash, |_| {
+            Err(FileError::Trash("no trash".into()))
+        });
 
         assert!(matches!(result, Err(FileError::Trash(_))));
         assert_eq!(fs::read(temp.path().join(NFO)).unwrap(), b"old");

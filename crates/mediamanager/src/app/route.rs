@@ -5,6 +5,8 @@ use std::sync::Arc;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
 
+use super::criteria::Criterion;
+use super::library_look::Order;
 use super::title::Gap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +31,8 @@ pub enum Route {
     /// The files of a library whose names differ, or the given titles.
     Rename(LibraryId, Option<Arc<[ItemRef]>>),
     RenameHistory,
+    /// Movies of all libraries that are there more than once.
+    Duplicates,
     FirstRun,
 }
 
@@ -36,6 +40,9 @@ pub enum Route {
 pub struct Show {
     pub gap: Option<Gap>,
     pub text: String,
+    pub criteria: Vec<Criterion>,
+    /// `None` keeps the order.
+    pub order: Option<Order>,
 }
 
 impl Route {

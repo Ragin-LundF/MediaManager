@@ -16,6 +16,7 @@ use std::time::Duration;
 use mm_domain::streams::{HdrFormat, MediaInfo};
 
 pub use error::ProbeError;
+pub use find::{find_program, program_folders};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
@@ -33,7 +34,7 @@ impl Ffprobe {
     /// # Errors
     /// [`ProbeError::NotFound`] if there is no executable; a configured path that does not work is not replaced.
     pub fn locate(configured: Option<&Path>) -> Result<Self, ProbeError> {
-        let program = find::find(configured).ok_or(ProbeError::NotFound)?;
+        let program = find_program("ffprobe", configured).ok_or(ProbeError::NotFound)?;
         Ok(Self { program, timeout: DEFAULT_TIMEOUT })
     }
 

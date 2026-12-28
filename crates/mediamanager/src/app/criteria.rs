@@ -6,11 +6,14 @@ use std::collections::HashMap;
 use mm_domain::release::{MediaSource, Resolution};
 use mm_domain::rows::AttentionFlag;
 use mm_domain::streams::HdrFormat;
+use serde::{Deserialize, Serialize};
 
 use super::title::{Title, TitleRow};
 
 /// One property of a title. Titles fit when they have one of the chosen values of every chosen [`Facet`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Saved with a view: a changed name makes saved views unreadable.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Criterion {
     Watched(bool),
     Genre(String),

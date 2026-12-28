@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, RootId, Timestamp};
 use mm_domain::movies::Movie;
-use rusqlite::{OptionalExtension, Row, Transaction, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::sql::{Json, json, path, path_text, user_state};
 use crate::{Result, Store, files, items};
@@ -13,7 +16,10 @@ impl Store {
                 return Ok(None);
             };
             let mut files = files::load(tx, "f.movie_id", "media_files f WHERE f.movie_id = ?1", [id.0])?;
-            movie.files = files.remove(&id.0).unwrap_or_default();
+            let mut files = files.remove(&id.0).unwrap_or_default();
+            // Versions can lie elsewhere; what is in the folder of the movie counts first.
+            files.sort_by_key(|file| !movie.is_home(&file.path));
+            movie.files = files;
             Ok(Some(movie))
         })
     }
@@ -34,6 +40,34 @@ impl Store {
         })
     }
 
+    /// Stores what the user made of the videos of some movies, all or nothing: `first` consists of what the user
+    /// decided from now on, `other` lost videos to it, and `gone` have none left. Returns the id of `first`.
+    pub fn sort_movies(&self, first: &Movie, other: Option<&Movie>, gone: &[ItemRef]) -> Result<MovieId> {
+        self.write(|tx| {
+            let had_rating = tx
+                .prepare_cached("SELECT 1 FROM movies WHERE id = ?1 AND user_rating IS NOT NULL")?
+                .exists([first.id.0])?;
+            // Before the others: it takes over the files with all that is known of them.
+            let id = save_movie(tx, first)?;
+            if !had_rating {
+                keep_time_of_rating(tx, id, gone)?;
+            }
+            tx.prepare_cached("UPDATE movies SET by_hand = 1 WHERE id = ?1")?.execute([id.0])?;
+            other.map(|movie| save_movie(tx, movie)).transpose()?;
+            items::remove(tx, gone)?;
+            Ok(id)
+        })
+    }
+
+    /// The movies of a library whose videos the user put together, each with its folder.
+    pub fn movies_by_hand(&self, library: LibraryId) -> Result<HashMap<MovieId, PathBuf>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached("SELECT id, folder FROM movies WHERE library_id = ?1 AND by_hand")?;
+            let movies = statement.query_map([library.0], |row| Ok((MovieId(row.get("id")?), path(row, "folder")?)))?;
+            Ok(movies.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// Per movie its titles, cast and directors in lower case, one per line.
     pub fn movie_search_texts(&self) -> Result<Vec<(MovieId, String)>> {
         self.read(|tx| {
@@ -42,6 +76,22 @@ impl Store {
             Ok(texts.collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+/// A rating taken over from one of `others` is as old as it was there, not of now as the trigger thinks.
+fn keep_time_of_rating(tx: &Connection, movie: MovieId, others: &[ItemRef]) -> Result<()> {
+    let mut statement = tx.prepare_cached(
+        "UPDATE movies SET user_rated = other.user_rated FROM (SELECT user_rating, user_rated FROM movies WHERE id = ?2)
+            AS other WHERE movies.id = ?1 AND movies.user_rating = other.user_rating",
+    )?;
+    for other in others {
+        if let ItemRef::Movie(other) = other
+            && statement.execute([movie.0, other.0])? > 0
+        {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn movie_without_files(row: &Row<'_>) -> rusqlite::Result<Movie> {
@@ -63,7 +113,7 @@ fn movie_without_files(row: &Row<'_>) -> rusqlite::Result<Movie> {
     })
 }
 
-fn save_movie(tx: &Transaction<'_>, movie: &Movie) -> Result<MovieId> {
+fn save_movie(tx: &Connection, movie: &Movie) -> Result<MovieId> {
     let metadata = &movie.metadata;
     let id = tx
         .prepare_cached(

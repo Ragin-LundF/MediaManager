@@ -4,7 +4,7 @@
 mod assign;
 mod fields;
 
-use mm_domain::ids::{LibraryId, ShowId};
+use mm_domain::ids::{ItemRef, LibraryId, ShowId};
 use mm_domain::jobs::ItemError;
 use mm_domain::locks::LockedFields;
 use mm_domain::metadata::UserState;
@@ -18,7 +18,7 @@ use crate::items::{Picked, Scope};
 use crate::nfo::{NfoMode, save_movie};
 use crate::series::Series;
 use crate::sets::Sets;
-use crate::{App, AppEvent, Error, Reply, Result};
+use crate::{App, AppEvent, Error, Files, Reply, Result};
 
 /// An item after saving.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,11 +44,10 @@ impl App {
     /// the movie to that set. `after.locked` decides about locks: the caller adds those of the changed fields if the
     /// settings say so, as only it knows which ones the user took away again.
     ///
-    /// Fails with [`Error::NoTitle`] or [`Error::NotFound`].
-    pub fn save_movie(&self, before: Movie, after: Movie) -> Reply<Saved<Movie>> {
-        self.run(move |core| {
+    /// Fails with [`Error::NoTitle`], [`Error::NotFound`] or [`Error::FilesChanged`].
+    pub fn save_movie(&self, before: Movie, after: Movie, files: Files) -> Reply<Saved<Movie>> {
+        self.change(files, ItemRef::Movie(before.id), move |core| {
             require_title(&after.metadata.title)?;
-            let _changes = core.change_items();
             let mut movie = core.store.movie(before.id)?.ok_or(Error::NotFound)?;
             let scope = Scope::load(&core.store, movie.library_id)?;
             movie.metadata.take_changes(&before.metadata, &after.metadata);
@@ -62,16 +61,16 @@ impl App {
         })
     }
 
-    /// Stores the changed metadata, locks, episode order, rating and note of a show, like [`Self::save_movie`].
-    pub fn save_show(&self, before: Show, after: Show) -> Reply<Saved<Show>> {
-        self.run(move |core| {
+    /// Stores the changed metadata, locks, rating and note of a show, like [`Self::save_movie`].
+    pub fn save_show(&self, before: Show, after: Show, files: Files) -> Reply<Saved<Show>> {
+        self.change(files, ItemRef::Show(before.id), move |core| {
             require_title(&after.metadata.title)?;
             let id = before.id;
             let (series, problems) = edit_series(core, id, |series| {
                 let show = &mut series.show;
                 show.metadata.take_changes(&before.metadata, &after.metadata);
                 lock(&mut show.locked, &before.locked, &after.locked);
-                take_changes!(show, before, after; order, user_rating, note);
+                take_changes!(show, before, after; user_rating, note);
                 Ok(())
             })?;
             Ok(Saved { item: series.show, problems })
@@ -79,8 +78,8 @@ impl App {
     }
 
     /// Stores the changed metadata and locks of a season, like [`Self::save_movie`].
-    pub fn save_season(&self, before: Season, after: Season) -> Reply<Saved<Season>> {
-        self.run(move |core| {
+    pub fn save_season(&self, before: Season, after: Season, files: Files) -> Reply<Saved<Season>> {
+        self.change(files, ItemRef::Season(before.id), move |core| {
             let (id, show) = (before.id, before.show_id);
             let (series, problems) = edit_series(core, show, |series| {
                 let season = series.seasons.iter_mut().find(|season| season.id == id).ok_or(Error::NotFound)?;
@@ -94,8 +93,8 @@ impl App {
     }
 
     /// Stores the changed metadata, locks, numbers, user data and source of an episode, like [`Self::save_movie`].
-    pub fn save_episode(&self, before: Episode, after: Episode) -> Reply<Saved<Episode>> {
-        self.run(move |core| {
+    pub fn save_episode(&self, before: Episode, after: Episode, files: Files) -> Reply<Saved<Episode>> {
+        self.change(files, ItemRef::Episode(before.id), move |core| {
             let (id, show) = (before.id, before.show_id);
             let (series, problems) = edit_series(core, show, |series| {
                 let episode = series.episodes.iter_mut().find(|episode| episode.id == id).ok_or(Error::NotFound)?;
@@ -111,12 +110,8 @@ impl App {
     }
 }
 
-fn edit_series(
-    core: &Core,
-    id: ShowId,
-    edit: impl FnOnce(&mut Series) -> Result<()>,
-) -> Result<(Series, Vec<ItemError>)> {
-    let _changes = core.change_items();
+/// The caller holds `Core::change_items`.
+fn edit_series(core: &Core, id: ShowId, edit: impl Fn(&mut Series) -> Result<()>) -> Result<(Series, Vec<ItemError>)> {
     let before = Series::load(&core.store, id)?.ok_or(Error::NotFound)?;
     let library: LibraryId = before.show.library_id;
     let scope = Scope::load(&core.store, library)?;

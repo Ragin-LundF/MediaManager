@@ -30,7 +30,7 @@ pub fn has_changes<'a>(
     paths: impl IntoIterator<Item = &'a PathBuf>,
     cancel: &AtomicBool,
 ) -> bool {
-    let snapshot = Snapshot::new(request.root.id, request.known);
+    let snapshot = Snapshot::new(request.root, request.known);
     let walker = Walker::new(request, &snapshot, cancel, &|_| {});
     let unassigned = unassigned.iter().filter_map(|video| Some((key(video)?, video.as_path()))).collect();
     let library = Library { root: &request.root.path, walker: &walker, snapshot: &snapshot, unassigned };

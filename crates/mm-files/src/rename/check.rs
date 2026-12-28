@@ -76,6 +76,11 @@ impl<'a> RootCheck<'a> {
                 self.overlay.remove(path);
                 Ok(())
             }
+            RenameOperation::Trash { path, .. } => {
+                self.source_volume(path).map_err(|error| PathFailure::new(path, error))?;
+                self.overlay.remove(path);
+                Ok(())
+            }
         }
     }
 

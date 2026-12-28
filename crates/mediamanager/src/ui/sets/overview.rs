@@ -15,7 +15,7 @@ use super::slots::{Slot, hole_front, missing_count, missing_text, slots};
 use super::{Movies, color, count_text};
 use crate::app::actions::{Go, Primary};
 use crate::app::backend::{self, error_text};
-use crate::app::commands::{self, Command};
+use crate::app::commands::{self, Command, WithFiles};
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
@@ -141,7 +141,8 @@ impl SetsPage {
     /// Finds out which movies belong to the sets.
     fn look_up(&self) -> Command {
         let sets = self.sets.iter().flatten().flatten().map(|set| ItemRef::MovieSet(set.id));
-        Command::Match(self.library, sets.collect(), ScrapeOptions::for_set_lists())
+        // The lists are for the app only.
+        Command::Match(self.library, sets.collect(), ScrapeOptions::for_set_lists(), WithFiles::No)
     }
 
     #[expect(

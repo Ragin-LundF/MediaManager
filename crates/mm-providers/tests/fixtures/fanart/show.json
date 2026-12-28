@@ -1,0 +1,12 @@
+{
+  "name": "Dark",
+  "thetvdb_id": "334824",
+  "tvposter": [{ "id": "1", "url": "https://assets.fanart.tv/fanart/tv/334824/tvposter/p.jpg", "lang": "de", "likes": "3" }],
+  "characterart": [{ "id": "2", "url": "https://assets.fanart.tv/fanart/tv/334824/characterart/c.png", "lang": "00", "likes": "1" }],
+  "seasonposter": [
+    { "id": "3", "url": "https://assets.fanart.tv/fanart/tv/334824/seasonposter/s1-en.jpg", "lang": "en", "likes": "4", "season": "1" },
+    { "id": "4", "url": "https://assets.fanart.tv/fanart/tv/334824/seasonposter/s1-de.jpg", "lang": "de", "likes": "0", "season": "1" },
+    { "id": "5", "url": "https://assets.fanart.tv/fanart/tv/334824/seasonposter/all.jpg", "lang": "de", "likes": "7", "season": "all" }
+  ],
+  "seasonthumb": [{ "id": "6", "url": "https://assets.fanart.tv/fanart/tv/334824/seasonthumb/s2.jpg", "lang": "de", "likes": "0", "season": "2" }]
+}

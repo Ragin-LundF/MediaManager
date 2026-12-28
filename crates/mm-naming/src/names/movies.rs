@@ -1,10 +1,10 @@
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::files::FileRole;
+use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::movies::{Movie, MovieLayout};
 use mm_domain::profile::{MediaServer, Profile};
 
 use super::pattern::{BASE, expand, own_patterns, without_base, word_of};
-use super::{Image, clean_extension, video_bases};
+use super::{Image, clean_extension, versions, video_bases};
 use crate::discs::home_of_loose;
 
 /// What decides the names of a movie's files.
@@ -22,7 +22,16 @@ impl MoviePlace {
         let has_loose_disc = videos.any(|video| home_of_loose(&video.path).is_some());
         // A loose disc needs the names of a disc, but has no disc folder to put an NFO into: like a HD DVD.
         let layout = if has_loose_disc { MovieLayout::HdDvdFolder } else { movie.layout };
-        Self { layout, bases: video_bases(&movie.files) }
+        let present: Vec<&MediaFile> =
+            movie.files.iter().filter(|file| file.role == FileRole::Video && !file.missing).collect();
+        // A version in another folder has no use for files here.
+        let here: Vec<MediaFile> = versions(&present)
+            .into_iter()
+            .filter(|parts| parts.iter().any(|part| movie.is_home(&part.path)))
+            .flatten()
+            .cloned()
+            .collect();
+        Self { layout, bases: video_bases(if here.is_empty() { &movie.files } else { &here }) }
     }
 
     /// Versions share their artwork, and a disc has no video name: both use names like `poster.jpg`.

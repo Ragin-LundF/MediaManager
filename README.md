@@ -20,8 +20,14 @@ All titles and posters in the pictures are invented (demo mode).
 - **NFO files and artwork** with the names each of your media servers reads.
 - **Matching** by ID, title and year. What is not certain waits for your decision.
 - **Movie sets** that show which movies you do not have yet.
-- **Renaming** by templates, with a preview and undo.
-- Posters, spines or a table; five themes, light and dark; German and English; everything by keyboard (⌘K).
+- **Duplicates** next to each other with resolution, codec, languages and size (Go > Duplicate Movies). You decide which stays.
+- **Versions**: name them, split a file off as its own movie, or merge movies into one. Rescans keep what you decided.
+- **Renaming** by templates, with a preview and undo. A library can choose its own rename profile, and unwanted files can
+  go to the Trash on the way.
+- **Many titles at once**: genres, tags, studios, age rating and set of a whole selection, with the changes in the NFO
+  files shown before they are written.
+- **Saved views** keep a filter, search and order under a name. Any list can be exported as a web page, CSV or JSON.
+- Posters, spines or a table with the columns you want; five themes, light and dark; German and English; everything by keyboard (⌘K).
 
 ## Start
 
@@ -35,6 +41,23 @@ At the first start, choose your media servers and add a folder. The scan reads w
 ask for an API key and enter it in Settings > Metadata sources. It is kept in the macOS keychain. Series work without a
 key, through [TVmaze](https://www.tvmaze.com).
 
+More sources are optional, each with a key of your own in the same place: [TheTVDB](https://www.thetvdb.com) for series
+and movies (some keys need a PIN too), [fanart.tv](https://fanart.tv) for artwork (a project key, not only a personal one), and [OMDb](https://www.omdbapi.com)
+for the ratings of IMDb, Rotten Tomatoes and Metacritic. The first source says which title it is, the next ones fill what
+it left empty; "Which source for what" on the same page sets the order.
+
+## Trailers and subtitles
+
+Trailers are loaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which you install and keep up to date yourself, with
+ffmpeg beside it (`brew install yt-dlp ffmpeg`). The app finds it, or you choose it in Settings > System. Pick a trailer
+in the menu of a title, or get the missing ones for a selection. "Get trailers after a match" is off until you want it.
+
+Subtitles come from [OpenSubtitles.com](https://www.opensubtitles.com), with an API key and an account of your own
+(Settings > Metadata sources). Pick one for a video, or get what is missing in your languages for a selection; that never
+takes translations by a machine, and leaves out videos that ffprobe has not read yet. Every subtitle counts for the daily limit of your account; the app shows what is left.
+
+Files that are there stay, unless you pick another one and confirm.
+
 ## Media servers
 
 Choose yours in Settings > Media servers, for all libraries or for one. Then make each server read the files:
@@ -46,19 +69,97 @@ Choose yours in Settings > Media servers, for all libraries or for one. Then mak
 | **Emby** | As in Jellyfin: the *Nfo* reader on and first, the *Nfo* saver off. |
 | **Kodi** | Set the information provider of the folder to *Local information only*. Untested so far. |
 
+### Tell them about changes
+
+Enter the address and key of your servers in Settings > Connections. After files have changed and all work is done, each
+server looks at the changed folders. If a server sees the files under another path (`/data/media` instead of
+`/Volumes/Media`), enter that path there; "Test connection" says which folders the server does not know. A server that
+cannot be reached is noted once in the activity and disturbs nothing.
+
+Kodi works through its remote control via HTTP and is untested so far. What was watched in Kodi can be taken over.
+
+## Trakt
+
+Sync what you watched, rated and own, from Trakt, to Trakt, or both (Settings > Connections). You need an app of your own
+at [trakt.tv](https://app.trakt.tv/settings/apps); enter its client ID, then log in with the code that is shown.
+Every sync first shows what would change and asks.
+
+- Watched wins over not watched.
+- The newer rating wins. When it is not known which one is newer, both sides keep theirs, and the app says how many.
+- Nothing is ever removed, neither here nor at Trakt.
+- Changes from Trakt and Kodi go to the library only. An NFO file gets them the next time it is written.
+
 ## Your files are safe
 
 - A scan only reads. Files are written when you match, edit, choose artwork, rename, or ask for NFO files.
 - A rename shows every new name first, never replaces an existing file, and can be undone in the history, also after a
   crash.
-- Nothing is deleted: replaced NFO files and images, and titles you remove from the disk, go to the Trash.
+- Before files change, the app shows which ones, and what changes in each NFO file. You can also save in the app only.
+- Nothing is deleted: replaced NFO files and images, titles you remove from the disk, and the unwanted files you listed for
+  renaming go to the Trash.
 - Tags of other programs in an NFO file stay. Fields you edit are locked, so that no update changes them.
 - Removing a library only forgets it. Your files stay.
 
 Data of the app is in `~/Library/Application Support/MediaManager`.
 
+## Backup
+
+Settings > System > Backup writes library, settings, looks and saved views into one file. API keys and passwords are not
+in it; they stay in the keychain. Restore checks the file, shows what is in it, replaces everything in the app and starts
+it anew. The state from before is kept in the folder `backups` of the app data, like the one from before an update that
+changes the database; the last three of each stay. Restore opens those too. If the library is damaged, the app offers a
+restore when it starts and keeps the damaged files in `backups`. Your own commands are in a backup with their arguments, so
+put no passwords there; after a restore you allow them again. The addresses of media servers
+and the paths of `ffprobe` and `yt-dlp` stay as they are on this computer.
+
+**Portable**: create a folder `MediaManager-Data` next to the app, and all data lies there instead, for example on an
+external drive. API keys stay in the keychain of each Mac. Move the app out of the download folder first, or macOS runs it
+from another place and it does not find the folder. On each computer the app asks once before it uses the folder, because
+it could come from somebody else. Program paths, own commands and addresses of media servers in it do not count there before
+you have set, allowed or tested them in the settings. What you have allowed is stored in
+`~/Library/Preferences/MediaManager`, never in the data folder.
+
+## Without a window
+
+For scripts and schedules, with the app closed:
+
+```sh
+alias mediamanager=/Applications/MediaManager.app/Contents/MacOS/MediaManager
+mediamanager scan --all                             # finds new and changed files
+mediamanager match --library "Movies"               # lists what would be written
+mediamanager rename --library "Movies" --write      # really renames
+```
+
+Only `--write` changes media files. `match` overwrites NFO files with the new metadata and adds missing images; when a title
+turns out to be another one, its old images go to the Trash. `rename` leaves unwanted files where they are unless you add
+`--trash`. The list goes to the standard output, everything else to the error output. Exit codes: 0 done, 1 did not work, 2
+wrong call, 3 done but some titles had problems, 4 the app is open or another call is running, 130 stopped, e.g. by Ctrl-C.
+`--help` says more.
+
+## Your own commands
+
+Settings > Commands: a program with arguments, run from the menu of the selected titles or, if you switch it on, after
+matching or renaming. The app shows the program and its arguments before the first run and after every change, and runs it
+without a shell. When the program ends, everything it left running in the background ends too. Output and problems are in the
+activity.
+
+What is known about a title is in the environment: `MM_PATH`, `MM_FOLDER`, `MM_NFO`, `MM_TITLE` and `MM_YEAR`; what is not
+known is not set. `{path}`, `{folder}`, `{nfo}` and `{year}` can also be arguments, each on its own. There is no `{title}`:
+titles come from the internet, and some programs would run them as code. File names hold titles too, so shells and
+interpreters get these arguments only after the path of an existing script file, with no option behind it, and programs that
+start others (`env`, `xargs`, `watch` …) never do.
+
+| Program | Arguments | |
+|---|---|---|
+| `/bin/sh` | `-c`, `echo "$MM_TITLE"` | works |
+| `/Users/me/tidy.sh` | `--file`, `{path}` | works |
+| `/bin/sh` | `/Users/me/tidy.sh`, `{path}` | works |
+| `/bin/sh` | `-c`, `echo {path}` | refused |
+
 ## Credits
 
-Metadata by [TMDB](https://www.themoviedb.org) and [TVmaze](https://www.tvmaze.com) (CC BY-SA). This product uses the
-TMDB API but is not endorsed or certified by TMDB. Fonts and libraries: `Contents/Resources/Licenses` in the app, and
+Metadata by [TMDB](https://www.themoviedb.org), [TheTVDB](https://www.thetvdb.com) and
+[TVmaze](https://www.tvmaze.com) (CC BY-SA), images by [fanart.tv](https://fanart.tv), ratings by
+[OMDb](https://www.omdbapi.com) (CC BY-NC), subtitles by [OpenSubtitles.com](https://www.opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
+Fonts and libraries: `Contents/Resources/Licenses` in the app, and
 [NOTICE](NOTICE) for test data.

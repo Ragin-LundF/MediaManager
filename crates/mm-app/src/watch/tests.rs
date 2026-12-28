@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::settings::KeychainError;
-use crate::{Reply, SecretStore};
+use crate::{Files, Reply, SecretStore};
 
 const CLOCK: Timestamp = Timestamp(1_800_000_000);
 
@@ -47,7 +47,8 @@ fn wait<T>(reply: Reply<T>) -> T {
 /// With a library `Movies` that has been scanned.
 fn fixture() -> (Fixture, LibraryId) {
     let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-    let (app, _) = App::open_with_secrets(&temp.path().join("data"), Box::new(NoSecrets)).unwrap();
+    let (app, _) =
+        App::open_with_secrets(&temp.path().join("data"), &temp.path().join("config"), Box::new(NoSecrets)).unwrap();
     let (sender, signals) = mpsc::channel();
     app.core.events.watch().signals.set(sender).unwrap();
     // The reports of the system go nowhere.
@@ -79,6 +80,7 @@ impl Fixture {
             metadata_language: "en".to_owned(),
             set_info_folder: None,
             profile: None,
+            rename_profile: None,
         };
         let id = wait(self.app.save_library(library));
         self.app.start_scan(id);
@@ -198,7 +200,7 @@ fn a_scan_waits_for_whoever_writes_in_the_library() {
 fn what_the_app_wrote_itself_needs_no_scan() {
     let (mut fixture, movies) = fixture();
     let item = ItemRef::Movie(wait(fixture.app.movies(Some(movies)))[0].id);
-    let job = fixture.app.start_nfo_write(movies, vec![item], false);
+    let job = fixture.app.start_nfo_write(movies, vec![item], false, Files::Write);
     while fixture.app.jobs().iter().any(|status| status.progress.id == job && status.progress.state != JobState::Done) {
         std::thread::sleep(Duration::from_millis(1));
     }

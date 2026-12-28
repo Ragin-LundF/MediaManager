@@ -4,24 +4,23 @@ mod movies;
 mod shows;
 
 pub(crate) use movies::{media_info, save as save_movie};
+pub(crate) use shows::block_of;
 
-use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::Arc;
 
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
 use mm_domain::jobs::{ErrorCode, JobKind};
-use mm_files::{FileError, LibraryRoot};
+use mm_files::LibraryRoot;
 use mm_nfo::{NfoError, WriteOptions, is_unchanged};
 
-use crate::App;
 use crate::app::Core;
-use crate::error::io_code;
-use crate::items::{Scope, Target, targets, write_file};
-use crate::jobs::{JobContext, Stop};
-use crate::scan::{offset_at, read_bytes};
+use crate::items::{Scope, Target, write_file};
+use crate::jobs::Stop;
+use crate::preview::Outcome;
+use crate::scan::offset_at;
 use crate::series::Series;
+use crate::{App, Files, ItemWork};
 
 /// Whether saving an item writes its NFO files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +35,9 @@ pub(crate) enum NfoMode {
 }
 
 impl NfoMode {
-    pub fn writes(self, scope: &Scope) -> bool {
+    pub fn writes(self, core: &Core, scope: &Scope) -> bool {
         match self {
+            _ if !core.changes_files() => false,
             Self::Auto => scope.profile().write_nfo && !scope.profile().servers.is_empty(),
             Self::Always { .. } => true,
         }
@@ -52,16 +52,25 @@ impl App {
     /// Writes the NFO files of items again, whatever the profile says; a show includes its seasons and episodes. A file
     /// that cannot be read as a whole is reported as [`ErrorCode::InvalidData`] and stays, unless `replace_damaged` is
     /// set. Files that would not change are left alone.
-    pub fn start_nfo_write(&self, library: LibraryId, items: Vec<ItemRef>, replace_damaged: bool) -> JobId {
-        let core = Arc::clone(&self.core);
-        let mode = NfoMode::Always { replace_damaged };
-        self.core.jobs.start(JobKind::Nfo, Some(library), move |job| run(&core, library, &items, mode, job))
+    pub fn start_nfo_write(
+        &self,
+        library: LibraryId,
+        items: Vec<ItemRef>,
+        replace_damaged: bool,
+        files: Files,
+    ) -> JobId {
+        self.start_work(JobKind::Nfo, library, items, ItemWork::Nfo { replace_damaged }, files)
     }
 }
 
-fn run(core: &Core, library: LibraryId, items: &[ItemRef], mode: NfoMode, job: &JobContext) -> Result<(), Stop> {
+pub(crate) fn nfo_writer(
+    core: &Core,
+    library: LibraryId,
+    replace_damaged: bool,
+) -> Result<impl Fn(&Core, &Target) -> Outcome + use<>, Stop> {
     let scope = Scope::load(&core.store, library)?;
-    crate::bulk::each(core, &targets(&core.store, items)?, job, |target| {
+    let mode = NfoMode::Always { replace_damaged };
+    Ok(move |core: &Core, target: &Target| {
         let problems = match target {
             Target::Movie(id) => match core.store.movie(*id)?.filter(|movie| movie.library_id == library) {
                 Some(movie) => movies::save(core, &scope, movie, mode)?,
@@ -76,8 +85,7 @@ fn run(core: &Core, library: LibraryId, items: &[ItemRef], mode: NfoMode, job: &
                 _ => return Ok(None),
             },
         };
-        job.items_changed(library);
-        Ok(Some(problems))
+        Ok(Some((library, problems)))
     })
 }
 
@@ -105,9 +113,11 @@ impl Writer<'_> {
         render: impl Fn(Option<&[u8]>, &WriteOptions) -> Result<String, NfoError>,
     ) -> Result<(), ErrorCode> {
         let path = folder.join(name);
-        let old = self.read(&path)?;
+        let old = self.core.read_file(self.root, &path)?;
         let is_safe = |bytes: &[u8]| bytes.trim_ascii().is_empty() || is_damaged(bytes).is_ok_and(|damaged| !damaged);
-        if !self.mode.replaces_damaged() && old.as_deref().is_some_and(|old| !is_safe(old)) {
+        let is_lossy = old.as_deref().is_some_and(|old| !is_safe(old));
+        if is_lossy && !self.mode.replaces_damaged() {
+            self.core.note_damaged(self.root, &path, true);
             return Err(ErrorCode::InvalidData);
         }
         // A new name for the NFO must not lose what is in the file with the old name.
@@ -122,6 +132,9 @@ impl Writer<'_> {
         if old.is_some_and(|old| is_unchanged(&old, &content)) {
             return Ok(());
         }
+        if is_lossy {
+            self.core.note_damaged(self.root, &path, false);
+        }
         let root = (self.root, self.root_id);
         write_file(self.core, root, folder, name, FileRole::Nfo, content.as_bytes(), files).map_err(|error| {
             tracing::warn!(%error, path = %path.display(), "the NFO cannot be written");
@@ -131,20 +144,6 @@ impl Writer<'_> {
 
     fn other_nfo(&self, path: &Path, files: &[MediaFile], is_safe: &impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
         let others = files.iter().filter(|file| file.role == FileRole::Nfo && !file.missing && file.path != path);
-        others.filter_map(|file| self.read(&file.path).ok()?).find(|bytes| is_safe(bytes))
-    }
-
-    /// `None` when there is no such file.
-    fn read(&self, path: &Path) -> Result<Option<Vec<u8>>, ErrorCode> {
-        let path = match self.root.resolve(path) {
-            Ok(path) => path,
-            Err(FileError::NotFound) => return Ok(None),
-            Err(error) => return Err(error.code()),
-        };
-        match read_bytes(&path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_code(&error)),
-        }
+        others.filter_map(|file| self.core.read_file(self.root, &file.path).ok()?).find(|bytes| is_safe(bytes))
     }
 }

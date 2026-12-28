@@ -98,6 +98,8 @@ fn five_thousand_movies() {
     }
     let (lists, elapsed) = timed("lists of 500 sets", || store.set_lists().unwrap());
     assert!(lists.len() == 500 && elapsed < LIMIT, "{elapsed:?}");
+    let (duplicates, elapsed) = timed("duplicates", || store.duplicate_movies().unwrap());
+    assert!(duplicates.is_empty() && elapsed < LIMIT, "{elapsed:?}");
     timed("one movie", || store.movie(ids[2500]).unwrap());
 }
 

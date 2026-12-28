@@ -3,6 +3,8 @@ use std::path::Path;
 
 use mm_domain::files::{FileRole, KnownFile};
 use mm_domain::ids::{ItemRef, MediaFileId, Timestamp};
+use mm_domain::library::LibraryKind;
+use mm_parser::classify;
 use mm_scan::{FileChange, MovieGroup, ScannedFile, ShowGroup};
 
 /// What the library knows of its files, to find the item a scanned file belongs to.
@@ -62,6 +64,16 @@ impl<'a> FileIndex<'a> {
     /// Items of files that were directly in the folder and are gone.
     pub fn gone_owners(&self, folder: &Path) -> impl Iterator<Item = ItemRef> {
         self.gone_by_folder.get(folder).into_iter().flatten().flat_map(|file| file.owners.iter().copied())
+    }
+
+    /// The same for videos alone.
+    pub fn gone_video_owners(&self, folder: &Path) -> impl Iterator<Item = ItemRef> {
+        let is_video = |file: &&&KnownFile| {
+            let name = file.path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| classify(name, LibraryKind::Movies) == FileRole::Video)
+        };
+        let gone = self.gone_by_folder.get(folder).into_iter().flatten().filter(is_video);
+        gone.flat_map(|file| file.owners.iter().copied())
     }
 
     /// Whether the library still has files in or below the folder, apart from gone ones.

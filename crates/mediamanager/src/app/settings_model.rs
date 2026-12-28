@@ -17,8 +17,11 @@ pub fn init(settings: Settings, cx: &mut App) {
 
 /// Puts the current settings into effect. Call it after every change of them.
 pub fn apply(cx: &App) {
-    let appearance = &cx.global::<SettingsModel>().0.appearance;
-    i18n::use_german(is_german(appearance.language, sys_locale::get_locale().as_deref()));
+    use_language(cx.global::<SettingsModel>().0.appearance.language);
+}
+
+pub fn use_language(language: UiLanguage) {
+    i18n::use_german(is_german(language, sys_locale::get_locale().as_deref()));
 }
 
 fn is_german(language: UiLanguage, system_locale: Option<&str>) -> bool {

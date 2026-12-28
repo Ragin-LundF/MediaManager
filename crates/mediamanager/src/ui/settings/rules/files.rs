@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use mm_app::names::{
-    Image, MoviePlace, episode_artwork, episode_nfo, movie_artwork, movie_nfo, season_artwork, season_nfo, set_artwork,
-    set_nfo, show_artwork, show_nfo,
+    Image, MoviePlace, actor_image, episode_artwork, episode_nfo, movie_artwork, movie_nfo, season_artwork, season_nfo,
+    set_artwork, set_nfo, show_artwork, show_nfo,
 };
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::movies::MovieLayout;
@@ -93,6 +93,12 @@ pub fn tree(profile: &Profile, sample: Sample) -> Vec<Line> {
                 (path, What::Image(readers))
             }));
         }
+    }
+    if profile.actor_images && sample != Sample::Set {
+        files.extend(actor_image(profile, "Ada Marlow", "jpg").map(|path| {
+            let readers = readers(profile, |one| actor_image(one, "Ada Marlow", "jpg").is_some());
+            (path, What::Image(readers))
+        }));
     }
     let folder = sample.folder().to_owned();
     let mut lines = vec![Line { depth: 0, name: folder, path: String::new(), what: What::Folder }];
@@ -203,6 +209,19 @@ mod tests {
         let off = Profile { write_nfo: false, artwork: BTreeSet::new(), ..Profile::default() };
         assert_eq!(written(&off, Sample::Series), Vec::<String>::new());
         assert_eq!(tree(&off, Sample::Movie).len(), 3, "the folder and the user's own files stay");
+    }
+
+    #[test]
+    fn images_of_actors_are_for_kodi_only() {
+        let mut all = profile([MediaServer::Plex]);
+        all.actor_images = true;
+        assert!(!written(&all, Sample::Movie).iter().any(|path| path.starts_with(".actors/")));
+        all.servers.insert(MediaServer::Kodi);
+        for sample in [Sample::Movie, Sample::Series] {
+            let lines = tree(&all, sample);
+            let line = lines.iter().find(|line| line.path == ".actors/Ada_Marlow.jpg").unwrap();
+            assert_eq!(line.what, What::Image(vec![MediaServer::Kodi]));
+        }
     }
 
     #[test]

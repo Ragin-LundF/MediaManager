@@ -16,6 +16,7 @@ use mm_domain::ids::RenameRunId;
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::rename::{RenameRun, RenameRunState};
 
+use super::outcome::undo_text;
 use super::tabs;
 use crate::app::backend::{self, Backend, code_text, error_text};
 use crate::app::commands;
@@ -102,11 +103,14 @@ impl HistoryPage {
             RenameRunState::Open if is_busy => t("rename.state_running"),
             RenameRunState::Open => t("rename.state_interrupted"),
         };
-        let details = [
+        let mut details = vec![
             tr(key, &[("n", &number(run.title_count as usize))]),
             tr("rename.moved", &[("n", &number(run.move_count as usize))]),
             state.to_owned(),
         ];
+        if run.missing_count > 0 {
+            details.push(tr("rename.missing", &[("n", &number(run.missing_count as usize))]));
+        }
         let undo = undo_button(run, is_busy, cx);
         let opened = run.clone();
         let facts = Button::new(("open-run", u64::try_from(id.0).unwrap_or_default()))
@@ -162,7 +166,7 @@ fn undo_button(run: &RenameRun, is_busy: bool, cx: &App) -> Option<PushButton> {
     if run.state == RenameRunState::Undone {
         return None;
     }
-    let (id, count) = (run.id, run.move_count);
+    let (id, text) = (run.id, undo_text(run));
     Some(
         PushButton::new(("undo-run", u64::try_from(id.0).unwrap_or_default()), t("common.undo"))
             .with_icon("undo-2")
@@ -171,7 +175,7 @@ fn undo_button(run: &RenameRun, is_busy: bool, cx: &App) -> Option<PushButton> {
             .on_click(move |_, window, cx| {
                 confirm(
                     t("rename.undo_title"),
-                    tr("rename.undo_text", &[("n", &number(count as usize))]),
+                    text.clone(),
                     t("common.undo"),
                     false,
                     move |_, cx| _ = commands::undo_rename(id, cx),

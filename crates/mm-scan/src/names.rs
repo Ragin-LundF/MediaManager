@@ -76,12 +76,14 @@ fn starts_with_title(name: &str, title: &str) -> bool {
         && !name[title.len()..].starts_with(char::is_alphanumeric)
 }
 
+#[must_use]
 pub fn is_ignore_marker(name: &str) -> bool {
     IGNORE_MARKERS.contains(&name)
 }
 
 /// Whether a scan has a use for a file of this type. It also keeps the others in the folder of a title, but only to know
 /// that they are there.
+#[must_use]
 pub fn is_useful(name: &str) -> bool {
     is_ignore_marker(name) || role_of_type(name, "poster") != FileRole::Other
 }
@@ -101,6 +103,8 @@ pub fn title_key(title: &str) -> String {
     folded(title).chars().filter(|character| character.is_alphanumeric()).collect()
 }
 
+/// A file name without its extension.
+#[must_use]
 pub fn stem(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
@@ -109,6 +113,7 @@ pub fn stem(name: &str) -> &str {
 }
 
 /// Name without the last disc marker and what follows it.
+#[must_use]
 pub fn before_marker(name: &str) -> Option<&str> {
     Some(LAST_MARKER.captures(name)?.get(1)?.as_str().trim_end_matches([' ', '_', '.', '-', '(']))
 }

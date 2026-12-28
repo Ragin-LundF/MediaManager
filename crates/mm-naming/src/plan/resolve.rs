@@ -1,14 +1,14 @@
 //! Turns units into a plan: an order in which no move hits a file, detours for swaps, and conflicts for the rest.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use mm_domain::ids::RootId;
-use mm_domain::rename::{ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan};
+use mm_domain::rename::{ConflictReason, DETOUR_PREFIX, ItemRename, RenameConflict, RenameOperation, RenamePlan};
 
 use super::tree::{Tree, is_at_or_below};
 use super::unit::{Step, Unit};
-use crate::paths::path_key;
+use crate::paths::{is_same_spelling, path_key};
 
 /// A move that cannot be done.
 struct Blocked {
@@ -29,12 +29,15 @@ struct Resolver {
     states: Vec<State>,
     tree: Tree,
     detours: u32,
+    /// Folders that are there in another case, with the wanted path and the unit that wants it.
+    recased: BTreeMap<(RootId, String), (PathBuf, usize)>,
     plan: RenamePlan,
 }
 
 pub fn resolve(units: Vec<Unit>, tree: Tree) -> RenamePlan {
     let states = vec![State::Pending; units.len()];
-    let mut resolver = Resolver { units, states, tree, detours: 0, plan: RenamePlan::default() };
+    let mut resolver =
+        Resolver { units, states, tree, detours: 0, recased: BTreeMap::new(), plan: RenamePlan::default() };
     resolver.mark_duplicates();
     for index in 0..resolver.units.len() {
         if !resolver.units[index].conflicts.is_empty() {
@@ -48,6 +51,7 @@ pub fn resolve(units: Vec<Unit>, tree: Tree) -> RenamePlan {
         }
         resolver.settle(blocked);
     }
+    resolver.recase();
     resolver.plan
 }
 
@@ -181,22 +185,62 @@ impl Resolver {
 
     fn push(&mut self, indices: &[usize], operations: Vec<RenameOperation>, conflicts: Vec<RenameConflict>) {
         let items: Vec<_> = indices.iter().flat_map(|index| self.units[*index].items.iter().copied()).collect();
+        let stays = indices.iter().flat_map(|index| self.units[*index].stays.iter().cloned()).collect();
         self.plan.items.push(ItemRename {
             item: items[0],
             also: items[1..].to_vec(),
             root_id: self.units[indices[0]].root,
             operations,
             conflicts,
+            stays,
             stamp: 0,
         });
+    }
+
+    /// Gives folders the wanted case. This comes after all moves in and out of a folder, so that no other item counts on
+    /// it: the user can take each item out of the plan, and each can fail.
+    fn recase(&mut self) {
+        // What is inside of a folder comes first.
+        while let Some(((root, key), (wanted, unit))) = self.recased.pop_last() {
+            let from = self.tree.spelled(root, &wanted);
+            if !self.tree.exists(root, &key) || is_same_spelling(&from, &wanted) {
+                continue;
+            }
+            let to = from.with_file_name(wanted.file_name().unwrap_or_default());
+            if is_same_spelling(&from, &to) {
+                continue;
+            }
+            self.tree.rename(root, &from, &to);
+            let is_inside = |operation: &RenameOperation| match operation {
+                RenameOperation::Move { from, to } => {
+                    [from, to].iter().any(|path| is_at_or_below(&path_key(path), &key))
+                }
+                RenameOperation::CreateFolder { path }
+                | RenameOperation::RemoveEmptyFolder { path }
+                | RenameOperation::Trash { path, .. } => is_at_or_below(&path_key(path), &key),
+            };
+            let runs = |item: &&mut ItemRename| item.root_id == root && item.conflicts.is_empty();
+            let mut items = self.plan.items.iter_mut().filter(runs).rev();
+            let step = RenameOperation::Move { from, to };
+            match items.find(|item| item.operations.iter().any(is_inside)) {
+                Some(last) => last.operations.push(step),
+                None => self.push(&[unit], vec![step], Vec::new()),
+            }
+        }
     }
 
     /// Does all moves of the units together, or none.
     fn run(&mut self, indices: &[usize]) -> Result<(), Blocked> {
         let root = self.units[indices[0]].root;
         let units: Vec<&Unit> = indices.iter().map(|index| &self.units[*index]).collect();
-        let mut run =
-            Run { tree: &mut self.tree, root, detours: self.detours, done: Vec::new(), operations: Vec::new() };
+        let mut run = Run {
+            tree: &mut self.tree,
+            root,
+            detours: self.detours,
+            done: Vec::new(),
+            recased: Vec::new(),
+            operations: Vec::new(),
+        };
         let result = units.iter().try_for_each(|unit| run.check_claim(unit, &units)).and_then(|()| {
             (0..3).try_for_each(|phase| run.phase(units.iter().flat_map(|unit| &unit.phases[phase]).cloned().collect()))
         });
@@ -204,14 +248,19 @@ impl Resolver {
             run.revert();
             return Err(blocked);
         }
-        let folders = units.iter().flat_map(|unit| unit.steps()).filter_map(|step| step.from.parent());
-        run.remove_empty(folders);
+        let sources = run.sources();
+        run.remove_empty(sources.iter().filter_map(|from| from.parent()));
         self.detours = run.detours;
-        let operations = run.operations;
+        let (operations, recased) = (run.operations, run.recased);
         for index in indices {
             self.states[*index] = State::Done;
         }
-        self.push(indices, operations, Vec::new());
+        for folder in recased {
+            self.recased.entry((root, path_key(&folder))).or_insert((folder, indices[0]));
+        }
+        if !operations.is_empty() {
+            self.push(indices, operations, Vec::new());
+        }
         Ok(())
     }
 }
@@ -225,7 +274,10 @@ struct Run<'a> {
     tree: &'a mut Tree,
     root: RootId,
     detours: u32,
-    done: Vec<(String, String)>,
+    /// New paths with the files as they were.
+    done: Vec<(PathBuf, Vec<(String, PathBuf)>)>,
+    /// Wanted folders that are there in another case.
+    recased: Vec<PathBuf>,
     operations: Vec<RenameOperation>,
 }
 
@@ -280,7 +332,8 @@ impl Run<'_> {
                 let is_inside = wanted.is_some();
                 self.apply(&step.from, &aside);
                 if is_inside {
-                    self.remove_empty(step.from.parent());
+                    let from = self.sources().pop();
+                    self.remove_empty(from.as_deref().and_then(Path::parent));
                 }
                 next.push_back(Step { from: aside, to: step.to });
             }
@@ -292,39 +345,56 @@ impl Run<'_> {
     fn free_name(&mut self, path: &Path) -> PathBuf {
         loop {
             self.detours += 1;
-            let name = path.with_file_name(format!(".mm-rename-{}", self.detours));
+            let name = path.with_file_name(format!("{DETOUR_PREFIX}{}", self.detours));
             if !self.tree.exists(self.root, &path_key(&name)) {
                 return name;
             }
         }
     }
 
+    /// The folder of the target keeps its case for now.
     fn apply(&mut self, from: &Path, to: &Path) {
+        let from = &self.tree.spelled(self.root, from);
+        let (folder, name) = (to.parent().unwrap_or(Path::new("")), to.file_name().unwrap_or_default());
+        let spelled = self.tree.spelled(self.root, folder);
+        for (wanted, now) in folder.ancestors().zip(spelled.ancestors()) {
+            if wanted.file_name() != now.file_name() {
+                self.recased.push(wanted.to_owned());
+            }
+        }
+        let to = &spelled.join(name);
+        if is_same_spelling(from, to) {
+            return;
+        }
         self.clear(to);
         let mut missing: Vec<&Path> = to.ancestors().skip(1).filter(|folder| !self.has_files(folder)).collect();
         missing.reverse();
         self.operations.extend(missing.into_iter().map(|path| RenameOperation::CreateFolder { path: path.to_owned() }));
-        let (from_key, to_key) = (path_key(from), path_key(to));
-        self.tree.rename(self.root, &from_key, &to_key);
-        self.done.push((from_key, to_key));
+        let files = self.tree.rename(self.root, from, to);
+        self.done.push((to.clone(), files));
         self.operations.push(RenameOperation::Move { from: from.to_owned(), to: to.to_owned() });
     }
 
     /// Removes what is left of a folder with the wanted name, once this run has moved its files away.
     fn clear(&mut self, to: &Path) {
         let key = path_key(to);
-        let sources: Vec<PathBuf> = self
-            .operations
-            .iter()
-            .filter_map(|done| if let RenameOperation::Move { from, .. } = done { Some(from.clone()) } else { None })
-            .collect();
+        let sources = self.sources();
         let folders = sources.iter().flat_map(|from| from.ancestors().skip(1));
         self.remove_if_empty(folders.filter(|folder| is_at_or_below(&path_key(folder), &key)).collect());
     }
 
+    /// Where the files that moved so far were.
+    fn sources(&self) -> Vec<PathBuf> {
+        let source = |done: &RenameOperation| match done {
+            RenameOperation::Move { from, .. } => Some(from.clone()),
+            _ => None,
+        };
+        self.operations.iter().filter_map(source).collect()
+    }
+
     fn revert(&mut self) {
-        while let Some((from, to)) = self.done.pop() {
-            self.tree.rename(self.root, &to, &from);
+        while let Some((to, files)) = self.done.pop() {
+            self.tree.restore(self.root, &to, files);
         }
     }
 

@@ -2,6 +2,7 @@ use crate::app::i18n::Text;
 
 pub const TEXTS: &[Text] = &[
     ("form.add", "Add", "Hinzufügen"),
+    ("form.choose", "Choose", "Auswählen"),
     ("form.remove", "Remove {name}", "{name} entfernen"),
     ("form.remove_row", "Remove row", "Zeile entfernen"),
     ("form.show_more", "Show {n} more", "{n} weitere zeigen"),

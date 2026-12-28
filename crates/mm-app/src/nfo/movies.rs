@@ -15,7 +15,8 @@ use crate::scan::offset_at;
 /// stored nevertheless.
 pub fn save(core: &Core, scope: &Scope, mut movie: Movie, mode: NfoMode) -> mm_store::Result<Vec<ItemError>> {
     let mut problems = Vec::new();
-    if mode.writes(scope)
+    core.note_title(&movie.metadata.title);
+    if mode.writes(core, scope)
         && let Err(code) = write_files(core, scope, &mut movie, mode)
     {
         problems.push(problem(ItemRef::Movie(movie.id), &movie.metadata.title, code));

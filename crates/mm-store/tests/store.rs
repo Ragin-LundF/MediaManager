@@ -5,6 +5,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use common::{file, fixture, library, movie, saved_library};
 use mm_domain::files::{FileRole, MediaFile};
@@ -107,6 +108,7 @@ fn rename(item: i64, root_id: RootId, to: &str, conflicts: Vec<RenameConflict>) 
             RenameOperation::Move { from: PathBuf::from("old.mkv"), to: PathBuf::from(to) },
         ],
         conflicts,
+        stays: Vec::new(),
         stamp: 0,
     }
 }
@@ -130,7 +132,7 @@ fn the_journal_holds_what_an_undo_needs() {
         [&plan.items[0].operations[0], &plan.items[0].operations[1]]
     );
     assert!(operations.iter().all(|entry| entry.also == plan.items[0].also));
-    store.mark_rename_operations(&[operations[0].id], true).unwrap();
+    store.announce_rename_operation(operations[0].id).unwrap();
     let done: Vec<bool> = store.rename_operations(run).unwrap().iter().map(|entry| entry.done).collect();
     assert_eq!(done, [true, false]);
 
@@ -216,4 +218,36 @@ fn a_damaged_nfo_stays_marked_until_it_was_read_again() {
 
     store.set_files_damaged(root, &[(nfo.path.clone(), false)]).unwrap();
     assert!(!store.is_file_damaged(nfo.id).unwrap());
+}
+
+#[test]
+fn a_rehearsal_sees_its_own_changes_and_leaves_none() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let library = saved_library(store, "Movies", LibraryKind::Movies);
+    let id = store.save_movies(&[movie(&library, "Heat", vec![])]).unwrap()[0];
+    let before = store.movie(id).unwrap().unwrap();
+    let live = Arc::new(Store::open(&fixture.folder.path().join("library.db")).unwrap());
+    let copy = Arc::new(live.copy().unwrap());
+
+    for rehearsed in [&live, &copy, &copy] {
+        let seen = rehearsed.rehearse(|changing| {
+            let mut changed = before.clone();
+            changed.metadata.title = "Ran".to_owned();
+            changing.save_movies(&[changed, movie(&library, "Up", vec![])]).unwrap();
+            // A step that fails takes back only itself.
+            let gone = Movie { id: MovieId(999), ..movie(&library, "Gone", vec![]) };
+            assert!(changing.save_movies(&[movie(&library, "Alien", vec![]), gone]).is_err());
+            if Arc::ptr_eq(rehearsed, &copy) {
+                live.save_movies(std::slice::from_ref(&before)).expect("a copy keeps nobody from writing");
+            }
+            (changing.movie(id).unwrap().unwrap().metadata.title, changing.movie_rows(None).unwrap().len())
+        });
+
+        assert_eq!(seen.unwrap(), ("Ran".to_owned(), 2));
+        assert_eq!(rehearsed.movie(id).unwrap().unwrap(), before);
+        assert_eq!(rehearsed.movie_rows(None).unwrap().len(), 1);
+    }
+    // The store can be written again.
+    live.save_movies(&[before]).unwrap();
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_channel::Receiver;
 use gpui_kit::{App, AppContext as _, Task};
-use mm_app::{Error, Result, ScrapeOptions, SearchQuery};
+use mm_app::{Error, Files, Result, ScrapeOptions, SearchQuery};
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{ItemRef, LibraryId, ShowId};
 use mm_domain::jobs::ItemError;
@@ -53,18 +53,47 @@ pub struct Stored {
 }
 
 impl Stored {
+    /// Whether taking it back can change files.
+    pub fn is_match(&self) -> bool {
+        matches!(self.decision, Decision::Match(..))
+    }
+
     /// `false` once a newer decision waits for this one or took it back.
     pub fn is_last(&self) -> bool {
         self.worked.receiver_count() == 1 && !self.worked.is_empty()
     }
 }
 
-/// Waits for `before`, takes it back, and stores `decision`. The steps never overtake each other and go on when the task
-/// is dropped or the app is about to quit. Gives the files that could not be written.
+/// Shows in `files` what a match would do. The demo invents it.
+pub fn preview_match(
+    item: ItemRef,
+    id: ExternalId,
+    options: ScrapeOptions,
+    files: Files,
+    cx: &App,
+) -> Task<Result<()>> {
+    let Some(app) = Backend::app(cx) else {
+        if let Files::Preview(preview) = files {
+            demo::confirm::one(item, &preview, cx);
+        }
+        return Task::ready(Ok(()));
+    };
+    cx.background_spawn(async move { app.apply_match(item, id, options, files).await.map(|_| ()) })
+}
+
+/// Shows in `files` what it takes to undo a match.
+pub fn preview_undo(item: ItemRef, files: Files, cx: &App) -> Task<Result<()>> {
+    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(())) };
+    cx.background_spawn(async move { app.undo_match(item, files).await.map(|_| ()) })
+}
+
+/// Waits for `before`, takes it back, and stores `decision`, both as `files` say. The steps never overtake each other
+/// and go on when the task is dropped or the app is about to quit. Gives the files that could not be written.
 pub fn decide(
     item: ItemRef,
     before: Option<Stored>,
     decision: Decision,
+    files: Files,
     cx: &App,
 ) -> (Stored, Task<Result<Vec<ItemError>>>) {
     let (sender, worked) = async_channel::bounded(1);
@@ -74,8 +103,13 @@ pub fn decide(
         return (stored, Task::ready(Ok(Vec::new())));
     };
     let calls = Arc::clone(&app);
+    let name = LibraryData::global(cx).find(item).map(|(_, title)| title.name().to_owned());
     let done = app.together(async move {
-        let result = replace(&calls, item, before, decision).await;
+        let result = replace(&calls, item, before, decision, files).await;
+        if let Err(error) = &result {
+            // While the app quits nobody is left to show it.
+            tracing::warn!(%error, title = name, "a decision about a title was not saved");
+        }
         let _ = sender.try_send(result.is_ok());
         result
     });
@@ -87,19 +121,20 @@ async fn replace(
     item: ItemRef,
     before: Option<Stored>,
     decision: Decision,
+    files: Files,
 ) -> Result<Vec<ItemError>> {
     let mut undone = Vec::new();
     if let Some(Stored { decision, worked }) = before
         && worked.recv().await == Ok(true)
     {
         match decision {
-            Decision::Match(..) => undone = app.undo_match(item).await?,
+            Decision::Match(..) => undone = app.undo_match(item, files.clone()).await?,
             Decision::Hide => app.set_hidden(vec![item], false).await?,
             Decision::Open => {}
         }
     }
     let mut problems = match decision {
-        Decision::Match(id, options) => app.apply_match(item, id, options).await?,
+        Decision::Match(id, options) => app.apply_match(item, id, options, files).await?,
         Decision::Hide => app.set_hidden(vec![item], true).await.map(|()| Vec::new())?,
         Decision::Open => Vec::new(),
     };

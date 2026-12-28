@@ -17,8 +17,9 @@ use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::{Job, LibraryData};
 use crate::app::route::Route;
 use crate::ui::theme::theme;
+use crate::ui::user_commands;
 use crate::ui::widgets::controls::{PushButton, icon};
-use crate::ui::widgets::{confirm, leader};
+use crate::ui::widgets::leader;
 
 /// Problems of one job that are listed by name.
 const SHOWN: usize = 20;
@@ -80,11 +81,17 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
         JobState::Cancelled => t("job.cancelled").to_owned(),
         JobState::Failed => t("job.failed").to_owned(),
     };
+    // One trailer takes long enough to show how far it is.
+    let current = progress.current.as_ref();
+    let current = current.filter(|_| progress.kind == JobKind::Trailers && progress.state == JobState::Running);
+    let state = current.map_or(state.clone(), |current| format!("{state} · {current}"));
     let problems = (progress.error_count > 0).then(|| {
         tr(if progress.error_count == 1 { "job.error_one" } else { "job.errors" }, &[("n", &progress.error_count)])
     });
     let errors = if progress.error_count > 0 { errors(job, cx) } else { Vec::new() };
     let action = action(job, &errors, cx);
+    let look_again = look_again(job, &errors, cx);
+    let output = (progress.kind == JobKind::Command).then(|| user_commands::output_button(progress.id));
     let id = progress.id;
     let dismiss = has_ended(job).then(|| {
         PushButton::icon(("dismiss", u64::try_from(id.0).unwrap_or_default()), "x", t("activity.dismiss"))
@@ -113,10 +120,13 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
                                 .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(job_text(job, cx)))
                                 .child(
                                     div()
+                                        .truncate()
                                         .text_color(theme.colors.text_muted)
                                         .child(problems.map_or(state.clone(), |found| format!("{state}, {found}"))),
                                 ),
                         )
+                        .children(look_again)
+                        .children(output)
                         .children(action)
                         .children(dismiss),
                 )
@@ -180,7 +190,15 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
     let has_failed = state == JobState::Failed || !errors.is_empty();
     let (label, command) = match (job.progress.kind, library) {
         (JobKind::Scan, Some(library)) if state != JobState::Done => ("job.retry", Command::Scan(library)),
-        (JobKind::Artwork | JobKind::Scrape, _) if !items.is_empty() => ("job.retry", Command::Retry(id)),
+        (JobKind::Artwork | JobKind::Ratings | JobKind::Scrape, _) if !items.is_empty() => {
+            ("job.retry", Command::Retry(id))
+        }
+        // A trailer picked by hand is picked again.
+        (JobKind::Trailers | JobKind::Subtitles, _)
+            if !items.is_empty() && Backend::app(cx).is_some_and(|app| app.retry_of(id).is_some()) =>
+        {
+            ("job.retry", Command::Retry(id))
+        }
         (JobKind::Rename, Some(library)) if !items.is_empty() => {
             return Some(go("job.preview_again", key, Route::Rename(library, Some(items.into()))));
         }
@@ -195,22 +213,30 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
     )
 }
 
+/// What was different from its preview stayed as it was; another try begins with a new preview.
+fn look_again(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
+    let is_work = matches!(job.progress.kind, JobKind::Nfo | JobKind::Change | JobKind::Trash);
+    let has_changed = errors.iter().any(|error| error.code == ErrorCode::Changed);
+    if !(has_ended(job) && is_work && has_changed) {
+        return None;
+    }
+    let command = Command::Retry(job.progress.id);
+    let button = PushButton::new(("retry", u64::try_from(job.progress.id.0).unwrap_or_default()), t("job.retry"));
+    let button = button.hint(commands::obstacle(&command, job.library?, cx));
+    Some(button.on_click(move |_, window, cx| commands::run(command.clone(), window, cx)))
+}
+
 /// These jobs read nothing but the old NFO files.
 fn is_damaged_nfo(job: &Job, error: &ItemError) -> bool {
     error.code == ErrorCode::InvalidData && matches!(job.progress.kind, JobKind::Nfo | JobKind::Change)
 }
 
-/// Writes NFO files over damaged ones, after a question.
+/// Writes NFO files over damaged ones.
 fn replace(library: LibraryId, items: Vec<ItemRef>, key: u64, cx: &App) -> PushButton {
     let command = Command::ReplaceNfo(library, items);
-    PushButton::new(("replace", key), t("job.replace_nfo")).hint(commands::obstacle(&command, library, cx)).on_click(
-        move |_, window, cx| {
-            let command = command.clone();
-            let run = move |window: &mut Window, cx: &mut App| commands::run(command.clone(), window, cx);
-            let (title, text) = (t("job.replace_nfo_title"), t("job.replace_nfo_text"));
-            confirm(title, text, t("job.replace_nfo_do"), false, run, window, cx);
-        },
-    )
+    PushButton::new(("replace", key), t("job.replace_nfo"))
+        .hint(commands::obstacle(&command, library, cx))
+        .on_click(move |_, window, cx| commands::run(command.clone(), window, cx))
 }
 
 fn go(label: &'static str, key: u64, route: Route) -> PushButton {

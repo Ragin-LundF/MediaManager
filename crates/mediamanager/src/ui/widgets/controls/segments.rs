@@ -53,6 +53,7 @@ pub fn segments(id: &'static str, label: &'static str, choices: Vec<Segment>, cx
         .children(choices.into_iter().enumerate().map(|(index, choice)| {
             let Segment { label, icon: name, selected, on_choose } = choice;
             Button::new(ElementId::from((id, index)))
+                .debug_selector(|| format!("{id}-{index}"))
                 .accessibility_label(label.clone())
                 .selected(selected)
                 .h(px(30.))

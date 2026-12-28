@@ -6,6 +6,7 @@ mod acts;
 mod bar;
 mod edit;
 mod navigation;
+mod numbers;
 mod page;
 mod seasons;
 mod shelf;
@@ -16,6 +17,8 @@ use mm_domain::ids::LibraryId;
 use mm_domain::tv::EpisodeNumber;
 
 pub use edit::page as edit_page;
+#[cfg(test)]
+pub use numbers::{open_files as open_numbers, open_order};
 pub use page::page;
 
 use crate::app::i18n::{t, tr};

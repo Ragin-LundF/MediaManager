@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Subscription};
+use mm_app::LOOKS_FILE;
+use serde_json::Value;
 
 use super::{Backend, error_text};
 use crate::app::library_look::Looks;
@@ -14,15 +16,43 @@ use crate::ui::widgets::toast_anywhere;
 
 /// A slider changes many times in a row.
 const PAUSE: Duration = Duration::from_millis(300);
-const LOOKS_FILE: &str = "looks.json";
 
-/// The looks of the last start, or the first ones.
+/// The looks of the last start, or the first ones. Keeps a copy of the file if something in it could not be read, as the
+/// next save would lose it.
 pub fn read_looks(folder: &Path) -> Looks {
-    let Ok(text) = std::fs::read_to_string(folder.join(LOOKS_FILE)) else { return Looks::default() };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        tracing::warn!(%error, "looks not readable, using the first ones");
-        Looks::default()
-    })
+    let file = folder.join(LOOKS_FILE);
+    let Ok(content) = std::fs::read(&file) else { return Looks::default() };
+    let old: Value = serde_json::from_slice(&content).unwrap_or_default();
+    let looks = serde_json::from_value(old.clone()).unwrap_or_else(|error| {
+        tracing::warn!(%error, "looks not readable as a whole, keeping what is");
+        readable_looks(&old).unwrap_or_default()
+    });
+    let is_complete = old.is_object() && serde_json::to_value(&looks).is_ok_and(|new| holds(&new, &old));
+    if !is_complete && let Err(error) = std::fs::copy(&file, folder.join(format!("{LOOKS_FILE}.bak"))) {
+        tracing::warn!(%error, "no copy of the looks");
+    }
+    looks
+}
+
+/// One part that cannot be read must not take the others with it.
+fn readable_looks(old: &Value) -> Option<Looks> {
+    let mut parts = old.as_object()?.clone();
+    parts.retain(|name, value| serde_json::from_value::<Looks>(serde_json::json!({ name: value })).is_ok());
+    serde_json::from_value(parts.into()).ok()
+}
+
+/// Whether everything of `old` is in `new`. Numbers may be rounded.
+fn holds(new: &Value, old: &Value) -> bool {
+    match (new, old) {
+        (_, Value::Null) | (Value::Number(_), Value::Number(_)) => true,
+        (Value::Object(new), Value::Object(old)) => {
+            old.iter().all(|(name, old)| holds(new.get(name).unwrap_or(&Value::Null), old))
+        }
+        (Value::Array(new), Value::Array(old)) => {
+            new.len() == old.len() && new.iter().zip(old).all(|(new, old)| holds(new, old))
+        }
+        _ => new == old,
+    }
 }
 
 pub fn observe(cx: &mut App) -> [Subscription; 2] {
@@ -84,4 +114,56 @@ fn write(folder: &Path, content: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(&temporary)?;
     file.write_all(content)?;
     std::fs::rename(temporary, folder.join(LOOKS_FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_cannot_be_read_costs_nothing_else_and_is_kept_in_a_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let (file, copy) = (folder.path().join(LOOKS_FILE), folder.path().join("looks.json.bak"));
+        let whole = serde_json::json!({
+            "cover_width": 200.1,
+            "libraries": {
+                "7": { "layout": "table", "order": { "by": "year", "reversed": true }, "columns": null },
+                "8": { "layout": "shelf" },
+            },
+            "scans": { "7": 5 },
+            "views": { "7": [{ "name": "a", "filter": { "text": "t" }, "order": { "by": "year", "reversed": false } }] },
+        });
+        let read = |json: &Value| {
+            std::fs::write(&file, json.to_string()).unwrap();
+            serde_json::to_value(read_looks(folder.path())).unwrap()
+        };
+        let first = read(&whole);
+        assert!(!copy.exists(), "nothing was left out");
+        assert_eq!(first["views"]["7"][0]["name"], "a");
+
+        for (part, broken) in [("/libraries/8/layout", "/libraries/8"), ("/views/7/0/order", "/views/7/0")] {
+            let mut json = whole.clone();
+            *json.pointer_mut(part).unwrap() = "from the future".into();
+            let mut read = read(&json);
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), json.to_string());
+            std::fs::remove_file(&copy).unwrap();
+            assert_eq!(read.pointer(broken), None);
+            // Everything else is as it was.
+            let mut rest = first.clone();
+            for value in [&mut read, &mut rest] {
+                let (parent, name) = broken.rsplit_once('/').unwrap();
+                match value.pointer_mut(parent).unwrap() {
+                    Value::Object(parts) => drop(parts.remove(name)),
+                    list => *list = Value::Null,
+                }
+            }
+            assert_eq!(read, rest);
+        }
+        let mut json = whole.clone();
+        json["scans"] = "broken".into();
+        assert_eq!(read(&json)["libraries"], first["libraries"]);
+        std::fs::write(&file, "no json").unwrap();
+        assert_eq!(read_looks(folder.path()), Looks::default());
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "no json");
+    }
 }

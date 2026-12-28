@@ -88,12 +88,7 @@ fn row(line: &Line, cx: &App) -> Div {
 }
 
 pub fn server_name(server: MediaServer) -> &'static str {
-    match server {
-        MediaServer::Plex => "Plex",
-        MediaServer::Emby => "Emby",
-        MediaServer::Jellyfin => "Jellyfin",
-        MediaServer::Kodi => "Kodi",
-    }
+    server.name()
 }
 
 fn letter(server: MediaServer, path: &str, cx: &App) -> impl IntoElement + use<> {

@@ -31,6 +31,7 @@ pub struct PushButton {
     icon: Option<&'static str>,
     key: Option<SharedString>,
     kind: Kind,
+    danger: bool,
     large: bool,
     disabled: bool,
     selected: bool,
@@ -48,6 +49,7 @@ impl PushButton {
             icon: None,
             key: None,
             kind: Kind::Normal,
+            danger: false,
             large: false,
             disabled: false,
             selected: false,
@@ -77,6 +79,11 @@ impl PushButton {
     pub fn primary(mut self) -> Self {
         self.kind = Kind::Primary;
         self
+    }
+
+    /// Like [`Self::primary`], for what takes something away.
+    pub fn danger(self) -> Self {
+        Self { danger: true, ..self.primary() }
     }
 
     pub fn quiet(mut self) -> Self {
@@ -145,8 +152,9 @@ impl RenderOnce for PushButton {
         let is_primary = self.kind == Kind::Primary;
         // A faded accent is a muddy colour with text nobody can read, so a primary button that is off turns neutral.
         let off = Theme::hovered(colors.surface_raised, colors.text);
-        let (fill, hover) =
-            if self.disabled { (off, off) } else { (colors.accent, Theme::hovered(colors.accent, colors.on_accent)) };
+        let (accent, on_accent) =
+            if self.danger { (colors.error, colors.surface_sunken) } else { (colors.accent, colors.on_accent) };
+        let (fill, hover) = if self.disabled { (off, off) } else { (accent, Theme::hovered(accent, on_accent)) };
         let shape = is_primary.then(|| shape_background(fill, hover, cx).into_any_element());
         let selector = format!("PushButton {}", self.id);
         Button::new(self.id)
@@ -172,7 +180,7 @@ impl RenderOnce for PushButton {
                     .bg(colors.surface_raised)
                     .hover(|style| style.bg(Theme::hovered(colors.surface_raised, colors.text))),
                 Kind::Primary if self.disabled => button.text_color(colors.text_muted),
-                Kind::Primary => button.text_color(colors.on_accent).hover(|style| style.text_color(colors.on_accent)),
+                Kind::Primary => button.text_color(on_accent).hover(|style| style.text_color(on_accent)),
                 Kind::Quiet | Kind::Icon => button.hover(|style| style.bg(colors.hover)),
             })
             .when(self.muted, |button| button.text_color(colors.text_muted))

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use mm_domain::ids::{MovieId, MovieSetId};
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::movies::{ListedMovie, SetMovie};
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, params};
 
 use crate::sql::Json;
 use crate::{Result, Store};
@@ -48,7 +48,7 @@ impl Store {
 }
 
 /// To be called after the ids of a set were stored.
-pub fn forget_other_collection(tx: &Transaction<'_>, set: MovieSetId) -> Result<()> {
+pub fn forget_other_collection(tx: &Connection, set: MovieSetId) -> Result<()> {
     tx.prepare_cached(
         "DELETE FROM movie_set_lists WHERE set_id = ?1
          AND collection NOT IN (SELECT value FROM movie_sets s, json_each(s.ids) WHERE s.id = ?1)",
@@ -69,7 +69,7 @@ struct Owners {
 }
 
 impl Owners {
-    fn load(tx: &Transaction<'_>) -> Result<Self> {
+    fn load(tx: &Connection) -> Result<Self> {
         let mut owners = Self::default();
         let mut statement = tx.prepare_cached("SELECT id, metadata -> '$.ids' FROM movies")?;
         let mut rows = statement.query([])?;
@@ -86,7 +86,7 @@ impl Owners {
         Ok(owners)
     }
 
-    fn add_names(&mut self, tx: &Transaction<'_>, movie: MovieId) -> Result<()> {
+    fn add_names(&mut self, tx: &Connection, movie: MovieId) -> Result<()> {
         let mut statement = tx.prepare_cached(
             "SELECT set_id, year, title, original_title FROM movies
              WHERE id = ?1 AND set_id IS NOT NULL AND year IS NOT NULL",
@@ -110,6 +110,6 @@ impl Owners {
 }
 
 /// Letters and digits only: file names cannot have the colon of "Mission: Impossible".
-fn plain(title: &str) -> String {
+pub fn plain(title: &str) -> String {
     title.chars().filter(|character| character.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }

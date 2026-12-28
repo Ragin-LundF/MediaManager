@@ -5,10 +5,11 @@ use mm_domain::jobs::ErrorCode;
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::UserState;
 use mm_domain::scraped::{ScrapedEpisode, ScrapedShow};
-use mm_domain::tv::{Episode, EpisodeOrder, Season, SeasonMetadata};
+use mm_domain::tv::{Episode, EpisodeNumber, EpisodeNumbers, EpisodeOrder, Season, SeasonMetadata};
 
 use super::meanwhile::is_other_show;
-use super::{Applied, ScrapeOptions, Title, identify, is_other_title};
+use super::sources::put_main_first;
+use super::{Applied, ScrapeOptions, Title, identify, is_other_pick, is_other_title};
 use crate::app::{Core, now};
 use crate::artwork;
 use crate::edit::Fields;
@@ -18,6 +19,7 @@ use crate::series::Series;
 
 /// Takes over what the provider said about the picked parts. `asked` is the show as it was when the provider was asked:
 /// what the user changed since stays. `is_picked`: the user chose this title, so a locked id does not keep the old one.
+/// The caller holds `Core::change_items`.
 pub fn apply(
     core: &Core,
     scope: &Scope,
@@ -27,7 +29,6 @@ pub fn apply(
     options: &ScrapeOptions,
     is_picked: bool,
 ) -> mm_store::Result<Result<Applied, ErrorCode>> {
-    let _changes = core.change_items();
     let Some(before) = Series::load(&core.store, asked.show.id)? else { return Ok(Err(ErrorCode::NotFound)) };
     if before.show.locked.all || !is_picked && is_other_show(&asked.show, &before.show) {
         return Ok(Err(ErrorCode::ChangedMeanwhile));
@@ -42,16 +43,29 @@ pub fn apply(
     if is_picked {
         locks.fields.remove(&LockableField::ExternalIds);
     }
-    let replaces = picked.show
-        && !options.only_empty
-        && !locks.contains(LockableField::ExternalIds)
-        && is_other_title(&series.show.metadata.ids, &scraped.metadata.ids);
+    let ids = scraped.metadata.ids.clone();
+    let is_other = if is_picked { is_other_pick } else { is_other_title };
+    let is_other =
+        picked.show && !locks.contains(LockableField::ExternalIds) && is_other(&series.show.metadata.ids, &ids);
+    let replaces = is_other && !options.only_empty;
+    if is_other {
+        forget_alternative(&mut series);
+    }
     if replaces {
+        let title = series.show.metadata.title.clone();
+        series.show.metadata.forget(&locks);
+        series.show.metadata.title = title;
         forget_old_show(&mut series, &parts);
     }
     if picked.show {
         let found = std::mem::take(&mut scraped.metadata);
-        options.merge(&mut series.show.metadata, |metadata| metadata.merge(found, &locks));
+        options.merge(&mut series.show.metadata, |metadata| {
+            metadata.merge(found, &locks);
+            put_main_first(&mut metadata.ratings, &scope.settings.scrape, &locks);
+        });
+    }
+    if is_picked && is_other {
+        series.show.metadata.ids = ids;
     }
     let all = series.resolve(picked);
     let used = merge_episodes(&mut series, &all, &scraped, options, &parts);
@@ -75,7 +89,7 @@ pub fn apply(
     }
     identify::set_review(core, item, false)?;
     core.suggestions.forget(item);
-    let orders = match Series::load(&core.store, show)?.filter(|_| options.artwork) {
+    let orders = match Series::load(&core.store, show)?.filter(|_| options.artwork && core.changes_files()) {
         // New seasons have their ids now.
         Some(series) => artwork::for_series(scope, &series, &series.resolve(picked), &scraped, None, replaces),
         None => Vec::new(),
@@ -126,6 +140,16 @@ impl Parts {
     }
 }
 
+/// An alternative order is one of the old title. The files keep their numbers.
+fn forget_alternative(series: &mut Series) {
+    if series.show.alternative.take().is_some() {
+        series.show.order = EpisodeOrder::Aired;
+        for episode in &mut series.episodes {
+            episode.numbers = EpisodeNumbers { aired: episode.numbers.alternative, ..EpisodeNumbers::default() };
+        }
+    }
+}
+
 /// Seasons and episodes of the wrong show. They may have no id that tells them from those of the right one.
 fn forget_old_show(series: &mut Series, parts: &Parts) {
     for season in &mut series.seasons {
@@ -143,6 +167,9 @@ fn forget_old_show(series: &mut Series, parts: &Parts) {
 /// Position of the provider's data for an episode: by absolute number if it has no other, by number, or by air date.
 pub fn find_episode(episode: &Episode, order: EpisodeOrder, scraped: &[ScrapedEpisode]) -> Option<usize> {
     let numbers = &episode.numbers;
+    // Whoever does not know the alternative order counts as usual.
+    let is_usual = scraped.iter().all(|known| known.numbers.alternative.is_none());
+    let order = if order == EpisodeOrder::Alternative && is_usual { EpisodeOrder::Aired } else { order };
     if let (None, Some(absolute)) = (numbers.aired.or(numbers.dvd), numbers.absolute)
         && let Some(position) = scraped.iter().position(|known| known.numbers.absolute == Some(absolute))
     {
@@ -166,6 +193,8 @@ fn merge_episodes(
     parts: &Parts,
 ) -> BTreeSet<usize> {
     let order = series.show.order;
+    let with_files = series.episodes.iter().filter(|episode| !episode.files.is_empty());
+    let taken: HashSet<EpisodeNumber> = with_files.filter_map(|episode| series.number_of(episode)).collect();
     let mut used = BTreeSet::new();
     for episode in &mut series.episodes {
         let Some(position) = find_episode(episode, order, &scraped.episodes) else { continue };
@@ -174,10 +203,17 @@ fn merge_episodes(
             continue;
         }
         let found = &scraped.episodes[position];
+        // It lost its number to another file when the order changed.
+        let is_same = found.metadata.ids.iter().any(|id| episode.metadata.ids.contains(id));
+        let is_taken = found.numbers.in_order(order).is_some_and(|number| taken.contains(&number));
+        if is_same && is_taken && episode.numbers.in_order(order).is_none() {
+            continue;
+        }
         let locks = &parts.episodes[&episode.id];
         options.merge(&mut episode.metadata, |metadata| metadata.merge(found.metadata.clone(), locks));
         let (numbers, known) = (&mut episode.numbers, &found.numbers);
-        numbers.aired = numbers.aired.or(known.aired);
+        // Which episode has a number in an alternative order can change.
+        numbers.aired = known.alternative.and(known.aired).or(numbers.aired).or(known.aired);
         numbers.dvd = numbers.dvd.or(known.dvd);
         numbers.absolute = numbers.absolute.or(known.absolute);
         numbers.display = numbers.display.or(known.display);
@@ -193,6 +229,12 @@ fn update_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<us
             !parts.is_untouched(episode) || find_episode(episode, order, &scraped.episodes).is_some()
         });
     }
+    add_missing(series, scraped, used);
+}
+
+/// Lists the regular episodes of the provider whose positions are not in `used`.
+pub fn add_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<usize>) {
+    let order = series.show.order;
     for (position, found) in scraped.episodes.iter().enumerate() {
         let is_regular = found.numbers.in_order(order).is_some_and(|number| number.season > 0);
         if is_regular && !used.contains(&position) {
@@ -214,21 +256,7 @@ fn update_missing(series: &mut Series, scraped: &ScrapedShow, used: &BTreeSet<us
 
 fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, options: &ScrapeOptions, parts: &Parts) {
     if picked.show {
-        let used: BTreeSet<u32> = series
-            .episodes
-            .iter()
-            .filter_map(|episode| series.number_of(episode))
-            .map(|number| number.season)
-            .filter(|number| series.seasons.iter().all(|season| season.number != *number))
-            .collect();
-        series.seasons.extend(used.into_iter().map(|number| Season {
-            id: SeasonId::NEW,
-            show_id: series.show.id,
-            number,
-            metadata: SeasonMetadata::default(),
-            locked: LockedFields::default(),
-            files: Vec::new(),
-        }));
+        add_seasons(series);
     }
     for season in &mut series.seasons {
         let found = scraped.seasons.iter().find(|found| found.number == season.number);
@@ -237,4 +265,23 @@ fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, op
             options.merge(&mut season.metadata, |metadata| metadata.merge(found.metadata.clone(), &locks));
         }
     }
+}
+
+/// Adds the seasons that have episodes and are not listed yet.
+pub fn add_seasons(series: &mut Series) {
+    let used: BTreeSet<u32> = series
+        .episodes
+        .iter()
+        .filter_map(|episode| series.number_of(episode))
+        .map(|number| number.season)
+        .filter(|number| series.seasons.iter().all(|season| season.number != *number))
+        .collect();
+    series.seasons.extend(used.into_iter().map(|number| Season {
+        id: SeasonId::NEW,
+        show_id: series.show.id,
+        number,
+        metadata: SeasonMetadata::default(),
+        locked: LockedFields::default(),
+        files: Vec::new(),
+    }));
 }

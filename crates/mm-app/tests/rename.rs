@@ -3,15 +3,17 @@
 
 mod common;
 
+use std::path::{Path, PathBuf};
+
 use common::{Fixture, fixture, wait};
-use mm_app::ImageChoice;
+use mm_app::{Files, ImageChoice};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::FileRole;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::{ItemRef, LibraryId, RenameRunId, Timestamp};
 use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
 use mm_domain::movies::MovieLayout;
-use mm_domain::rename::{ConflictReason, RenameRunState};
+use mm_domain::rename::{ConflictReason, RenameOperation, RenameRunState, missing_files};
 
 fn scanned(kind: LibraryKind, files: &[(&str, &str)]) -> (Fixture, LibraryId) {
     let fixture = fixture();
@@ -30,7 +32,7 @@ fn edit_plot(fixture: &Fixture, library: LibraryId, title: &str) {
     let before = fixture.movie(library, title);
     let mut after = before.clone();
     after.metadata.plot = Some("Mine".to_owned());
-    assert_eq!(wait(fixture.app.save_movie(before, after)).unwrap().problems, []);
+    assert_eq!(wait(fixture.app.save_movie(before, after, Files::Write)).unwrap().problems, []);
 }
 
 fn all_movies(fixture: &Fixture, library: LibraryId) -> Vec<ItemRef> {
@@ -131,7 +133,7 @@ fn what_is_written_beside_a_rename_stays_with_its_video() {
     let items = all_movies(&fixture, library);
     let plan = wait(fixture.app.preview_rename(library, items.clone())).unwrap();
     let rename = fixture.app.start_rename(library, plan);
-    let write = fixture.app.start_nfo_write(library, items, false);
+    let write = fixture.app.start_nfo_write(library, items, false, Files::Write);
     for number in (0..200).step_by(20) {
         edit_plot(&fixture, library, &format!("film{number:03}"));
     }
@@ -169,7 +171,7 @@ fn the_parts_of_a_movie_have_their_folder_again_after_an_undo() {
     assert_eq!((fixture.files("Media"), folders()), (before, old_folders));
 
     let heat = vec![ItemRef::Movie(fixture.movie(library, "Heat").id)];
-    assert_eq!(fixture.finish(fixture.app.start_trash(library, heat)), []);
+    assert_eq!(fixture.finish(fixture.app.start_trash(library, heat, Files::Write)), []);
     assert_eq!(fixture.world.trash(), ["Heat (1995) CD1", "Heat (1995) CD2"]);
     assert_eq!(fixture.titles(library), ["Alien", "Ran"]);
 }
@@ -184,7 +186,7 @@ fn what_was_written_after_a_rename_comes_back_with_its_video() {
     edit_plot(&fixture, library, "heat");
     let up = ItemRef::Movie(fixture.movie(library, "up").id);
     let image = ImageChoice::Url("https://images.test/up.jpg".to_owned());
-    wait(fixture.app.set_artwork(up, ArtworkKind::Poster, image)).unwrap();
+    wait(fixture.app.set_artwork(up, ArtworkKind::Poster, image, Files::Write)).unwrap();
     assert!(fixture.files("Media/up (2009)").contains(&"poster.jpg".to_owned()));
 
     let run = wait(fixture.app.rename_runs()).unwrap()[0].id;
@@ -213,7 +215,7 @@ fn an_interrupted_rename_is_found_and_undone() {
     let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
     let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
     // As if the app had died right after moving the folder.
-    fixture.store().begin_rename(&plan, mm_domain::ids::Timestamp(1)).unwrap();
+    fixture.store().begin_rename(&plan, Timestamp(1)).unwrap();
     std::fs::rename(fixture.path("Media/heat.1995"), fixture.path("Media/heat (1995)")).unwrap();
     let fixture = fixture.reopen();
 
@@ -229,7 +231,7 @@ fn an_undo_after_a_scan_found_the_new_names_gives_the_library_the_old_ones() {
     let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
     let before = fixture.movie(library, "heat");
     let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
-    let run = fixture.store().begin_rename(&plan, mm_domain::ids::Timestamp(1)).unwrap();
+    let run = fixture.store().begin_rename(&plan, Timestamp(1)).unwrap();
     std::fs::rename(fixture.path("Media/heat.1995"), fixture.path("Media/heat (1995)")).unwrap();
     let fixture = fixture.reopen();
     fixture.scan(library);
@@ -246,7 +248,7 @@ fn an_undo_after_a_scan_found_the_new_names_gives_the_library_the_old_ones() {
 fn an_interrupted_rename_that_is_kept_is_not_asked_about_again() {
     let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
     let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
-    let run = fixture.store().begin_rename(&plan, mm_domain::ids::Timestamp(1)).unwrap();
+    let run = fixture.store().begin_rename(&plan, Timestamp(1)).unwrap();
     std::fs::rename(fixture.path("Media/heat.1995"), fixture.path("Media/heat (1995)")).unwrap();
     let fixture = fixture.reopen();
     wait(fixture.app.keep_rename(run)).unwrap();
@@ -259,6 +261,60 @@ fn an_interrupted_rename_that_is_kept_is_not_asked_about_again() {
     // The journal never heard of the folder that moved.
     assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
     assert_eq!(fixture.files("Media"), ["heat.1995/heat.mkv"]);
+}
+
+/// Two movies that have each other's names, and the run that swaps them.
+fn swapped(video: &str) -> (Fixture, LibraryId, RenameRunId) {
+    let nfo = |title, year| format!("<movie><title>{title}</title><year>{year}</year></movie>");
+    let (up, ran) = (nfo("Up", 2009), nfo("Ran", 1985));
+    let (first, second) = (format!("Ran (1985)/{video}"), format!("Up (2009)/{video}"));
+    let files = [("Ran (1985)/movie.nfo", &*up), ("Up (2009)/movie.nfo", &*ran), (&*first, "a"), (&*second, "bb")];
+    let (fixture, library) = scanned(LibraryKind::Movies, &files);
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    assert!(plan.items.iter().any(|item| item.operations.iter().any(RenameOperation::is_detour)), "{plan:?}");
+    let run = fixture.store().begin_rename(&plan, Timestamp(1)).unwrap();
+    (fixture, library, run)
+}
+
+#[test]
+fn an_undo_never_calls_swapped_names_undone_when_it_cannot_know() {
+    for video in ["Movie.mkv", "VIDEO_TS/VTS_01_1.VOB"] {
+        for is_scanned in [false, true] {
+            let (fixture, library, run) = swapped(video);
+            for operation in fixture.store().rename_operations(run).unwrap() {
+                let path = |path: &PathBuf| fixture.path("Media").join(path);
+                match &operation.operation {
+                    RenameOperation::CreateFolder { path: folder } => std::fs::create_dir(path(folder)).unwrap(),
+                    RenameOperation::Move { from, to } => std::fs::rename(path(from), path(to)).unwrap(),
+                    RenameOperation::RemoveEmptyFolder { path: folder } => _ = std::fs::remove_dir(path(folder)),
+                    RenameOperation::Trash { .. } => unreachable!("nothing is unwanted"),
+                }
+            }
+            // The power went out and took all marks along.
+            let fixture = fixture.reopen();
+            if is_scanned {
+                fixture.scan(library);
+            }
+            let errors = fixture.finish(fixture.app.undo_rename(run));
+            assert!(errors.iter().any(|(_, code)| *code == ErrorCode::Unclear), "{video}, {is_scanned}: {errors:?}");
+            assert_eq!(
+                wait(fixture.app.rename_runs()).unwrap()[0].state,
+                RenameRunState::Open,
+                "{video}, {is_scanned}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_undo_knows_that_names_were_not_swapped_yet() {
+    let (fixture, library, run) = swapped("Movie.mkv");
+    let files = fixture.files("Media");
+    let fixture = fixture.reopen();
+    fixture.scan(library);
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+    assert_eq!(fixture.files("Media"), files);
+    assert_eq!(wait(fixture.app.rename_runs()).unwrap()[0].state, RenameRunState::Undone);
 }
 
 #[test]
@@ -316,4 +372,140 @@ fn wait_same(detail: &mm_app::ShowDetail) -> mm_app::ShowDetail {
         file.path = "dark.2017/poster.jpg".into();
     }
     detail
+}
+
+#[test]
+fn more_backdrops_and_actors_move_with_their_title() {
+    let extras = ["extrafanart/fanart1.jpg", "backdrop1.jpg", ".actors/Ada_Marlow.jpg"];
+    for (kind, video, from, to) in [
+        (LibraryKind::Movies, "heat.1995.mkv", "heat.1995.dvdrip", "Heat (1995)"),
+        (LibraryKind::Tv, "s1/dark.s01e01.mkv", "dark.2017", "dark (2017)"),
+    ] {
+        let (video, extras) = (format!("{from}/{video}"), extras.map(|name| (name, format!("{from}/{name}"))));
+        let mut files = vec![(video.as_str(), "video")];
+        files.extend(extras.iter().map(|(name, path)| (path.as_str(), *name)));
+        let (fixture, library) = scanned(kind, &files);
+        let before = fixture.files("Media");
+        let items = match kind {
+            LibraryKind::Movies => all_movies(&fixture, library),
+            LibraryKind::Tv => vec![ItemRef::Show(wait(fixture.app.shows(None)).unwrap()[0].id)],
+        };
+
+        let plan = wait(fixture.app.preview_rename(library, items)).unwrap();
+        assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+
+        for (name, path) in &extras {
+            assert_eq!(fixture.read(&format!("Media/{to}/{name}")), *name);
+            assert!(!fixture.path(&format!("Media/{path}")).exists());
+        }
+        let run = wait(fixture.app.rename_runs()).unwrap()[0].id;
+        assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+        assert_eq!(fixture.files("Media"), before);
+    }
+}
+
+#[test]
+fn an_unplugged_drive_whose_folder_is_still_there_settles_nothing() {
+    for is_kept in [true, false] {
+        let (fixture, _, run) = swapped("heat.mkv");
+        let operations = fixture.store().rename_operations(run).unwrap();
+        let hidden = operations.iter().position(|operation| operation.operation.is_detour()).unwrap();
+        for operation in &operations[..=hidden] {
+            if let RenameOperation::Move { from, to } = &operation.operation {
+                std::fs::rename(fixture.path("Media").join(from), fixture.path("Media").join(to)).unwrap();
+            }
+        }
+        let fixture = fixture.reopen();
+        std::fs::rename(fixture.path("Media"), fixture.path("unplugged")).unwrap();
+        // Finder leaves this one behind.
+        fixture.write("Media/.DS_Store", "");
+        let state = || wait(fixture.app.rename_runs()).unwrap()[0].state;
+
+        if is_kept {
+            assert!(wait(fixture.app.keep_rename(run)).is_err());
+        } else {
+            let errors = fixture.finish(fixture.app.undo_rename(run));
+            assert!(!errors.is_empty() && errors.iter().all(|(_, code)| *code == ErrorCode::NotFound), "{errors:?}");
+        }
+        assert_eq!(state(), RenameRunState::Open);
+        assert_eq!(fixture.files("Media"), [".DS_Store"]);
+
+        std::fs::remove_dir_all(fixture.path("Media")).unwrap();
+        std::fs::rename(fixture.path("unplugged"), fixture.path("Media")).unwrap();
+        assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+        assert_eq!(state(), RenameRunState::Undone);
+        assert_eq!(fixture.files("Media").len(), 4);
+    }
+}
+
+/// Does the operations of an interrupted swap up to the hidden file, and gives that file.
+fn cut_off_at_detour(fixture: &Fixture, run: RenameRunId) -> PathBuf {
+    for operation in fixture.store().rename_operations(run).unwrap() {
+        let RenameOperation::Move { from, to } = &operation.operation else { continue };
+        std::fs::rename(fixture.path("Media").join(from), fixture.path("Media").join(to)).unwrap();
+        if operation.operation.is_detour() {
+            return to.clone();
+        }
+    }
+    unreachable!("a swap has a detour")
+}
+
+#[test]
+fn a_hidden_file_the_user_deleted_does_not_keep_a_run_open() {
+    for is_kept in [true, false] {
+        let (fixture, _, run) = swapped("heat.mkv");
+        let hidden = cut_off_at_detour(&fixture, run);
+        let fixture = fixture.reopen();
+        let path = fixture.path("Media").join(&hidden);
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+        let left = fixture.files("Media");
+
+        let reported = if is_kept {
+            wait(fixture.app.keep_rename(run)).unwrap()
+        } else {
+            let errors = fixture.finish(fixture.app.undo_rename(run));
+            assert!(errors.iter().all(|(_, code)| *code == ErrorCode::Missing), "{errors:?}");
+            errors.into_iter().map(|(label, _)| label).collect()
+        };
+
+        assert!(matches!(&reported[..], [names] if names.contains(hidden.to_str().unwrap())), "{reported:?}");
+        let known = wait(fixture.app.rename_runs()).unwrap().remove(0);
+        let state = if is_kept { RenameRunState::Kept } else { RenameRunState::Undone };
+        assert_eq!((known.state, known.missing_count), (state, 1));
+        assert_eq!(fixture.files("Media"), left, "nothing else is touched");
+        let operations = wait(fixture.app.rename_operations(run)).unwrap();
+        let names = missing_files(&operations);
+        assert!(names.len() == 1 && names[0].len() == 3 && names[0][2] == hidden, "{names:?}");
+        // The history still tells it, and after "Keep" an undo can close it too.
+        if is_kept {
+            assert_eq!(fixture.finish(fixture.app.undo_rename(run)).len(), 1);
+            assert_eq!(wait(fixture.app.rename_runs()).unwrap()[0].state, RenameRunState::Undone);
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_folder_that_cannot_be_read_leaves_a_run_open() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (fixture, _, run) = swapped("heat.mkv");
+    let operations = fixture.store().rename_operations(run).unwrap();
+    let detour = operations.iter().position(|operation| operation.operation.is_detour()).unwrap();
+    cut_off_at_detour(&fixture, run);
+    let RenameOperation::Move { from, to } = &operations[detour].operation else { unreachable!() };
+    let folder = [from, to].into_iter().map(|path| path.parent().unwrap()).find(|path| !path.as_os_str().is_empty());
+    let folder = fixture.path("Media").join(folder.unwrap_or(Path::new("")));
+    let fixture = fixture.reopen();
+    let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let kept = wait(fixture.app.keep_rename(run));
+    let errors = fixture.finish(fixture.app.undo_rename(run));
+    allow(0o755);
+    assert!(kept.is_err() && !errors.is_empty(), "{kept:?} {errors:?}");
+    assert_eq!(wait(fixture.app.rename_runs()).unwrap()[0].state, RenameRunState::Open);
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
 }

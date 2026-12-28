@@ -8,7 +8,7 @@ use time::Date;
 use crate::files::MediaFile;
 use crate::ids::{EpisodeId, LibraryId, RootId, SeasonId, ShowId, Timestamp};
 use crate::locks::{LockableField, LockedFields};
-use crate::metadata::{Certification, ExternalId, Person, Rating, Trailer, UserState};
+use crate::metadata::{Certification, ExternalId, Person, Provider, Rating, Trailer, UserState};
 use crate::release::MediaSource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,6 +28,33 @@ pub enum EpisodeOrder {
     Aired,
     Dvd,
     Absolute,
+    /// The [`AlternativeOrder`] of the show.
+    Alternative,
+}
+
+/// What an order a provider offers is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderKind {
+    Aired,
+    Absolute,
+    Dvd,
+    Digital,
+    StoryArc,
+    Production,
+    Tv,
+    Alternate,
+    Regional,
+}
+
+/// An order of the episodes besides the usual one, e.g. an episode group at TMDB or a season type at TheTVDB.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AlternativeOrder {
+    pub provider: Provider,
+    /// Of the order, at the provider.
+    pub id: String,
+    pub name: String,
+    pub kind: OrderKind,
 }
 
 /// Season 0 holds the specials.
@@ -44,12 +71,15 @@ pub struct EpisodeNumbers {
     pub aired: Option<EpisodeNumber>,
     pub dvd: Option<EpisodeNumber>,
     pub absolute: Option<u32>,
+    /// In the alternative order of the show, if it has one.
+    pub alternative: Option<EpisodeNumber>,
     /// Where a special is shown among the regular episodes.
     pub display: Option<EpisodeNumber>,
 }
 
 impl EpisodeNumbers {
-    /// The number in `order`, or the next best one when it is unknown. Absolute numbers count as season 1.
+    /// The number in `order`, or the next best one when it is unknown. Absolute numbers count as season 1. There is no
+    /// next best one for an alternative order: it would be the number of another episode there.
     #[must_use]
     pub fn in_order(&self, order: EpisodeOrder) -> Option<EpisodeNumber> {
         let absolute = self.absolute.map(|episode| EpisodeNumber { season: 1, episode });
@@ -57,6 +87,18 @@ impl EpisodeNumbers {
             EpisodeOrder::Aired => self.aired.or(absolute),
             EpisodeOrder::Dvd => self.dvd.or(self.aired).or(absolute),
             EpisodeOrder::Absolute => absolute.or(self.aired),
+            EpisodeOrder::Alternative => self.alternative,
+        }
+    }
+
+    /// Makes `number` the one in `order`.
+    pub fn set(&mut self, order: EpisodeOrder, number: EpisodeNumber) {
+        match order {
+            EpisodeOrder::Aired => self.aired = Some(number),
+            EpisodeOrder::Dvd => self.dvd = Some(number),
+            EpisodeOrder::Absolute if number.season == 1 => self.absolute = Some(number.episode),
+            EpisodeOrder::Absolute => (self.absolute, self.aired) = (None, Some(number)),
+            EpisodeOrder::Alternative => self.alternative = Some(number),
         }
     }
 }
@@ -193,6 +235,8 @@ pub struct Show {
     pub metadata: ShowMetadata,
     pub locked: LockedFields,
     pub order: EpisodeOrder,
+    /// Which one `order` means when it is [`EpisodeOrder::Alternative`]; else `None`.
+    pub alternative: Option<AlternativeOrder>,
     /// 0 to 10.
     pub user_rating: Option<f32>,
     pub note: Option<String>,
@@ -232,7 +276,6 @@ pub struct Episode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::Provider;
 
     #[test]
     fn an_unknown_number_falls_back_to_another_order() {
@@ -243,6 +286,19 @@ mod tests {
 
         let only_absolute = EpisodeNumbers { absolute: Some(27), ..Default::default() };
         assert_eq!(only_absolute.in_order(EpisodeOrder::Aired), Some(EpisodeNumber { season: 1, episode: 27 }));
+        assert_eq!(numbers.in_order(EpisodeOrder::Alternative), None);
+    }
+
+    #[test]
+    fn a_number_is_read_in_the_order_it_was_set_in() {
+        use EpisodeOrder::{Absolute, Aired, Alternative, Dvd};
+        for order in [Aired, Dvd, Absolute, Alternative] {
+            for number in [EpisodeNumber { season: 1, episode: 4 }, EpisodeNumber { season: 0, episode: 2 }] {
+                let mut numbers = EpisodeNumbers { absolute: Some(9), ..Default::default() };
+                numbers.set(order, number);
+                assert_eq!(numbers.in_order(order), Some(number), "{order:?}");
+            }
+        }
     }
 
     #[test]

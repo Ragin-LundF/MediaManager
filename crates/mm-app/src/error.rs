@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 
 use mm_domain::jobs::ErrorCode;
+use mm_domain::tv::EpisodeNumber;
 use mm_files::{FileError, ImageError};
 use mm_naming::template::TemplateError;
 use mm_providers::ProviderError;
+
+use crate::NumberedTitle;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -44,12 +47,36 @@ pub enum Error {
     /// The user locked the item as a whole.
     #[error("the item is locked")]
     Locked,
+    /// The change would touch an episode that the user locked as a whole.
+    #[error("the episode \"{}\" is locked", .0.title)]
+    EpisodeLocked(NumberedTitle),
+    /// Another file of the show is this episode already.
+    #[error("another file has the number S{:02}E{:02}", .0.season, .0.episode)]
+    NumberTaken(EpisodeNumber),
     /// It has no id of a provider yet, so nobody knows which title it is.
     #[error("the item has no match yet")]
     NoMatch,
     /// No media server of the profile reads such an image.
     #[error("no media server uses this kind of image")]
     UnusedArtwork,
+    /// Another sync changed what was compared, or is still at it.
+    #[error("another sync came first")]
+    OtherSync,
+    /// An item or a file is not as the shown [`crate::WritePreview`] saw it. Nothing was changed.
+    #[error("the files are not as the preview saw them")]
+    FilesChanged,
+    /// Another window or a command line works with the same data.
+    #[error("the data of the app is in use")]
+    InUse,
+    /// A folder for data next to the app that somebody else has made.
+    #[error("the folder for the data of the app belongs to somebody else")]
+    ForeignFolder,
+    /// The address came with a portable folder, and the user has not checked it on this computer.
+    #[error("the address of the server is not confirmed")]
+    UnconfirmedServer,
+    /// Not a backup of this app, or a damaged one.
+    #[error("the file is no backup of this app, or it is damaged")]
+    UnusableBackup,
     /// A bug, or the app is closing.
     #[error("internal error")]
     Internal,
@@ -63,6 +90,9 @@ impl From<mm_store::Error> for Error {
             E::PathNotUnicode(path) => Self::RootUnreachable { path, code: ErrorCode::InvalidPath },
             E::ItemNotFound(_) | E::LibraryNotFound(_) => Self::NotFound,
             E::NewerSchema { .. } => Self::NewerDatabase,
+            E::Copy(cause) => Self::DataFolder(cause),
+            E::UnusableBackup => Self::UnusableBackup,
+            E::InUse => Self::InUse,
             E::Sqlite(_) => Self::Database(error),
         }
     }

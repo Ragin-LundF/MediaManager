@@ -34,7 +34,10 @@ pub const TEXTS: &[Text] = &[
     ("shell.library_label", "{name}, {n} titles", "{name}, {n} Titel"),
     ("shell.offline", "Drive not connected", "Laufwerk nicht verbunden"),
     ("menu.scan", "Scan Library", "Bibliothek einlesen"),
+    ("menu.export", "Export List…", "Liste exportieren…"),
+    ("menu.ratings", "Update Ratings of the Library", "Bewertungen der Bibliothek aktualisieren"),
     ("menu.add_library", "Add Library…", "Bibliothek hinzufügen …"),
+    ("palette.ratings", "Update all ratings of this library", "Alle Bewertungen dieser Bibliothek aktualisieren"),
     ("palette.scan", "Scan this library", "Diese Bibliothek einlesen"),
     ("add_library.choose", "Choose", "Wählen"),
     ("add_library.kind", "What is in this folder?", "Was liegt in diesem Ordner?"),
@@ -42,8 +45,45 @@ pub const TEXTS: &[Text] = &[
     ("add_library.series", "Series", "Serien"),
     ("add_library.name", "Library {n}", "Bibliothek {n}"),
     ("start.failed", "The library cannot be opened", "Die Bibliothek lässt sich nicht öffnen"),
+    ("start.restore", "Restore a backup…", "Sicherung wiederherstellen …"),
+    (
+        "start.restore_detail",
+        "You can restore a backup. The files of the present library are kept in the folder “backups” of the app data.",
+        "Du kannst eine Sicherung wiederherstellen. Die Dateien der jetzigen Bibliothek bleiben im Ordner „backups“ der \
+         App-Daten.",
+    ),
+    ("portable.title", "Use the data folder next to the app?", "Den Datenordner neben der App verwenden?"),
+    (
+        "portable.text",
+        "{path}\n\nThis folder has not been used on this computer yet. Agree only if it was made by you or somebody you \
+         trust. Own commands, program paths and addresses of media servers in it do not count before you have checked them \
+         in the settings. If you do not know the folder, quit and move it away.",
+        "{path}\n\nDieser Ordner wurde auf diesem Computer noch nie verwendet. Stimme nur zu, wenn er von dir ist oder von \
+         jemandem, dem du vertraust. Eigene Befehle, Programmpfade und Adressen von Medienservern darin zählen erst, wenn \
+         du sie in den Einstellungen geprüft hast. Kennst du den Ordner nicht, beende die App und verschiebe ihn.",
+    ),
+    ("portable.use", "Use this folder", "Diesen Ordner verwenden"),
+    (
+        "portable.foreign",
+        "The data folder next to the app belongs to somebody else, so it is not used: {path}. Move it away, or make your own.",
+        "Der Datenordner neben der App gehört jemand anderem und wird deshalb nicht verwendet: {path}. Verschiebe ihn oder \
+         lege einen eigenen an.",
+    ),
+    (
+        "error.foreign_folder",
+        "The data folder belongs to somebody else, so it is not used.",
+        "Der Datenordner gehört jemand anderem und wird deshalb nicht verwendet.",
+    ),
+    (
+        "error.unconfirmed_server",
+        "The address of this server came with the data folder. Check it in the settings, then test the connection there.",
+        "Die Adresse dieses Servers kam mit dem Datenordner. Prüfe sie in den Einstellungen und teste dort die Verbindung.",
+    ),
     ("palette.title", "Search", "Suchen"),
     ("palette.titles", "Titles", "Titel"),
+    ("palette.views", "Saved views", "Gespeicherte Ansichten"),
+    ("palette.selected", "For the {n} selected titles", "Für die {n} ausgewählten Titel"),
+    ("palette.selected_one", "For the selected title", "Für den ausgewählten Titel"),
     ("palette.actions", "Actions", "Aktionen"),
     ("palette.show_all", "Show all {n} titles with “{q}”", "Alle {n} Titel mit „{q}“ zeigen"),
     ("palette.nothing", "Nothing found for “{q}”", "Nichts gefunden für „{q}“"),

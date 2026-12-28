@@ -1,11 +1,14 @@
 //! Which titles of a library a list shows, and in which order.
 
+use serde::{Deserialize, Serialize};
+
 use super::criteria::{Criterion, fits};
 use super::field::Field;
 use super::library_look::Order;
 use super::title::{Gap, Title, fold};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Filter {
     pub gap: Option<Gap>,
     pub text: String,
@@ -15,6 +18,12 @@ pub struct Filter {
 impl Filter {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Shows the same titles: the order of the criteria does not matter.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let has_all = |a: &Self, b: &Self| a.criteria.iter().all(|criterion| b.criteria.contains(criterion));
+        self.gap == other.gap && self.text == other.text && has_all(self, other) && has_all(other, self)
     }
 
     pub fn toggle(&mut self, criterion: &Criterion) {

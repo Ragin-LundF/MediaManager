@@ -11,6 +11,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
     div, px, relative,
 };
+use mm_app::Files;
 use mm_domain::ids::LibraryId;
 use mm_domain::jobs::ItemError;
 use mm_domain::locks::LockedFields;
@@ -20,13 +21,15 @@ use crate::app::backend::{code_text, error_text};
 use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
+use crate::ui::confirm::{Asked, Question, ask};
 use crate::ui::shell::{GoOn, Page, WIDE};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::form::{FieldId, Form, FormEvent, Group, Save, Value};
 use crate::ui::widgets::{ask_to_save, counter, crumb, empty, toast};
 
-pub type Saving = Task<mm_app::Result<Saved>>;
+/// `None` when the user does not want to save after all.
+pub type Saving = Asked<Saved>;
 
 #[derive(Default)]
 pub struct Saved {
@@ -34,6 +37,21 @@ pub struct Saved {
     pub problems: Vec<ItemError>,
     /// Where to go now, if not back.
     pub next: Option<Route>,
+}
+
+/// Saves one item after the question what happens to its files. `next` tells where to go then, if not back.
+pub fn save_item<T: 'static>(
+    name: &str,
+    save: impl Fn(Files, &mut App) -> Task<mm_app::Result<mm_app::Saved<T>>> + 'static,
+    next: impl FnOnce(&T) -> Option<Route> + 'static,
+    window: &Window,
+    cx: &App,
+) -> Saving {
+    let title = if name.is_empty() { t("confirm.save_one").to_owned() } else { tr("confirm.save", &[("name", &name)]) };
+    let saving = ask(Question::new(title).can_keep_files(), save, window, cx);
+    cx.spawn(async move |_| {
+        Some(saving.await?.map(|saved| Saved { next: next(&saved.item), problems: saved.problems }))
+    })
 }
 
 type Problems = Vec<(FieldId, &'static str)>;
@@ -198,13 +216,17 @@ impl EditPage {
 
     fn saved(
         &mut self,
-        result: mm_app::Result<Saved>,
+        result: Option<mm_app::Result<Saved>>,
         text: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.notify();
         let then = self.then.take();
+        let Some(result) = result else {
+            self.state = State::Idle;
+            return;
+        };
         match result {
             Err(error) => self.state = State::Failed(error_text(&error)),
             Ok(Saved { problems, next }) => {

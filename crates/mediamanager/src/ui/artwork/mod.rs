@@ -23,7 +23,8 @@ pub fn page(item: ItemRef, kind: ArtworkKind, window: &mut Window, cx: &mut App)
 fn kind_name(kind: ArtworkKind) -> &'static str {
     match kind {
         ArtworkKind::Poster => "movie.poster",
-        ArtworkKind::Fanart | ArtworkKind::Extrafanart => "movie.backdrop",
+        ArtworkKind::Fanart => "movie.backdrop",
+        ArtworkKind::Extrafanart => "artwork.extrafanart",
         ArtworkKind::Clearlogo => "movie.logo",
         ArtworkKind::Banner => "artwork.banner",
         ArtworkKind::Landscape => "artwork.landscape",
@@ -34,6 +35,11 @@ fn kind_name(kind: ArtworkKind) -> &'static str {
         ArtworkKind::Keyart => "artwork.keyart",
         ArtworkKind::Squareart => "artwork.squareart",
     }
+}
+
+/// The kind of the candidates that can be taken for `kind`: sources only know one kind of background.
+fn offered_as(kind: ArtworkKind) -> ArtworkKind {
+    if kind == ArtworkKind::Extrafanart { ArtworkKind::Fanart } else { kind }
 }
 
 /// Height of an image of this kind for a width of 1.

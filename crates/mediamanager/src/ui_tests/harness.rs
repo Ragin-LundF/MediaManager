@@ -10,7 +10,13 @@ use mm_domain::settings::UiLanguage;
 use crate::app::backend::{self, Opened};
 use crate::app::demo::link::Link;
 use crate::app::route::Route;
+use crate::app::settings_model::SettingsModel;
 use crate::ui::shell::{Workspace, window};
+
+/// Whether the app asks before it writes files. Only the tests of the question switch it on.
+pub fn ask_before_writing(on: bool, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| cx.global_mut::<SettingsModel>().0.ask_before_writing = on);
+}
 
 /// Opens the main window in demo mode with English texts. `link` as for `MEDIAMANAGER_DEMO`.
 pub fn start<'a>(link: &str, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
@@ -73,6 +79,7 @@ fn open(
     cx.disable_accessibility();
     let (handle, workspace) = cx.foreground_executor.block_test(opened).expect("open the main window");
     let cx = VisualTestContext::from_window(handle, cx).into_mut();
+    ask_before_writing(false, cx);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)

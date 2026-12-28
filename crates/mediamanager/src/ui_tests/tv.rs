@@ -2,21 +2,27 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use mm_app::{Files, ScrapeOptions};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, RootId, ShowId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::locks::LockableField;
+use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::rows::EpisodeRow;
 use mm_domain::tv::{Episode, EpisodeNumber};
 
 use super::harness::{start, start_real, wait};
 use super::movie::{click, go, route, titles, wait_for};
+use super::providers::start_with_source;
+use super::sets::wait_for_answer;
 use crate::app::backend::Backend;
 use crate::app::demo::link::Link;
 use crate::app::route::Route;
 use crate::ui::shell::Workspace;
+use crate::ui::tv::{open_numbers, open_order};
 
 /// The first show of the series: a double episode, a hole in season 2, specials, and a file without a number.
 fn open_show(cx: &mut TestAppContext) -> (Entity<Workspace>, Route, &mut VisualTestContext) {
@@ -124,10 +130,17 @@ fn a_hole_offers_the_files_that_could_fill_it(cx: &mut TestAppContext) {
 }
 
 /// A library with one show, in `folder`: a double file, a second episode, and one in season 2.
-fn real_show<'a>(
+pub fn real_show<'a>(
     folder: &Path,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workspace>, LibraryId, ShowId, &'a mut VisualTestContext) {
+    let (workspace, cx) = start_real(&folder.join("data"), cx);
+    let (library, show) = add_show(folder, &workspace, cx);
+    (workspace, library, show, cx)
+}
+
+/// The library of [`real_show`], with the page of the show.
+fn add_show(folder: &Path, workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (LibraryId, ShowId) {
     let shows = folder.join("Shows");
     for name in
         ["Season 01/Tidewater S01E01-E02.mkv", "Season 01/Tidewater S01E03.mkv", "Season 02/Tidewater S02E01.mkv"]
@@ -136,7 +149,6 @@ fn real_show<'a>(
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, b"not a video").unwrap();
     }
-    let (workspace, cx) = start_real(&folder.join("data"), cx);
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     let library = Library {
         id: LibraryId::NEW,
@@ -148,17 +160,18 @@ fn real_show<'a>(
         metadata_language: "en".to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     };
     let library = cx.foreground_executor.block_test(app.save_library(library)).unwrap();
     app.start_scan(library);
     wait(cx, "the show is there", move |_, cx| titles(library, cx).len() == 1);
     let ItemRef::Show(show) = cx.update(|_, cx| titles(library, cx)[0].item()) else { panic!("no show") };
-    go(&workspace, Route::Show(show), cx);
+    go(workspace, Route::Show(show), cx);
     wait_for("block-0", cx);
-    (workspace, library, show, cx)
+    (library, show)
 }
 
-fn rows(show: ShowId, cx: &mut VisualTestContext) -> Vec<EpisodeRow> {
+pub fn rows(show: ShowId, cx: &mut VisualTestContext) -> Vec<EpisodeRow> {
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     cx.foreground_executor.block_test(app.episodes(show)).unwrap()
 }
@@ -229,4 +242,93 @@ fn a_season_gets_a_name(cx: &mut TestAppContext) {
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     let detail = cx.foreground_executor.block_test(app.show(show)).unwrap().unwrap();
     assert!(detail.seasons.iter().any(|season| season.metadata.title == "The Silt"));
+}
+
+/// Number and title of the episodes with a file.
+fn present(show: ShowId, cx: &mut VisualTestContext) -> Vec<(u32, u32, String)> {
+    let rows = rows(show, cx).into_iter().filter(EpisodeRow::has_video);
+    rows.map(|row| (row.number.unwrap().season, row.number.unwrap().episode, row.title)).collect()
+}
+
+#[gpui_kit::test]
+fn files_get_other_numbers(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, _, show, cx) = real_show(temp.path(), cx);
+    // The double file and the one after it.
+    click("block-0", cx);
+    cx.simulate_keystrokes("x right x");
+    click("PushButton hash", cx);
+    wait_for("numbers", cx);
+    assert!(is_there("numbers-1", cx) && !is_there("numbers-2", cx));
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("S01E04-");
+    cx.simulate_keystrokes("enter");
+    assert!(is_there("numbers", cx), "not a number yet");
+    cx.simulate_input("E05");
+    click("PushButton count-on", cx);
+    click("PushButton save-numbers", cx);
+    let expected = [(1, 4), (1, 5), (1, 6), (2, 1)];
+    wait_for_answer(
+        cx,
+        |app| app.episodes(show),
+        |rows| rows.iter().filter_map(|row| row.number).map(|number| (number.season, number.episode)).eq(expected),
+    );
+}
+
+#[gpui_kit::test]
+fn the_dialog_says_which_episode_is_locked(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, _, show, cx) = real_show(temp.path(), cx);
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+    let id = rows(show, cx).iter().find(|row| row.number.is_some_and(|number| number.season == 2)).unwrap().id;
+    let before = cx.foreground_executor.block_test(app.episode(id)).unwrap().unwrap();
+    let mut locked = before.clone();
+    locked.locked.all = true;
+    cx.foreground_executor.block_test(app.save_episode(before, locked, Files::AppOnly)).unwrap();
+    let library = cx.foreground_executor.block_test(app.show(show)).unwrap().unwrap().show.library_id;
+    cx.update(|window, cx| open_numbers(library, &[ItemRef::Episode(id)], window, cx));
+    wait_for("numbers", cx);
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("S02E09");
+    cx.simulate_keystrokes("enter");
+    wait_for("numbers-trouble", cx);
+    // What was typed is still there.
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("S02E01");
+    cx.simulate_keystrokes("enter");
+    assert!(is_there("numbers-trouble", cx), "nothing is different");
+    assert_eq!(present(show, cx).last().map(|(season, episode, _)| (*season, *episode)), Some((2, 1)));
+}
+
+#[gpui_kit::test]
+fn another_order_shows_what_changes_first(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, world, cx) = start_with_source(temp.path(), cx);
+    let (library, show) = add_show(temp.path(), &workspace, cx);
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+    let id = ExternalId { provider: Provider::Tmdb, value: "Tidewater".to_owned() };
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    cx.foreground_executor.block_test(app.apply_match(ItemRef::Show(show), id, options, Files::Write)).unwrap();
+    let line = |episode, title: &str| (1, episode, title.to_owned());
+    let other = (2, 1, String::new());
+    let before = [line(1, "One"), line(2, "Two"), line(3, "Three"), other.clone()];
+    assert_eq!(present(show, cx), before);
+
+    cx.update(|window, cx| open_order(library, show, window, cx));
+    wait_for("order-choice", cx);
+    world.is_broken.store(true, Ordering::Relaxed);
+    click("order-choice", cx);
+    cx.simulate_keystrokes("up enter");
+    wait_for("order-trouble", cx);
+    world.is_broken.store(false, Ordering::Relaxed);
+    click("PushButton try-again", cx);
+    wait_for("order-files", cx);
+    assert_eq!(present(show, cx), before, "nothing changes yet");
+    world.is_reordered.store(true, Ordering::Relaxed);
+    cx.simulate_keystrokes("enter");
+    wait_for("order-has-changed", cx);
+    assert_eq!(present(show, cx), before, "it is not what was shown");
+    cx.simulate_keystrokes("enter");
+    wait_for_answer(cx, |app| app.show(show), |detail| detail.unwrap().show.alternative.is_some());
+    assert_eq!(present(show, cx)[..3], [line(1, "Two"), line(2, "One"), line(3, "Three")]);
 }

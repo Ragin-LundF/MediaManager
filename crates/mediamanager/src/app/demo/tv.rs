@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::App;
-use mm_app::ShowDetail;
+use mm_app::{EpisodeChanges, FileEpisodes, NumberedTitle, ShowDetail};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
 use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, RootId, SeasonId, ShowId, Timestamp};
@@ -13,8 +13,8 @@ use mm_domain::release::{MediaSource, Resolution};
 use mm_domain::rows::{AttentionFlag, EpisodeRow, ImageRef, ShowRow};
 use mm_domain::streams::{AudioStream, MediaInfo, SubtitleStream, VideoStream};
 use mm_domain::tv::{
-    Episode, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, EpisodeOrder, Season, SeasonMetadata, Show, ShowMetadata,
-    ShowStatus,
+    AlternativeOrder, Episode, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, EpisodeOrder, OrderKind, Season,
+    SeasonMetadata, Show, ShowMetadata, ShowStatus,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -194,6 +194,29 @@ fn day(offset: i64) -> time::Date {
     (OffsetDateTime::now_utc() + Duration::days(offset)).date()
 }
 
+/// What an invented source has besides the usual order.
+pub fn orders() -> Vec<AlternativeOrder> {
+    let name = text(["Collector's Box", "Sammlerbox"]);
+    vec![AlternativeOrder { provider: Provider::Tmdb, id: "box".to_owned(), name, kind: OrderKind::Dvd }]
+}
+
+/// Every order swaps the files of the first season in pairs.
+pub fn order_changes(show: ShowId, cx: &App) -> EpisodeChanges {
+    let rows = episodes(show, cx);
+    let present: Vec<&EpisodeRow> = rows.iter().filter(|row| row.has_video()).collect();
+    let first: Vec<&EpisodeRow> =
+        present.iter().copied().filter(|row| row.number.is_some_and(|number| number.season == 1)).collect();
+    let file = |row: &EpisodeRow, other: &EpisodeRow| FileEpisodes {
+        video: PathBuf::from(format!("{}.mkv", row.title)),
+        before: vec![NumberedTitle { number: row.number, title: row.title.clone() }],
+        after: vec![NumberedTitle { number: row.number, title: other.title.clone() }],
+    };
+    let files: Vec<FileEpisodes> =
+        first.as_chunks::<2>().0.iter().flat_map(|[one, other]| [file(one, other), file(other, one)]).collect();
+    let unchanged = present.len() - files.len();
+    EpisodeChanges { files, unchanged, locked: 1, seasons_with_images: vec![1], problems: Vec::new() }
+}
+
 pub fn show(id: ShowId, cx: &App) -> Option<ShowDetail> {
     with_row(id, cx, |library, title, row| {
         let mut numbers: Vec<u32> =
@@ -267,6 +290,7 @@ fn details(library: LibraryId, title: &Title, row: &ShowRow) -> Show {
         metadata,
         locked: LockedFields { all: false, fields: [LockableField::Title].into() },
         order: EpisodeOrder::Aired,
+        alternative: None,
         user_rating: None,
         note: None,
         added: title.added(),

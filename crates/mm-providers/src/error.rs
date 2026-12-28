@@ -7,6 +7,9 @@ pub enum ProviderError {
     MissingKey,
     #[error("the provider rejects the API key")]
     RejectedKey,
+    /// It knows who asks, but does not let the app in: a new login would not help.
+    #[error("the provider refuses the app")]
+    Refused,
     #[error("no connection to the provider")]
     Offline,
     /// A timeout, a broken connection or a server error, also after the retries.
@@ -18,6 +21,14 @@ pub enum ProviderError {
     NotFound,
     #[error("the provider cannot look up this kind of id")]
     UnsupportedId,
+    #[error("the account at the provider is full")]
+    AccountLimit,
+    #[error("the account has no downloads left for today")]
+    QuotaUsed,
+    #[error("no library of the server has these folders")]
+    UnknownFolders,
+    #[error("this is no address of a server")]
+    InvalidAddress,
     #[error("the answer of the provider cannot be read")]
     InvalidAnswer,
 }
@@ -26,11 +37,14 @@ impl ProviderError {
     #[must_use]
     pub fn code(self) -> ErrorCode {
         match self {
-            Self::MissingKey | Self::RejectedKey => ErrorCode::Unauthorized,
+            Self::MissingKey | Self::RejectedKey | Self::Refused => ErrorCode::Unauthorized,
             Self::Offline | Self::Unavailable => ErrorCode::Network,
             Self::RateLimited => ErrorCode::RateLimited,
             Self::NotFound => ErrorCode::NotFound,
-            Self::UnsupportedId | Self::InvalidAnswer => ErrorCode::InvalidData,
+            Self::UnknownFolders => ErrorCode::UnknownFolders,
+            Self::AccountLimit => ErrorCode::AccountLimit,
+            Self::QuotaUsed => ErrorCode::QuotaUsed,
+            Self::UnsupportedId | Self::InvalidAddress | Self::InvalidAnswer => ErrorCode::InvalidData,
         }
     }
 }

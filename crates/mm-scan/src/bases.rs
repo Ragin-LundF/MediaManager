@@ -14,6 +14,7 @@ impl Bases {
     }
 
     /// The group whose name is the longest start of `path`. "Heat 2-poster.jpg" does not belong to "Heat".
+    #[must_use]
     pub fn find(&self, path: &str) -> Option<usize> {
         let path = folded(path);
         self.0.get(&path).copied().or_else(|| {
@@ -23,6 +24,7 @@ impl Bases {
     }
 
     /// `Heat.jpg` next to `Heat.mkv`
+    #[must_use]
     pub fn is_exact(&self, path: &str) -> bool {
         self.0.contains_key(&folded(stem(path)))
     }

@@ -10,7 +10,7 @@ use super::{changed_text, picture};
 use crate::app::backend;
 use crate::app::edit_values::{self as values, Problem, optional};
 use crate::ui::edit::fields::{IDS, apply_changes, line, long, rows, short};
-use crate::ui::edit::{Saved, Setup};
+use crate::ui::edit::{Setup, save_item};
 use crate::ui::widgets::form::{FieldId, Group, Value};
 use crate::ui::widgets::media::image_of;
 
@@ -30,11 +30,12 @@ pub fn setup(season: Season, library: LibraryId, cx: &App) -> Setup {
         changed: changed_text(library, cx),
         saved: "form.saved",
         count: 1,
-        save: Rc::new(move |changes, locked, _, cx| {
+        save: Rc::new(move |changes, locked, window, cx| {
             let mut after = apply_changes(season.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);
-            let saving = backend::save_season(season.clone(), after, cx);
-            Ok(cx.spawn(async move |_| Ok(Saved { problems: saving.await?.problems, next: None })))
+            let (before, name) = (season.clone(), after.metadata.title.clone());
+            let save = move |files, cx: &mut App| backend::save_season(before.clone(), after.clone(), files, cx);
+            Ok(save_item(&name, save, |_| None, window, cx))
         }),
     }
 }

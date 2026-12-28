@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::metadata::{Certification, PersonRole};
 use mm_domain::scraped::MatchReason;
-use mm_domain::tv::{EpisodeNumber, ShowStatus};
+use mm_domain::tv::{AlternativeOrder, EpisodeNumber, OrderKind, ShowStatus};
 use time::macros::date;
 
 use super::*;
@@ -247,4 +247,43 @@ async fn ids_cannot_change_the_request_path() {
         assert_eq!(tmdb.lookup_movie(&bad, &german()).await, Err(ProviderError::UnsupportedId));
     }
     assert_eq!(server.requests().len(), 0);
+}
+
+#[tokio::test]
+async fn an_episode_group_numbers_episodes_by_their_place() {
+    let groups = r#"{"results":[
+        {"id":"g1","name":"DVD Order","type":3,"episode_count":3,"group_count":2},
+        {"id":"g2","name":"Nothing yet","type":5,"episode_count":0,"group_count":0},
+        {"id":"g3","name":"Of a new type","type":99,"episode_count":3,"group_count":1}],"id":1399}"#;
+    let group = r#"{"id":"g1","name":"DVD Order","type":3,"groups":[
+        {"id":"a","name":"Specials","order":0,"episodes":[{"id":63,"season_number":1,"episode_number":3,"order":0}]},
+        {"id":"b","name":"The Storm","order":1,"episodes":[
+            {"id":62,"season_number":1,"episode_number":2,"order":0},
+            {"id":61,"season_number":1,"episode_number":1,"order":1}]},
+        {"id":"c","name":"Season 2","order":2,"episodes":[]},
+        {"id":"d","name":"","order":3,"episodes":[{"id":72,"order":1},{"id":71,"order":0},{"id":73,"order":1}]},
+        {"id":"e","name":"","order":3,"episodes":[{"id":74,"order":0},{"id":71,"order":1}]}]}"#;
+    let server =
+        TestServer::start(vec![Reply::ok("/tv/1399/episode_groups", groups), Reply::ok("/tv/episode_group/g1", group)]);
+    let (tmdb, show) = (tmdb(&server), id(Provider::Tmdb, "1399"));
+    let orders = tmdb.orders(&show).await.unwrap();
+    let dvd = AlternativeOrder {
+        provider: Provider::Tmdb,
+        id: "g1".to_owned(),
+        name: "DVD Order".to_owned(),
+        kind: OrderKind::Dvd,
+    };
+    assert_eq!(orders, [dvd]);
+    let numbering = tmdb.numbering(&show, "g1").await.unwrap();
+    assert_eq!(numbering.seasons, [(1, "The Storm".to_owned())]);
+    let place = |season, episode| EpisodeNumber { season, episode };
+    let expected = [("61", place(1, 2)), ("62", place(1, 1)), ("63", place(0, 1))];
+    // Two of one place follow each other, and none gets a place twice.
+    let expected = expected.into_iter().chain([
+        ("71", place(3, 1)),
+        ("72", place(3, 2)),
+        ("73", place(3, 3)),
+        ("74", place(3, 4)),
+    ]);
+    assert_eq!(numbering.episodes, expected.map(|(id, place)| (id.to_owned(), place)).collect());
 }

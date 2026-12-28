@@ -95,6 +95,23 @@ pub fn movie(id: MovieId, cx: &App) -> Option<Movie> {
     Some(details(id, library, title))
 }
 
+/// Two movies with a copy in another library, and one with two more in its own.
+pub fn duplicates(cx: &App) -> Vec<Vec<Movie>> {
+    let copies: [(usize, &[(LibraryId, usize)]); 3] =
+        [(2, &[(DOCUMENTARIES, 4)]), (7, &[(MOVIES, 60), (MOVIES, 75), (DOCUMENTARIES, 9)]), (30, &[(MOVIES, 81)])];
+    let load = |library, index| movie(MovieId(titles::item_id(library, index)), cx);
+    let group = |(index, others): (usize, &[(LibraryId, usize)])| {
+        let first = load(MOVIES, index)?;
+        let same = others.iter().filter_map(|(library, index)| {
+            let mut copy = load(*library, *index)?;
+            copy.metadata.clone_from(&first.metadata);
+            Some(copy)
+        });
+        Some(std::iter::once(first.clone()).chain(same).collect())
+    };
+    copies.into_iter().filter_map(group).collect()
+}
+
 fn details(id: MovieId, library: LibraryId, title: &Title) -> Movie {
     let index = usize::try_from(id.0 - titles::item_id(library, 0)).unwrap_or_default();
     let count = if library == DOCUMENTARIES { DOCUMENTARY_COUNT } else { MOVIE_COUNT };

@@ -372,3 +372,16 @@ fn long_chains_are_resolved() {
     let (plan, disk) = rename_movies(&movies, &default(), &[]);
     assert_eq!((conflicts(&plan).len(), disk.files().len()), (0, 400));
 }
+
+/// The folder gets its new case once, after all moves in it, and looking for it does not take the plan forever.
+#[test]
+fn a_folder_of_thousands_of_movies_changes_its_case_last() {
+    let movies: Vec<Movie> = (0..5000)
+        .map(|number| movie(number, &format!("M{number}"), 2001, &format!("crime/m{number}.x"), &["a.mkv", "b.nfo"]))
+        .collect();
+    let plan = plan_for(&movies, &templates("Crime/${title}", "${title}"), &[]);
+    let mut operations = plan.items.iter().flat_map(|item| &item.operations).rev();
+    let last = RenameOperation::Move { from: "crime".into(), to: "Crime".into() };
+    assert_eq!(operations.next(), Some(&last));
+    assert!(operations.all(|operation| !format!("{operation:?}").contains("Crime")));
+}

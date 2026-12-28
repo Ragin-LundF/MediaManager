@@ -61,6 +61,7 @@ pub fn show(title: &str, year: u16, folder: &str, files: &[&str]) -> Show {
         metadata: ShowMetadata { title: title.to_owned(), year: Some(year), ..ShowMetadata::default() },
         locked: LockedFields::default(),
         order: EpisodeOrder::Aired,
+        alternative: None,
         user_rating: None,
         note: None,
         added: Timestamp(0),
@@ -134,6 +135,7 @@ impl Disk {
                 let path = path.to_str().unwrap();
                 self.entries.entry(path.to_lowercase()).or_insert((path.to_owned(), true));
             }
+            RenameOperation::Trash { .. } => unreachable!("the app adds these"),
             RenameOperation::RemoveEmptyFolder { path } => {
                 let path = path.to_str().unwrap();
                 if self.below(path).is_empty() {

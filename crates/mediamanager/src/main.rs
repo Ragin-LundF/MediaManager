@@ -2,30 +2,36 @@
 
 mod app;
 mod assets;
+mod cli;
+mod failure;
 mod svg;
 mod ui;
 #[cfg(test)]
 mod ui_tests;
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::process::ExitCode;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, AsyncApp, PromptLevel, px, size};
+use gpui_kit::{App, AppContext as _, AsyncApp, px, size};
 use mm_domain::settings::{Settings, UiLanguage};
 
-use app::actions::OpenPalette;
+use app::actions::{ExportList, OpenPalette, SaveView};
 use app::backend::{self, Opened};
 use app::demo::link::Link;
-use app::i18n::t;
 use app::library_data::LibraryData;
 use app::library_look::{LibraryLook, Looks, Order};
 use app::route::Route;
+use failure::Failure;
 use ui::shell::window::{DEFAULT_SIZE, open_main_window};
 
-fn main() {
+fn main() -> ExitCode {
+    if let Some(code) = cli::start(std::env::args_os().skip(1)) {
+        return code;
+    }
     let demo = Link::from_env();
-    app::log::start(demo.is_none().then(backend::data_folder));
+    let data = demo.is_none().then(backend::data_folder);
+    app::log::start(data.as_ref().and_then(|data| data.as_ref().ok()).cloned(), true);
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
@@ -37,18 +43,26 @@ fn main() {
         .detach();
         if let Some(link) = demo {
             show_demo(link, cx);
-            return;
         }
-        let opened = cx.background_spawn(backend::open(backend::data_folder()));
+        let folder = match data {
+            Some(Ok(folder)) => folder,
+            Some(Err(refused)) => return failure::show(Failure::Refused(refused), Settings::default(), cx),
+            None => return,
+        };
+        let opened = cx.background_spawn(backend::open(folder.clone()));
         cx.spawn(async move |cx| {
             let opened = opened.await;
             cx.update(|cx| match opened {
                 Ok(opened) => show(opened, cx),
-                Err(error) => show_failure(&error, cx),
+                Err(error) => {
+                    tracing::error!(%error, "the library cannot be opened");
+                    failure::show(Failure::Unopened(error, folder), Settings::default(), cx);
+                }
             });
         })
         .detach();
     });
+    ExitCode::SUCCESS
 }
 
 fn show(opened: Opened, cx: &mut App) {
@@ -60,30 +74,11 @@ fn show(opened: Opened, cx: &mut App) {
         window.await.expect("open the main window");
         cx.update(|cx| {
             cx.activate(true);
+            backend::tell_restored(cx);
             app::commands::scan_at_start(cx);
             app::commands::scan_by_itself(cx);
+            app::commands::refresh_servers(cx);
         });
-    })
-    .detach();
-}
-
-/// Without its library the app can only say why, and quit.
-fn show_failure(error: &mm_app::Error, cx: &mut App) {
-    tracing::error!(%error, "the library cannot be opened");
-    let reason = backend::error_text(error);
-    prepare(Settings::default(), Looks::default(), cx);
-    cx.set_global(LibraryData::new(Arc::new(|_, _| None)));
-    app::actions::init(cx);
-    let window = open_main_window(Route::FirstRun, DEFAULT_SIZE, cx);
-    cx.spawn(async move |cx| {
-        let (handle, _) = window.await.expect("open the main window");
-        let answer = handle.update(cx, |_, window, cx| {
-            window.prompt(PromptLevel::Critical, t("start.failed"), Some(&reason), &[t("menu.quit")], cx)
-        });
-        if let Ok(answer) = answer {
-            let _ = answer.await;
-        }
-        cx.update(|cx| cx.quit());
     })
     .detach();
 }
@@ -112,6 +107,9 @@ fn show_demo(link: Link, cx: &mut App) {
                 workspace.update(cx, |workspace, cx| match overlay.as_deref() {
                     Some("palette") => window.dispatch_action(Box::new(OpenPalette), cx),
                     Some("activity") => workspace.set_activity_open(true, window, cx),
+                    Some("export") => window.dispatch_action(Box::new(ExportList), cx),
+                    Some("save") => window.dispatch_action(Box::new(SaveView), cx),
+                    Some("confirm") => ui::confirm::open_demo(window, cx),
                     Some("settings") => cx.defer(ui::settings::open),
                     _ => {}
                 });

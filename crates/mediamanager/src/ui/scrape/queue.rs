@@ -90,9 +90,18 @@ impl Queue {
         Some(decided)
     }
 
+    fn last(&self) -> Option<usize> {
+        self.log.iter().rposition(|index| self.entries[*index].fate != Fate::Matched)
+    }
+
+    /// The file that [`Self::undo`] opens.
+    pub fn last_decided(&self) -> Option<usize> {
+        self.last().map(|place| self.log[place])
+    }
+
     /// Opens the file that the user decided about last.
     pub fn undo(&mut self) -> Option<(usize, Fate)> {
-        let place = self.log.iter().rposition(|index| self.entries[*index].fate != Fate::Matched)?;
+        let place = self.last()?;
         let index = self.log.remove(place);
         let fate = std::mem::replace(&mut self.entries[index].fate, Fate::Open);
         self.current = Some(index);

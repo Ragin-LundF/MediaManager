@@ -290,3 +290,38 @@ pub struct CollectionDetails {
     pub backdrop_path: Option<String>,
     pub parts: Option<Vec<Item>>,
 }
+
+#[derive(Deserialize)]
+pub struct EpisodeGroups {
+    pub results: Vec<EpisodeGroup>,
+}
+
+#[derive(Deserialize)]
+pub struct EpisodeGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: u32,
+    pub episode_count: u32,
+}
+
+/// Answer of `/tv/episode_group`.
+#[derive(Deserialize)]
+pub struct EpisodeGroupDetails {
+    pub groups: Vec<GroupedSeason>,
+}
+
+#[derive(Deserialize)]
+pub struct GroupedSeason {
+    pub name: Option<String>,
+    /// The number of the season; 0 for the specials.
+    pub order: u32,
+    pub episodes: Vec<GroupedEpisode>,
+}
+
+#[derive(Deserialize)]
+pub struct GroupedEpisode {
+    pub id: u64,
+    /// The first one has 0.
+    pub order: u32,
+}

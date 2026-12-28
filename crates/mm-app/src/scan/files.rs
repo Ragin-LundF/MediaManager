@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{MediaFileId, RootId};
 use mm_scan::{FileChange, ScannedFile};
@@ -5,11 +7,21 @@ use mm_scan::{FileChange, ScannedFile};
 use super::index::FileIndex;
 
 /// The files of an item after a scan: the found ones, and of the old ones those the scan says nothing about or that are
-/// gone. A gone file makes room for a new one of the same role.
-pub fn merge(found: &[ScannedFile], old: &[MediaFile], root: RootId, index: &FileIndex) -> Vec<MediaFile> {
+/// gone. A gone file makes room for a new one of the same role; in a movie `by_hand`, whose versions can lie in several
+/// folders, only for one in the same folder.
+pub fn merge(
+    found: &[ScannedFile],
+    old: &[MediaFile],
+    root: RootId,
+    index: &FileIndex,
+    by_hand: bool,
+) -> Vec<MediaFile> {
     let mut files: Vec<_> = found.iter().map(|file| media_file(file, old, root)).collect();
-    let is_replaced =
-        |old: &MediaFile| found.iter().any(|file| file.change == FileChange::New && file.role == old.role);
+    let is_replaced = |old: &MediaFile| {
+        let is_beside = |file: &ScannedFile| !by_hand || file.path.parent() == old.path.parent();
+        let is_new = |file: &ScannedFile| file.change == FileChange::New && file.role == old.role && is_beside(file);
+        found.iter().any(|file| is_new(file) || is_same_but_case(&file.path, &old.path))
+    };
     for file in old.iter().filter(|file| !index.is_found(file.id)) {
         let missing = index.is_gone(file.id);
         if !missing || !is_replaced(file) {
@@ -18,6 +30,11 @@ pub fn merge(found: &[ScannedFile], old: &[MediaFile], root: RootId, index: &Fil
     }
     sort(&mut files);
     files
+}
+
+/// The library can have a folder in another case than the disk after a rename of an older version.
+pub fn is_same_but_case(left: &Path, right: &Path) -> bool {
+    left == right || left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
 }
 
 /// So that two lists can be compared.

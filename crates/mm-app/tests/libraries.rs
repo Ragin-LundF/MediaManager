@@ -81,6 +81,7 @@ fn settings_survive_a_restart_and_decide_about_missing_nfos() {
 
     let common::Fixture { app, folder, secrets, .. } = fixture;
     drop(app);
-    let (app, _events) = App::open_with_secrets(&folder.path().join("data"), Box::new(secrets)).unwrap();
+    let (app, _events) =
+        App::open_with_secrets(&folder.path().join("data"), &folder.path().join("config"), Box::new(secrets)).unwrap();
     assert_eq!(wait(app.settings()).unwrap(), settings);
 }

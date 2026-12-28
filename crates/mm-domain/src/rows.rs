@@ -2,7 +2,8 @@
 
 use time::Date;
 
-use crate::ids::{EpisodeId, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId, Timestamp};
+use crate::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId, Timestamp};
+use crate::metadata::ExternalId;
 use crate::release::{Edition, MediaSource, Resolution};
 use crate::streams::HdrFormat;
 use crate::tv::{EpisodeNumber, ShowStatus};
@@ -125,4 +126,44 @@ impl EpisodeRow {
     pub fn has_video(&self) -> bool {
         self.video.is_some()
     }
+}
+
+/// What the user did with a movie, show or episode, to compare it with other services.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserData {
+    pub item: ItemRef,
+    pub library: LibraryId,
+    /// Of an episode, the title of its show.
+    pub title: String,
+    /// Of an episode, those of its show.
+    pub ids: Vec<ExternalId>,
+    /// Of an episode, in aired order.
+    pub number: Option<EpisodeNumber>,
+    pub watched: bool,
+    pub last_played: Option<Timestamp>,
+    /// 0 to 10.
+    pub rating: Option<f32>,
+    /// When it was rated here, or the rating was taken away; `None` when nobody knows.
+    pub rated: Option<Timestamp>,
+    pub added: Timestamp,
+    pub has_video: bool,
+}
+
+/// What another service knows better.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UserDataChange {
+    pub item: ItemRef,
+    /// It was watched: how often, and when for the last time.
+    pub watched: Option<(u32, Option<Timestamp>)>,
+    pub rating: Option<RatingChange>,
+}
+
+/// Only for an item that is still rated as it was when the change was planned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RatingChange {
+    /// 1 to 10.
+    pub to: u8,
+    /// [`UserData::rating`] and [`UserData::rated`] at that time.
+    pub from: Option<f32>,
+    pub rated: Option<Timestamp>,
 }

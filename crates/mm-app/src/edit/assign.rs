@@ -5,14 +5,13 @@ use mm_domain::locks::LockedFields;
 use crate::items::{Picked, Scope, videos};
 use crate::nfo::NfoMode;
 use crate::series::Series;
-use crate::{App, AppEvent, Error, Reply};
+use crate::{App, AppEvent, Error, Files, Reply};
 
 impl App {
     /// Gives the files of `from` to `missing`, an episode of the same show without a video, with what the user noted
     /// about them. `from` is missing afterwards, or gone if no provider knows it. Gives what went wrong with files.
-    pub fn assign_episode(&self, missing: EpisodeId, from: EpisodeId) -> Reply<Vec<ItemError>> {
-        self.run(move |core| {
-            let _changes = core.change_items();
+    pub fn assign_episode(&self, missing: EpisodeId, from: EpisodeId, files: Files) -> Reply<Vec<ItemError>> {
+        self.change(files, ItemRef::Episode(missing), move |core| {
             let show = core.store.show_of(ItemRef::Episode(missing))?.ok_or(Error::NotFound)?;
             let before = Series::load(&core.store, show)?.ok_or(Error::NotFound)?;
             let scope = Scope::load(&core.store, before.show.library_id)?;

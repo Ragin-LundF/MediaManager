@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "data": {
+    "id": 148,
+    "name": "Heat",
+    "image": "/banners/movies/148/posters/main.jpg",
+    "year": "1995",
+    "runtime": 170,
+    "first_release": { "country": "usa", "date": "1995-12-15", "detail": null },
+    "genres": [{ "id": 1, "name": "Crime" }],
+    "studios": [{ "id": 1, "name": "A Studio" }],
+    "remoteIds": [
+      { "id": "tt0113277", "type": 2, "sourceName": "IMDB" },
+      { "id": "949", "type": 10, "sourceName": "TheMovieDB.com" }
+    ],
+    "characters": null,
+    "trailers": [
+      { "id": 1, "name": "Trailer", "url": "https://www.youtube.com/watch?v=en", "language": "eng" },
+      { "id": 2, "name": "Trailer (deutsch)", "url": "https://www.youtube.com/watch?v=de", "language": "deu" }
+    ],
+    "artworks": [{ "id": 1, "type": 15, "image": "/banners/movies/148/backgrounds/1.jpg", "language": null, "score": 1 }],
+    "translations": { "nameTranslations": null, "overviewTranslations": [{ "language": "deu", "overview": "Ein Dieb und ein Polizist." }] }
+  }
+}

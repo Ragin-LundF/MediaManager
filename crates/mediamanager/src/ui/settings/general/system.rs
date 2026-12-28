@@ -1,11 +1,15 @@
-//! System: scanning, the tool for technical data, and where the app keeps its own data.
+//! System: the question before files are written, scanning, the tool for technical data, and where the app keeps its
+//! own data.
+
+use std::path::PathBuf;
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
     Window, div, px,
 };
-use mm_domain::settings::ScanInterval;
+use mm_domain::settings::{ScanInterval, Settings};
 
+use super::backup;
 use super::word_list::WordList;
 use crate::app::backend::Backend;
 use crate::app::i18n::t;
@@ -45,6 +49,8 @@ impl SystemPane {
 impl Render for SystemPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .child(section(t("settings.media_files"), cx))
+            .child(ask_before_writing(cx))
             .child(section(t("settings.scanning"), cx))
             .child(at_start(cx))
             .child(watch_folders(cx))
@@ -53,11 +59,22 @@ impl Render for SystemPane {
             .child(self.bad_words.clone())
             .child(section(t("settings.tools"), cx))
             .child(ffprobe(cx))
+            .child(ytdlp(cx))
+            .child(section(t("settings.backups"), cx))
+            .child(backup::back_up_row(cx))
+            .child(backup::restore_row(cx))
             .child(section(t("settings.about"), cx))
             .child(SettingRow::new("settings.deleted_files").detail(t("settings.deleted_files_detail")))
             .child(log(cx))
             .child(SettingRow::new("settings.version").control(env!("CARGO_PKG_VERSION")))
     }
+}
+
+fn ask_before_writing(cx: &App) -> SettingRow {
+    let key = "settings.ask_before_writing";
+    let switch = toggle(key, t(key), settings(cx).ask_before_writing, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.ask_before_writing = *on));
+    SettingRow::new(key).detail(t("settings.ask_before_writing_detail")).control(switch)
 }
 
 fn at_start(cx: &App) -> SettingRow {
@@ -99,12 +116,31 @@ fn ffprobe(cx: &App) -> SettingRow {
             .quiet()
             .on_click(|_, _, cx| change_settings(cx, |settings| settings.scan.ffprobe_path = None))
     });
-    let choose = PushButton::new("choose-ffprobe", t("settings.choose")).on_click(|_, _, cx| choose_ffprobe(cx));
+    let choose = PushButton::new("choose-ffprobe", t("settings.choose")).on_click(|_, _, cx| {
+        choose_tool(|settings| &mut settings.scan.ffprobe_path, cx);
+    });
     let detail = match path {
         Some(path) => path.display().to_string(),
         None => t("settings.ffprobe_detail").to_owned(),
     };
     SettingRow::new("settings.ffprobe").detail(detail).control(div().flex().gap(px(8.)).children(reset).child(choose))
+}
+
+fn ytdlp(cx: &App) -> SettingRow {
+    let path = settings(cx).trailers.ytdlp_path.as_ref();
+    let reset = path.map(|_| {
+        PushButton::new("reset-ytdlp", t("settings.find_itself"))
+            .quiet()
+            .on_click(|_, _, cx| change_settings(cx, |settings| settings.trailers.ytdlp_path = None))
+    });
+    let choose = PushButton::new("choose-ytdlp", t("settings.choose")).on_click(|_, _, cx| {
+        choose_tool(|settings| &mut settings.trailers.ytdlp_path, cx);
+    });
+    let detail = match path {
+        Some(path) => path.display().to_string(),
+        None => t("settings.ytdlp_detail").to_owned(),
+    };
+    SettingRow::new("settings.ytdlp").detail(detail).control(div().flex().gap(px(8.)).children(reset).child(choose))
 }
 
 fn log(cx: &App) -> SettingRow {
@@ -119,7 +155,8 @@ fn log(cx: &App) -> SettingRow {
     SettingRow::new("settings.log").detail(t("settings.log_detail")).control(show)
 }
 
-fn choose_ffprobe(cx: &mut App) {
+/// Asks for the program whose place is `part` of the settings.
+fn choose_tool(part: fn(&mut Settings) -> &mut Option<PathBuf>, cx: &mut App) {
     let options = PathPromptOptions {
         files: true,
         directories: false,
@@ -131,7 +168,7 @@ fn choose_ffprobe(cx: &mut App) {
         // No answer means the same as cancelling.
         let path = chosen.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next());
         if let Some(path) = path {
-            cx.update(|cx| change_settings(cx, |settings| settings.scan.ffprobe_path = Some(path)));
+            cx.update(|cx| change_settings(cx, |settings| *part(settings) = Some(path)));
         }
     })
     .detach();

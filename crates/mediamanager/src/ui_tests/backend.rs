@@ -11,7 +11,7 @@ use mm_domain::settings::ColorMode;
 use super::harness::{start_real, wait};
 use super::movie::wait_for;
 use crate::app::actions::{AddLibrary, Quit};
-use crate::app::backend::{self, Backend};
+use crate::app::backend::{self, Backend, Opened};
 use crate::app::commands::{Command, obstacle};
 use crate::app::library_data::{LibraryData, Trouble};
 use crate::app::library_look::{Layout, Looks};
@@ -137,6 +137,16 @@ fn cancelling_adds_nothing(cx: &mut TestAppContext) {
     assert_eq!(cx.foreground_executor.block_test(app.libraries()).unwrap(), []);
 }
 
+/// Another start on what is saved. On a copy, because the first app still has the data.
+fn open_again(data: &Path, cx: &VisualTestContext) -> Opened {
+    let copy = data.with_extension("copy");
+    fs::create_dir_all(&copy).unwrap();
+    for file in fs::read_dir(data).unwrap().map(Result::unwrap).filter(|file| file.path().is_file()) {
+        fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+    }
+    cx.foreground_executor.block_test(backend::open(copy)).unwrap()
+}
+
 #[gpui_kit::test]
 fn settings_and_looks_survive_a_restart(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
@@ -152,7 +162,7 @@ fn settings_and_looks_survive_a_restart(cx: &mut TestAppContext) {
     // Longer than the pause before saving; the files are written by the time the store is read again.
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    let opened = cx.foreground_executor.block_test(backend::open(data)).unwrap();
+    let opened = open_again(&data, cx);
     assert_eq!(opened.settings.appearance.color_mode, ColorMode::Dark);
     cx.update(|_, cx| {
         cx.set_global(opened.looks);
@@ -174,7 +184,7 @@ fn quitting_saves_what_was_just_changed(cx: &mut TestAppContext) {
     cx.dispatch_action(Quit);
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
-    let opened = cx.foreground_executor.block_test(backend::open(data)).unwrap();
+    let opened = open_again(&data, cx);
     assert_eq!(opened.settings.appearance.color_mode, ColorMode::Dark);
     assert!((opened.looks.cover_width - 211.).abs() < 0.1);
 }

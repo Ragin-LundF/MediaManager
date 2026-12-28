@@ -33,7 +33,7 @@ fn scrolling_through_every_layout() {
     cx.allow_parking();
     println!("empty: {}", footprint());
     let start = Instant::now();
-    let opened = cx.foreground_executor.block_test(backend::open(backend::data_folder())).unwrap();
+    let opened = cx.foreground_executor.block_test(backend::open(backend::data_folder().unwrap())).unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::prepare(opened.settings.clone(), opened.looks.clone(), cx);

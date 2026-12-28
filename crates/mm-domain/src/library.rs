@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{LibraryId, RootId};
-use crate::profile::Profile;
+use crate::profile::{Profile, RenameTemplates};
+use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,11 +37,20 @@ pub struct Library {
     pub set_info_folder: Option<PathBuf>,
     /// Replaces the default profile of the settings as a whole.
     pub profile: Option<Profile>,
+    /// Which of [`Settings::rename_profiles`] names the files. `None` takes the templates of the profile.
+    pub rename_profile: Option<u32>,
 }
 
 impl Library {
     #[must_use]
     pub fn effective_profile<'a>(&'a self, default: &'a Profile) -> &'a Profile {
         self.profile.as_ref().unwrap_or(default)
+    }
+
+    /// One that was deleted counts as none.
+    #[must_use]
+    pub fn rename_templates<'a>(&'a self, settings: &'a Settings) -> &'a RenameTemplates {
+        let named = settings.rename_profiles.iter().find(|named| Some(named.id) == self.rename_profile);
+        named.map_or(&self.effective_profile(&settings.default_profile).templates, |named| &named.templates)
     }
 }

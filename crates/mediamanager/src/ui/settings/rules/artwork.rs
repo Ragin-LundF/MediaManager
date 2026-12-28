@@ -1,4 +1,4 @@
-//! Artwork: how the image files are called.
+//! Artwork: how the image files are called, how many there are of extra backgrounds, their size and format.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -10,9 +10,9 @@ use mm_domain::profile::Profile;
 
 use super::files::{KINDS, image_names};
 use super::{Scope, scope_bar, shared};
-use crate::app::i18n::{t, tr};
-use crate::ui::settings::row::{SettingRow, explanation};
-use crate::ui::widgets::controls::input;
+use crate::app::i18n::{number, t, tr};
+use crate::ui::settings::row::{SettingRow, explanation, section};
+use crate::ui::widgets::controls::{Segment, input, select, toggle};
 
 /// The endings the app adds by itself.
 const ENDINGS: [&str; 5] = [".jpg", ".jpeg", ".png", ".webp", ".tbn"];
@@ -95,6 +95,84 @@ impl Render for ArtworkPane {
             .child(scope_bar(&self.scope, cx))
             .child(explanation(t("settings.names_detail"), cx).mt(px(16.)))
             .children(rows)
+            .children(profile.artwork.contains(&ArtworkKind::Extrafanart).then(|| extra_rows(scope, &profile, cx)))
+            .child(section(t("settings.size_and_format"), cx))
+            .child(side_row(scope, &profile, cx))
+            .child(jpeg_row(scope, &profile, cx))
+    }
+}
+
+fn extra_rows(scope: Scope, profile: &Profile, cx: &App) -> impl IntoElement + use<> {
+    let count = Choice {
+        key: "settings.extra_count",
+        values: &[1, 2, 3, 5, 10, 20],
+        name: |count| number(usize::from(count)),
+        get: |profile| profile.extra_fanart_count,
+        set: |profile, count| profile.extra_fanart_count = count,
+    };
+    let width = Choice {
+        key: "settings.extra_width",
+        values: &[0, 1280, 1920, 3840],
+        name: |width| if width == 0 { t("settings.any_size").to_owned() } else { pixels(width) },
+        get: |profile| profile.extra_fanart_min_width,
+        set: |profile, width| profile.extra_fanart_min_width = width,
+    };
+    div()
+        .child(section(t("settings.extrafanart"), cx))
+        .child(count.row(scope, profile, cx).detail(t("settings.extra_count_detail")))
+        .child(width.row(scope, profile, cx).detail(t("settings.extra_width_detail")))
+}
+
+fn side_row(scope: Scope, profile: &Profile, cx: &App) -> SettingRow {
+    let side = Choice {
+        key: "settings.max_side",
+        values: &[None, Some(3840), Some(2560), Some(1920), Some(1280)],
+        name: |side| side.map_or_else(|| t("settings.original_size").to_owned(), pixels),
+        get: |profile| profile.max_image_side,
+        set: |profile, side| profile.max_image_side = side,
+    };
+    side.row(scope, profile, cx).detail(t("settings.max_side_detail"))
+}
+
+fn jpeg_row(scope: Scope, profile: &Profile, cx: &App) -> SettingRow {
+    let key = "settings.to_jpeg";
+    let set = move |on: bool, cx: &mut App| scope.change(move |profile| profile.converts_to_jpeg = on, cx);
+    SettingRow::new(key)
+        .detail(t("settings.to_jpeg_detail"))
+        .own_value(scope.differs(|profile| profile.converts_to_jpeg, cx), move |_, cx| {
+            set(shared(cx).converts_to_jpeg, cx);
+        })
+        .control(toggle(key, t(key), profile.converts_to_jpeg, cx).on_change(move |on, _, cx| set(*on, cx)))
+}
+
+fn pixels(count: u32) -> String {
+    tr("settings.pixels", &[("n", &count)])
+}
+
+/// A number of the profile with a few sensible values.
+struct Choice<T: 'static> {
+    key: &'static str,
+    values: &'static [T],
+    name: fn(T) -> String,
+    get: fn(&Profile) -> T,
+    set: fn(&mut Profile, T),
+}
+
+impl<T: Copy + PartialEq + 'static> Choice<T> {
+    fn row(self, scope: Scope, profile: &Profile, cx: &App) -> SettingRow {
+        let Self { key, values, name, get, set } = self;
+        let current = get(profile);
+        let choices = values.iter().map(|value| {
+            let value = *value;
+            let choose = move |_: &mut Window, cx: &mut App| scope.change(move |profile| set(profile, value), cx);
+            Segment::new(name(value), value == current, choose)
+        });
+        SettingRow::new(key)
+            .own_value(scope.differs(get, cx), move |_, cx| {
+                let value = get(&shared(cx));
+                scope.change(move |profile| set(profile, value), cx);
+            })
+            .control(select(key, t(key), choices.collect(), cx))
     }
 }
 

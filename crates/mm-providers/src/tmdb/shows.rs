@@ -1,16 +1,21 @@
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::metadata::{Certification, ExternalId, PersonRole, Provider};
 use mm_domain::scraped::{ScrapedEpisode, ScrapedSeason, ScrapedShow, SearchResult};
-use mm_domain::tv::{EpisodeMetadata, EpisodeNumber, EpisodeNumbers, SeasonMetadata, ShowMetadata, ShowStatus};
+use mm_domain::tv::{
+    AlternativeOrder, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, OrderKind, SeasonMetadata, ShowMetadata,
+    ShowStatus,
+};
 use tokio::task::JoinSet;
 
-use super::answers::{ContentRating, Details, EpisodeDetails, SeasonDetails};
+use super::answers::{ContentRating, Details, EpisodeDetails, EpisodeGroupDetails, EpisodeGroups, SeasonDetails};
 use super::search::Kind;
 use super::texts::{Texts, certification, ids, ratings, trailers};
 use super::{Tmdb, image_languages, images, people, tmdb_id};
 use crate::error::ProviderError;
-use crate::provider::{ArtworkTarget, ScrapeLocale, SearchQuery, ShowProvider};
+use crate::provider::{ArtworkTarget, Numbering, ScrapeLocale, SearchQuery, ShowProvider};
 use crate::text::{date, filled, is_generic_name, year};
 
 const APPENDED: &str = "aggregate_credits,content_ratings,external_ids,images,translations,videos";
@@ -68,6 +73,36 @@ impl ShowProvider for Tmdb {
             scraped.episodes.extend(episodes);
         }
         Ok(scraped)
+    }
+
+    async fn orders(&self, id: &ExternalId) -> Result<Vec<AlternativeOrder>, ProviderError> {
+        let id = self.resolve(Kind::Show, id).await?;
+        let groups: EpisodeGroups = self.http.get(&format!("/tv/{id}/episode_groups"), &[]).await?;
+        let orders = groups.results.into_iter().filter(|group| group.episode_count > 0).filter_map(|group| {
+            let kind = order_kind(group.kind)?;
+            Some(AlternativeOrder { provider: Provider::Tmdb, id: group.id, name: group.name, kind })
+        });
+        Ok(orders.collect())
+    }
+
+    async fn numbering(&self, _: &ExternalId, order: &str) -> Result<Numbering, ProviderError> {
+        let details: EpisodeGroupDetails = self.http.get(&format!("/tv/episode_group/{order}"), &[]).await?;
+        let mut numbering = Numbering::default();
+        // Users fill these lists: a place can be there twice, also that of a season.
+        let mut last: HashMap<u32, u32> = HashMap::new();
+        for mut season in details.groups.into_iter().filter(|season| !season.episodes.is_empty()) {
+            let number = season.order;
+            let last = last.entry(number).or_default();
+            season.episodes.sort_by_key(|episode| episode.order);
+            for episode in season.episodes {
+                numbering.episodes.entry(episode.id.to_string()).or_insert_with(|| {
+                    *last = last.saturating_add(1).max(episode.order.saturating_add(1));
+                    EpisodeNumber { season: number, episode: *last }
+                });
+            }
+            numbering.seasons.extend(own_name(season.name, number).map(|name| (number, name)));
+        }
+        Ok(numbering)
     }
 
     async fn show_artwork(
@@ -136,12 +171,10 @@ fn fill_from(season: &mut SeasonDetails, fallback: SeasonDetails) {
 }
 
 fn convert_season(details: SeasonDetails, number: u32, locale: &ScrapeLocale) -> (ScrapedSeason, Vec<ScrapedEpisode>) {
-    // Every show has "Season 1" and "Specials".
-    let own_name = filled(details.name).filter(|name| number != 0 && !is_generic_name(name, number));
     let season = ScrapedSeason {
         number,
         metadata: SeasonMetadata {
-            title: own_name.unwrap_or_default(),
+            title: own_name(details.name, number).unwrap_or_default(),
             plot: filled(details.overview),
             first_aired: date(details.air_date.as_deref()),
             ids: vec![tmdb_id(details.id)],
@@ -149,6 +182,24 @@ fn convert_season(details: SeasonDetails, number: u32, locale: &ScrapeLocale) ->
         artwork: images::candidates(details.images, details.poster_path.as_deref(), None, locale),
     };
     (season, details.episodes.into_iter().map(|episode| convert_episode(episode, number)).collect())
+}
+
+/// Every show has "Season 1" and "Specials".
+fn own_name(name: Option<String>, season: u32) -> Option<String> {
+    filled(name).filter(|name| season != 0 && !is_generic_name(name, season))
+}
+
+fn order_kind(kind: u32) -> Option<OrderKind> {
+    Some(match kind {
+        1 => OrderKind::Aired,
+        2 => OrderKind::Absolute,
+        3 => OrderKind::Dvd,
+        4 => OrderKind::Digital,
+        5 => OrderKind::StoryArc,
+        6 => OrderKind::Production,
+        7 => OrderKind::Tv,
+        _ => return None,
+    })
 }
 
 fn convert_episode(details: EpisodeDetails, season: u32) -> ScrapedEpisode {

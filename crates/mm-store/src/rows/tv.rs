@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use mm_domain::ids::{EpisodeId, LibraryId, ShowId, Timestamp};
 use mm_domain::rows::{AttentionFlag, EpisodeRow, ShowRow};
 use mm_domain::tv::{EpisodeNumbers, EpisodeOrder};
-use rusqlite::{OptionalExtension, Row, Transaction};
+use rusqlite::{Connection, OptionalExtension, Row};
 
 use super::files::{FileSummary, summarize};
 use super::flags;
@@ -17,7 +17,7 @@ impl Store {
         self.read(|tx| {
             let library = library.map(|id| id.0);
             let source = "shows s JOIN media_files f ON f.show_id = s.id WHERE (?1 IS NULL OR s.library_id = ?1)";
-            let mut files = summarize(tx, "s.id", source, [library])?;
+            let mut files = summarize(tx, "s.id", source, "1", [library])?;
             let mut episodes = count_episodes(tx, library)?;
             let mut statement = tx.prepare_cached(
                 "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
@@ -49,7 +49,7 @@ impl Store {
             };
             let source = "episodes e JOIN episode_files l ON l.episode_id = e.id
                           JOIN media_files f ON f.id = l.file_id WHERE e.show_id = ?1";
-            let mut files = summarize(tx, "e.id", source, [show.0])?;
+            let mut files = summarize(tx, "e.id", source, "1", [show.0])?;
             let mut statement = tx.prepare_cached(
                 "SELECT id, numbers, title, json_quote(first_aired) AS first_aired, watched, not_collecting,
                         identified,
@@ -77,7 +77,7 @@ struct EpisodeCounts {
     without_number: bool,
 }
 
-fn count_episodes(tx: &Transaction<'_>, library: Option<i64>) -> Result<HashMap<i64, EpisodeCounts>> {
+fn count_episodes(tx: &Connection, library: Option<i64>) -> Result<HashMap<i64, EpisodeCounts>> {
     let with_video: HashSet<i64> = tx
         .prepare_cached(
             "SELECT l.episode_id FROM media_files f JOIN episode_files l ON l.file_id = f.id

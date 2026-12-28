@@ -1,6 +1,6 @@
 //! Movies and movie sets.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use time::Date;
@@ -115,6 +115,19 @@ pub struct Movie {
     pub original_filename: Option<String>,
     /// Several videos are versions of the movie, or parts when `MediaFile::part` is set.
     pub files: Vec<MediaFile>,
+}
+
+impl Movie {
+    /// Whether a video lies where the movie does. Versions can lie in other folders. Everything is below the folder of
+    /// the library, so for a movie directly in there only its direct files count.
+    #[must_use]
+    pub fn is_home(&self, video: &Path) -> bool {
+        if self.folder.as_os_str().is_empty() {
+            let is_disc = !matches!(self.layout, MovieLayout::OwnFolder | MovieLayout::SharedFolder);
+            return is_disc || video.parent() == Some(Path::new(""));
+        }
+        video.starts_with(&self.folder)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

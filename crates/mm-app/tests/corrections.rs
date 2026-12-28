@@ -5,7 +5,7 @@ mod common;
 
 use common::world::{id, movie, show};
 use common::{Fixture, fixture, movies_in, scrape, wait};
-use mm_app::{Error, ScrapeOptions};
+use mm_app::{Error, Files, ScrapeOptions};
 use mm_domain::ids::{ItemRef, LibraryId, ShowId};
 use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
@@ -30,7 +30,7 @@ fn series(files: &[&str]) -> (Fixture, LibraryId, ShowId) {
     let library = fixture.add_library("Series", LibraryKind::Tv);
     fixture.scan(library);
     let show = wait(fixture.app.shows(Some(library))).unwrap()[0].id;
-    let job = fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default());
+    let job = fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default(), Files::Write);
     assert_eq!(fixture.finish(job), []);
     (fixture, library, show)
 }
@@ -69,19 +69,19 @@ fn an_undone_match_leaves_no_trace_but_the_images() {
     assert_eq!(scrape(&fixture, library, "Heat"), [("Heat".to_owned(), ErrorCode::NoMatch)]);
     let before = fixture.movie(library, "Heat");
     let item = ItemRef::Movie(before.id);
-    assert!(matches!(wait(fixture.app.undo_match(item)), Err(Error::NotFound)));
+    assert!(matches!(wait(fixture.app.undo_match(item, Files::Write)), Err(Error::NotFound)));
 
     let wrong = id(Provider::Tmdb, "950");
-    assert_eq!(wait(fixture.app.apply_match(item, wrong, ScrapeOptions::default())).unwrap(), []);
+    assert_eq!(wait(fixture.app.apply_match(item, wrong, ScrapeOptions::default(), Files::Write)).unwrap(), []);
     assert!(!fixture.movies(library)[0].attention.contains(&AttentionFlag::NeedsReview));
-    assert_eq!(wait(fixture.app.undo_match(item)).unwrap(), []);
+    assert_eq!(wait(fixture.app.undo_match(item, Files::Write)).unwrap(), []);
 
     let after = fixture.movie(library, "Heat");
     assert_eq!((&after.metadata, &after.locked), (&before.metadata, &before.locked));
     assert!(fixture.movies(library)[0].attention.contains(&AttentionFlag::NeedsReview));
     let nfo = fixture.read("Movies/Heat (1995)/Heat (1995).nfo");
     assert!(nfo.contains("Mine.") && !nfo.contains("950"), "{nfo}");
-    assert!(matches!(wait(fixture.app.undo_match(item)), Err(Error::NotFound)), "only once");
+    assert!(matches!(wait(fixture.app.undo_match(item, Files::Write)), Err(Error::NotFound)), "only once");
 }
 
 #[test]
@@ -99,9 +99,9 @@ fn an_undone_match_of_a_show_brings_its_episodes_back() {
     let other = show(id(Provider::Tvmaze, "2"), "Dark Matter", 2015, &[(1, 1, "Wrong"), (2, 1, "Wrong too")]);
     fixture.world.add_tvmaze_show(other);
     let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
-    wait(fixture.app.apply_match(item, id(Provider::Tvmaze, "2"), options)).unwrap();
+    wait(fixture.app.apply_match(item, id(Provider::Tvmaze, "2"), options, Files::Write)).unwrap();
     assert_ne!(state(), before);
-    wait(fixture.app.undo_match(item)).unwrap();
+    wait(fixture.app.undo_match(item, Files::Write)).unwrap();
     assert_eq!(state(), before);
 }
 
@@ -125,7 +125,10 @@ fn a_match_can_leave_alone_what_is_there() {
     fixture.store().save_movies(&[stored.clone()]).unwrap();
 
     let options = ScrapeOptions { only_empty: true, ..ScrapeOptions::default() };
-    assert_eq!(fixture.finish(fixture.app.start_scrape(library, vec![ItemRef::Movie(stored.id)], options)), []);
+    assert_eq!(
+        fixture.finish(fixture.app.start_scrape(library, vec![ItemRef::Movie(stored.id)], options, Files::Write)),
+        []
+    );
     let data = fixture.movie(library, "Heat").metadata;
     assert_eq!((data.plot.as_deref(), data.tagline.is_some()), (Some("Mine."), true));
     assert_eq!(data.genres.len(), 0, "locked");
@@ -138,7 +141,12 @@ fn an_episode_nobody_wants_is_not_missing() {
     let missing = || wait(fixture.app.shows(Some(library))).unwrap()[0].missing_count;
     assert_eq!(missing(), 2);
     wait(fixture.app.set_not_collecting(vec![row(&fixture, show, 2).id], true)).unwrap();
-    fixture.finish(fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default()));
+    fixture.finish(fixture.app.start_scrape(
+        library,
+        vec![ItemRef::Show(show)],
+        ScrapeOptions::default(),
+        Files::Write,
+    ));
     assert_eq!(missing(), 1, "a refresh keeps the mark");
     assert!(row(&fixture, show, 2).not_collecting);
     wait(fixture.app.set_not_collecting(vec![row(&fixture, show, 2).id], false)).unwrap();
@@ -150,7 +158,7 @@ fn a_file_fills_the_hole_it_belongs_to_for_good() {
     let (fixture, library, show) = series(&["Dark.S01E01.mkv", "Making of.mkv"]);
     let unknown = rows(&fixture, show).into_iter().find(|row| row.number.is_none()).unwrap();
     let hole = row(&fixture, show, 3);
-    assert_eq!(wait(fixture.app.assign_episode(hole.id, unknown.id)).unwrap(), []);
+    assert_eq!(wait(fixture.app.assign_episode(hole.id, unknown.id, Files::Write)).unwrap(), []);
     fixture.scan(library);
     let found = row(&fixture, show, 3);
     assert_eq!((found.id, found.title.as_str(), found.video), (hole.id, "Past", unknown.video));
@@ -159,11 +167,11 @@ fn a_file_fills_the_hole_it_belongs_to_for_good() {
 
     // A wrong number: the first episode is missing now.
     let (first, second) = (row(&fixture, show, 1), row(&fixture, show, 2));
-    wait(fixture.app.assign_episode(second.id, first.id)).unwrap();
+    wait(fixture.app.assign_episode(second.id, first.id, Files::Write)).unwrap();
     fixture.scan(library);
     assert_eq!((row(&fixture, show, 1).has_video(), row(&fixture, show, 2).video), (false, first.video));
     assert_eq!(row(&fixture, show, 1).title, "Secrets");
-    let taken = fixture.app.assign_episode(found.id, second.id);
+    let taken = fixture.app.assign_episode(found.id, second.id, Files::Write);
     assert!(matches!(wait(taken), Err(Error::NotFound)), "it has a file already");
     assert_eq!(wait(fixture.app.show_of(ItemRef::Episode(first.id))).unwrap(), Some(show));
 }
@@ -175,6 +183,7 @@ fn an_ended_job_leaves_the_list() {
         library,
         vec![ItemRef::Movie(fixture.movies(library)[0].id)],
         ScrapeOptions::default(),
+        Files::Write,
     );
     assert_eq!(fixture.finish(job).len(), 1);
     fixture.app.dismiss_job(job);

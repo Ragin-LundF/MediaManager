@@ -1,6 +1,6 @@
 use mm_domain::ids::{EpisodeId, ItemRef, ShowId, Timestamp};
 use mm_domain::tv::Episode;
-use rusqlite::{OptionalExtension, Row, Transaction, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::sql::{Json, json, user_state};
 use crate::{Result, Store, files, items};
@@ -67,7 +67,7 @@ fn episode_without_files(row: &Row<'_>) -> rusqlite::Result<Episode> {
     })
 }
 
-fn save_episode(tx: &Transaction<'_>, episode: &Episode) -> Result<EpisodeId> {
+fn save_episode(tx: &Connection, episode: &Episode) -> Result<EpisodeId> {
     let id = tx
         .prepare_cached(
             "INSERT INTO episodes (id, show_id, numbers, source, added, original_filename, watched, play_count,

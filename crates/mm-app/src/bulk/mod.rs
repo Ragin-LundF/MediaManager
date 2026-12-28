@@ -1,23 +1,27 @@
 //! Changes to many items at once.
 
+mod change;
 mod trash;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use mm_domain::ids::{ItemRef, JobId, LibraryId, MovieSetId};
-use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
-use mm_domain::locks::LockableField;
-use mm_domain::metadata::UserState;
+use mm_domain::ids::{ItemRef, JobId, LibraryId, MovieSetId, Timestamp};
+use mm_domain::jobs::{ErrorCode, JobKind};
 use mm_domain::movies::SetReference;
 
-use crate::app::{Core, now};
+use crate::app::Core;
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
 use crate::jobs::{JobContext, Stop};
 use crate::marks::libraries_of;
 use crate::nfo::{NfoMode, save_movie};
+use crate::preview::{Outcome, with_files};
+use crate::retry::Task;
 use crate::series::Series;
 use crate::sets;
-use crate::{App, AppEvent, Reply};
+use crate::{App, AppEvent, Files, ItemWork, Reply};
+use change::{change_movie, change_series, keep_added};
+pub(crate) use trash::trasher;
 
 /// What happens to all picked items. For seasons and shows, watched counts for the episodes below them.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,19 +29,74 @@ pub enum BulkChange {
     Watched(bool),
     /// 0 to 10; `None` removes the rating.
     Rating(Option<f32>),
-    AddTags(Vec<String>),
-    RemoveTags(Vec<String>),
+    /// Upper and lower case count as the same, here and below. A word in another spelling gets this one.
+    Add(WordList, Vec<String>),
+    /// Not what the same job adds.
+    Remove(WordList, Vec<String>),
+    /// These words and no others.
+    Replace(WordList, Vec<String>),
+    /// Movies and shows. A new value keeps the country of the old one; `None` removes it.
+    Certification(Option<String>),
     /// Protects items as a whole from scraping, or no longer.
     Lock(bool),
     /// Movies only.
     MovieSet(Option<MovieSetId>),
 }
 
+/// A list of words that a [`BulkChange`] edits. Episodes only have tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordList {
+    Genres,
+    Tags,
+    Studios,
+}
+
 impl App {
+    /// The studios of these movies and shows, each with the number of titles that have it.
+    pub fn studios(&self, items: Vec<ItemRef>) -> Reply<Vec<(String, usize)>> {
+        self.run(move |core| {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for item in items {
+                let studios = match item {
+                    ItemRef::Movie(id) => core.store.movie(id)?.map(|movie| movie.metadata.studios),
+                    ItemRef::Show(id) => core.store.show(id)?.map(|show| show.metadata.studios),
+                    _ => None,
+                };
+                for studio in studios.into_iter().flatten().collect::<BTreeSet<_>>() {
+                    *counts.entry(studio).or_default() += 1;
+                }
+            }
+            Ok(counts.into_iter().collect())
+        })
+    }
+
     /// Changes many items and writes their NFO files if the profile says so.
-    pub fn start_change(&self, library: LibraryId, items: Vec<ItemRef>, change: BulkChange) -> JobId {
+    pub fn start_change(
+        &self,
+        library: LibraryId,
+        items: Vec<ItemRef>,
+        changes: Vec<BulkChange>,
+        files: Files,
+    ) -> JobId {
+        self.start_work(JobKind::Change, library, items, ItemWork::Change(changes), files)
+    }
+
+    pub(crate) fn start_work(
+        &self,
+        kind: JobKind,
+        library: LibraryId,
+        items: Vec<ItemRef>,
+        work: ItemWork,
+        files: Files,
+    ) -> JobId {
         let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::Change, Some(library), move |job| run(&core, library, &items, &change, job))
+        let task = Task::Work(library, items.clone(), work.clone());
+        let id = self.core.jobs.start(kind, Some(library), move |job| {
+            let work = work.prepare(&core, library, &files)?;
+            each(&core, &files, &targets(&core.store, &items)?, job, work)
+        });
+        self.core.jobs.keep_task(id, task);
+        id
     }
 
     /// Forgets items; their files stay. A scan finds them again as long as the files are there.
@@ -54,63 +113,58 @@ impl App {
     }
 }
 
-/// Works on one item after the other, while nobody else changes items. `work` gives what went wrong with the files of an
-/// item, or `None` when it is not in the library any more.
+/// Works on one item after the other, while nobody else changes items.
 pub(crate) fn each(
     core: &Core,
+    files: &Files,
     targets: &[Target],
     job: &JobContext,
-    mut work: impl FnMut(&Target) -> Result<Option<Vec<ItemError>>, Stop>,
+    work: impl Fn(&Core, &Target) -> Outcome,
 ) -> Result<(), Stop> {
     job.set_progress(0, u32::try_from(targets.len()).ok(), String::new);
     for target in targets {
         job.check()?;
         let label = label_of(&core.store, target.item());
-        let result = {
-            let _changes = core.change_items();
-            job.guard(&label, || work(target))
-        };
-        match result.transpose()?.flatten() {
-            Some(problems) => problems.into_iter().for_each(|problem| job.report(problem)),
-            None => job.report(problem(target.item(), &label, ErrorCode::NotFound)),
+        let result = job.guard(&label, || with_files(core, files, target.item(), |core| work(core, target)));
+        match result.transpose()? {
+            Some(Some(Some((library, problems)))) => {
+                job.items_changed(library);
+                for problem in problems {
+                    job.report(problem);
+                }
+            }
+            Some(Some(None)) => job.report(problem(target.item(), &label, ErrorCode::NotFound)),
+            Some(None) => job.report(problem(target.item(), &label, ErrorCode::Changed)),
+            // The panic is reported.
+            None => {}
         }
         job.advance(|| label);
     }
     Ok(())
 }
 
-fn run(core: &Core, library: LibraryId, items: &[ItemRef], change: &BulkChange, job: &JobContext) -> Result<(), Stop> {
+/// `at`: when items were watched.
+pub(crate) fn changer(
+    core: &Core,
+    library: LibraryId,
+    mut changes: Vec<BulkChange>,
+    at: Timestamp,
+) -> Result<impl Fn(&Core, &Target) -> Outcome + use<>, Stop> {
+    keep_added(&mut changes);
     let scope = Scope::load(&core.store, library)?;
-    let set = match change {
-        BulkChange::MovieSet(Some(id)) => {
-            let set = sets::find(&core.store, *id)?.ok_or_else(|| Stop::failed("", ErrorCode::NotFound))?;
-            Some(SetReference { name: set.name, plot: set.plot, ids: set.ids })
-        }
-        _ => None,
-    };
-    each(core, &targets(&core.store, items)?, job, |target| {
+    let mut set = None;
+    if let Some(id) = changes.iter().find_map(|change| if let BulkChange::MovieSet(id) = change { *id } else { None }) {
+        let found = sets::find(&core.store, id)?.ok_or_else(|| Stop::failed("", ErrorCode::NotFound))?;
+        set = Some(SetReference { name: found.name, plot: found.plot, ids: found.ids });
+    }
+    Ok(move |core: &Core, target: &Target| {
         let problems = match target {
             Target::Movie(id) => {
                 let Some(mut movie) = core.store.movie(*id)?.filter(|movie| movie.library_id == library) else {
                     return Ok(None);
                 };
-                let locks_edits = scope.settings.lock_edited_fields;
-                match change {
-                    BulkChange::Watched(watched) => set_watched(&mut movie.user, *watched),
-                    BulkChange::Rating(rating) => movie.user.rating = *rating,
-                    BulkChange::AddTags(_) | BulkChange::RemoveTags(_) => {
-                        if change_tags(&mut movie.metadata.tags, change) && locks_edits {
-                            movie.locked.fields.insert(LockableField::Tags);
-                        }
-                    }
-                    BulkChange::Lock(all) => movie.locked.all = *all,
-                    BulkChange::MovieSet(id) => {
-                        movie.metadata.set.clone_from(&set);
-                        movie.set_id = *id;
-                        if locks_edits {
-                            movie.locked.fields.insert(LockableField::MovieSet);
-                        }
-                    }
+                for change in &changes {
+                    change_movie(&mut movie, change, set.as_ref(), scope.settings.lock_edited_fields, at);
                 }
                 save_movie(core, &scope, movie, NfoMode::Auto)?
             }
@@ -120,87 +174,22 @@ fn run(core: &Core, library: LibraryId, items: &[ItemRef], change: &BulkChange, 
                     return Ok(None);
                 };
                 let mut series = before.clone();
-                change_series(&mut series, picked, change, scope.settings.lock_edited_fields);
+                for change in &changes {
+                    change_series(&mut series, picked, change, scope.settings.lock_edited_fields, at);
+                }
                 series.save(core, &scope, Some(&before), NfoMode::Auto, &Picked::default())?
             }
             Target::Set(id) => {
                 let Some(mut set) = sets::find(&core.store, *id)? else { return Ok(None) };
-                if let BulkChange::Lock(all) = change {
-                    set.locked.all = *all;
-                    core.store.save_movie_sets(std::slice::from_ref(&set))?;
+                for change in &changes {
+                    if let BulkChange::Lock(all) = change {
+                        set.locked.all = *all;
+                        core.store.save_movie_sets(std::slice::from_ref(&set))?;
+                    }
                 }
                 sets::write_files(core, *id, NfoMode::Auto)?
             }
         };
-        job.items_changed(library);
-        Ok(Some(problems))
+        Ok(Some((library, problems)))
     })
-}
-
-fn change_series(series: &mut Series, picked: &Picked, change: &BulkChange, locks_edits: bool) {
-    let with_episodes = series.resolve(picked);
-    if picked.show {
-        let show = &mut series.show;
-        match change {
-            BulkChange::Rating(rating) => show.user_rating = *rating,
-            BulkChange::Lock(all) => show.locked.all = *all,
-            _ => {
-                if change_tags(&mut show.metadata.tags, change) && locks_edits {
-                    show.locked.fields.insert(LockableField::Tags);
-                }
-            }
-        }
-    }
-    if let BulkChange::Lock(all) = change {
-        let seasons = series.seasons.iter_mut().filter(|season| picked.seasons.contains(&season.id));
-        seasons.for_each(|season| season.locked.all = *all);
-    }
-    for episode in &mut series.episodes {
-        if let BulkChange::Watched(watched) = change {
-            if with_episodes.episodes.contains(&episode.id) && !episode.files.is_empty() {
-                set_watched(&mut episode.user, *watched);
-            }
-        } else if picked.episodes.contains(&episode.id) {
-            match change {
-                BulkChange::Rating(rating) => episode.user.rating = *rating,
-                BulkChange::Lock(all) => episode.locked.all = *all,
-                _ => {
-                    if change_tags(&mut episode.metadata.tags, change) && locks_edits {
-                        episode.locked.fields.insert(LockableField::Tags);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn set_watched(user: &mut UserState, watched: bool) {
-    if user.watched == watched {
-        return;
-    }
-    user.watched = watched;
-    if watched {
-        user.play_count = user.play_count.max(1);
-        user.last_played = Some(now());
-    } else {
-        (user.play_count, user.last_played) = (0, None);
-    }
-}
-
-/// Whether the tags are different now. Upper and lower case count as the same.
-fn change_tags(tags: &mut Vec<String>, change: &BulkChange) -> bool {
-    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
-    let old = tags.len();
-    match change {
-        BulkChange::AddTags(new) => {
-            for tag in new.iter().map(|tag| tag.trim()).filter(|tag| !tag.is_empty()) {
-                if !tags.iter().any(|known| same(known, tag)) {
-                    tags.push(tag.to_owned());
-                }
-            }
-        }
-        BulkChange::RemoveTags(gone) => tags.retain(|tag| !gone.iter().any(|gone| same(gone, tag))),
-        _ => {}
-    }
-    tags.len() != old
 }

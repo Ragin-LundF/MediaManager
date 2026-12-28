@@ -9,11 +9,13 @@ mod sets;
 mod shows;
 mod texts;
 
+pub use texts::certification;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use mm_domain::metadata::{ExternalId, Provider};
-use reqwest::header::HeaderValue;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 
 use crate::error::ProviderError;
 use crate::http::{Auth, HttpClient, HttpConfig, RateLimit};
@@ -47,6 +49,7 @@ impl Tmdb {
             auth: auth(key.trim())?,
             rate: RATE,
             first_backoff: Duration::from_secs(1),
+            limit_text: None,
         };
         Ok(Self { http: Arc::new(HttpClient::new(config)) })
     }
@@ -58,11 +61,11 @@ fn auth(key: &str) -> Result<Auth, ProviderError> {
     }
     // TMDB takes only tokens in the header. A v3 key is 32 hex digits, a token is much longer.
     if key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Ok(Auth::QueryKey(key.to_owned()));
+        return Ok(Auth::Query("api_key", key.to_owned()));
     }
     let mut value = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| ProviderError::RejectedKey)?;
     value.set_sensitive(true);
-    Ok(Auth::Bearer(value))
+    Ok(Auth::Headers(HeaderMap::from_iter([(AUTHORIZATION, value)])))
 }
 
 fn tmdb_id(id: u64) -> ExternalId {

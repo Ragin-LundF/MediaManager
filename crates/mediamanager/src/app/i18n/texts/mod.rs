@@ -3,12 +3,18 @@
 use super::Text;
 
 mod artwork;
+mod backup;
+mod cli;
 mod common;
+mod confirm;
+mod connect;
 mod errors;
+mod extras;
 mod firstrun;
 mod form;
 mod jobs;
 mod library;
+mod lists;
 mod media;
 mod movie;
 mod rename;
@@ -16,16 +22,25 @@ mod scrape;
 mod sets;
 mod settings;
 mod shell;
+mod sources;
 mod tv;
+mod user_commands;
+mod versions;
 
 pub const ALL: &[&[Text]] = &[
     artwork::TEXTS,
+    backup::TEXTS,
+    cli::TEXTS,
     common::TEXTS,
+    confirm::TEXTS,
+    connect::TEXTS,
     errors::TEXTS,
+    extras::TEXTS,
     firstrun::TEXTS,
     form::TEXTS,
     jobs::TEXTS,
     library::TEXTS,
+    lists::TEXTS,
     media::TEXTS,
     movie::TEXTS,
     rename::TEXTS,
@@ -33,5 +48,8 @@ pub const ALL: &[&[Text]] = &[
     sets::TEXTS,
     settings::TEXTS,
     shell::TEXTS,
+    sources::TEXTS,
     tv::TEXTS,
+    user_commands::TEXTS,
+    versions::TEXTS,
 ];

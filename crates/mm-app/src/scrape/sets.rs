@@ -1,3 +1,4 @@
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ErrorCode;
 use mm_domain::locks::LockableField;
 use mm_domain::movies::MovieSet;
@@ -6,8 +7,10 @@ use mm_providers::{MovieSetProvider, ProviderError, ScrapeLocale, SearchQuery};
 
 use super::{Applied, ScrapeOptions};
 use crate::app::Core;
-use crate::artwork;
-use crate::sets;
+use crate::items::{Scope, Target, targets};
+use crate::jobs::{JobContext, Stop};
+use crate::nfo::{NfoMode, save_movie};
+use crate::{Files, artwork, sets};
 
 /// By id, or by the only result with the same name.
 pub async fn find(
@@ -39,9 +42,7 @@ pub fn apply(
     options: &ScrapeOptions,
     is_picked: bool,
 ) -> mm_store::Result<Result<Applied, ErrorCode>> {
-    let _changes = core.change_items();
-    let Some(stored) = sets::find(&core.store, asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
-    let mut set = stored.clone();
+    let Some(mut set) = sets::find(&core.store, asked.id)? else { return Ok(Err(ErrorCode::NotFound)) };
     let is_other = || (&set.name, &set.ids, &set.locked) != (&asked.name, &asked.ids, &asked.locked);
     if set.locked.all || !is_picked && is_other() {
         return Ok(Err(ErrorCode::ChangedMeanwhile));
@@ -69,17 +70,24 @@ pub fn apply(
         set.ids = scraped.ids;
     }
     let artwork = scraped.artwork;
-    let (set, problems) = if options.without_files {
-        if set != stored {
-            core.store.save_movie_sets(std::slice::from_ref(&set))?;
-        }
-        (set, Vec::new())
-    } else {
-        sets::store(core, set)?
-    };
+    let (set, problems) = sets::store(core, set)?;
     if let Some(collection) = collection {
         core.store.save_set_list(set.id, &collection, &scraped.movies)?;
     }
-    let orders = if options.artwork { artwork::for_set(core, &set, &artwork, None)? } else { Vec::new() };
+    let orders = if options.artwork && core.changes_files() {
+        artwork::for_set(core, &set, &artwork, None)?
+    } else {
+        Vec::new()
+    };
     Ok(Ok(Applied { problems, orders }))
+}
+
+/// Writes the files of movies that know their matched set already, but could not be written.
+pub fn write_members(core: &Core, movies: &[ItemRef], files: &Files, job: &JobContext) -> Result<(), Stop> {
+    crate::bulk::each(core, files, &targets(&core.store, movies)?, job, |core, target| {
+        let Target::Movie(id) = target else { return Ok(None) };
+        let Some(movie) = core.store.movie(*id)? else { return Ok(None) };
+        let scope = Scope::load(&core.store, movie.library_id)?;
+        Ok(Some((scope.library.id, save_movie(core, &scope, movie, NfoMode::Auto)?)))
+    })
 }

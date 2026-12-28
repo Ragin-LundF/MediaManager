@@ -5,12 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Action, AnyWindowHandle, App, Context, Task, WeakEntity, Window};
+use mm_app::Files;
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ItemError;
 
 use super::page::MatchPage;
 use super::queue::{Entry, Fate};
 use crate::app::backend::{self, Decision, Stored, code_text, error_text};
 use crate::app::i18n::{t, tr};
+use crate::ui::confirm::{Asked, Question, choose};
 use crate::ui::widgets::{toast, toast_anywhere, undo_anywhere};
 
 const HOLD: Duration = Duration::from_secs(5);
@@ -22,8 +25,12 @@ pub(super) struct Saving {
     held: Option<(usize, Task<()>)>,
     /// What was saved last, to take it back.
     stored: HashMap<usize, Stored>,
+    /// What each decision may do to files, as the user answered.
+    files: HashMap<usize, Files>,
     /// Being saved.
     busy: HashSet<usize>,
+    /// The user wants to take this back while it is still being saved. What that does to files is known afterwards.
+    then_undo: Option<usize>,
     /// Decided anew while the decision before was being saved: one after the other, so the last one wins.
     again: HashSet<usize>,
     /// The window closes or the app quits once everything is saved.
@@ -42,7 +49,9 @@ impl Saving {
         Self {
             held: None,
             stored: HashMap::new(),
+            files: HashMap::new(),
             busy: HashSet::new(),
+            then_undo: None,
             again: HashSet::new(),
             leaving: None,
             window: window.window_handle(),
@@ -51,6 +60,23 @@ impl Saving {
 
     pub fn holds(&self, index: usize) -> bool {
         self.held.as_ref().is_some_and(|(held, _)| *held == index)
+    }
+
+    pub fn is_busy(&self, index: usize) -> bool {
+        self.busy.contains(&index)
+    }
+
+    /// `true` if taking back this decision can change files.
+    pub fn is_match(&self, index: usize) -> bool {
+        self.stored.get(&index).is_some_and(Stored::is_match)
+    }
+
+    pub fn allow(&mut self, index: usize, files: Files) {
+        self.files.insert(index, files);
+    }
+
+    pub fn undo_afterwards(&mut self, index: usize) {
+        self.then_undo = Some(index);
     }
 
     pub fn release(&mut self, index: usize) -> bool {
@@ -111,6 +137,15 @@ impl MatchPage {
         } else {
             report_files(entry, result, cx);
         }
+        // Whoever decided about another file meanwhile does not mean that one.
+        if self.saving.then_undo.take_if(|wanted| *wanted == index).is_some()
+            && self.queue.last_decided() == Some(index)
+        {
+            let (page, window) = (cx.weak_entity(), self.saving.window);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| page.update(cx, |page, cx| page.undo(window, cx)));
+            });
+        }
         if self.saving.busy.is_empty()
             && let Some(leaving) = self.saving.leaving.take()
         {
@@ -169,7 +204,9 @@ impl MatchPage {
             Fate::Open | Fate::Skipped | Fate::Matched => Decision::Open,
         };
         let before = self.saving.stored.remove(&index);
-        let (stored, work) = backend::decide(title.item(), before, decision, cx);
+        // Nothing is written that nobody agreed to.
+        let files = self.saving.files.remove(&index).unwrap_or(Files::AppOnly);
+        let (stored, work) = backend::decide(title.item(), before, decision, files, cx);
         self.saving.stored.insert(index, stored.clone());
         cx.spawn(async move |cx| {
             let result = work.await;
@@ -195,11 +232,16 @@ fn offer_undo(entry: &Entry, stored: Stored, cx: &mut App) {
         Fate::Dismissed => tr("match.dismissed", &[("name", &entry.title.name())]),
         Fate::Open | Fate::Skipped | Fate::Matched => return,
     };
-    let title = entry.title.clone();
-    let undo = move |_: &mut Window, cx: &mut App| {
-        let (_, undone) = backend::decide(title.item(), Some(stored.clone()), Decision::Open, cx);
-        let name = title.name().to_owned();
+    let (title, is_match) = (entry.title.clone(), stored.is_match());
+    let undo = move |window: &mut Window, cx: &mut App| {
+        let (item, stored, name) = (title.item(), stored.clone(), title.name().to_owned());
+        let files = if is_match { ask_to_undo(item, &name, window, cx) } else { Task::ready(Some(Ok(Files::AppOnly))) };
         cx.spawn(async move |cx| {
+            let Some(files) = files.await else { return };
+            let undone = async {
+                let files = files?;
+                cx.update(|cx| backend::decide(item, Some(stored), Decision::Open, files, cx).1).await
+            };
             if let Err(error) = undone.await {
                 let values: [(&str, &dyn std::fmt::Display); 2] = [("name", &name), ("cause", &error_text(&error))];
                 cx.update(|cx| toast_anywhere(tr("match.not_undone", &values), cx));
@@ -208,6 +250,12 @@ fn offer_undo(entry: &Entry, stored: Stored, cx: &mut App) {
         .detach();
     };
     undo_anywhere(text, undo, cx);
+}
+
+/// Shows what taking back a match does to files.
+pub(super) fn ask_to_undo(item: ItemRef, name: &str, window: &Window, cx: &App) -> Asked<Files> {
+    let question = Question::new(tr("confirm.undo_match", &[("name", &name)])).can_keep_files();
+    choose(question, move |files, cx| backend::preview_undo(item, files, cx), window, cx)
 }
 
 fn failure(entry: &Entry, problem: &str) -> String {

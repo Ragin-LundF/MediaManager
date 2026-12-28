@@ -2,15 +2,18 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use mm_domain::files::{FileRole, MediaFile};
-use mm_domain::ids::{ItemRef, MovieId};
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, RootId, Timestamp};
+use mm_domain::library::LibraryRoot;
 use mm_domain::locks::LockedFields;
 use mm_domain::metadata::UserState;
 use mm_domain::movies::{Movie, MovieLayout, MovieMetadata};
+use mm_domain::parsed::ParsedName;
 use mm_naming::names::{recognize_movie_image, video_bases};
 use mm_nfo::movies::MovieNfo;
 use mm_scan::MovieGroup;
 use rayon::prelude::*;
 
+use super::assigned::{self, Found};
 use super::nfo::{self, Note};
 use super::{Import, files, index};
 use crate::jobs::Stop;
@@ -26,7 +29,7 @@ struct Imported {
     notes: Vec<Note>,
 }
 
-pub fn import(import: &Import, groups: &[MovieGroup]) -> Result<(), Stop> {
+pub fn import(import: &Import, groups: &[Found]) -> Result<(), Stop> {
     let ids = match_movies(import, groups);
     let (store, job) = (&import.core.store, import.job);
     for (groups, ids) in groups.chunks(BATCH).zip(ids.chunks(BATCH)) {
@@ -36,7 +39,7 @@ pub fn import(import: &Import, groups: &[MovieGroup]) -> Result<(), Stop> {
             .par_iter()
             .zip(ids)
             .filter_map(|(group, id)| {
-                let label = group.folder.display().to_string();
+                let label = group.group.folder.display().to_string();
                 match job.guard(&label, || build(import, group, *id))? {
                     Ok(movie) => Some(movie),
                     Err(error) => {
@@ -47,7 +50,7 @@ pub fn import(import: &Import, groups: &[MovieGroup]) -> Result<(), Stop> {
             })
             .collect();
         save(import, &imported)?;
-        for group in groups {
+        for Found { group, .. } in groups {
             job.advance(|| group.parsed.title.clone());
         }
         job.items_changed(import.library.id);
@@ -56,7 +59,7 @@ pub fn import(import: &Import, groups: &[MovieGroup]) -> Result<(), Stop> {
     let _changes = import.core.change_items();
     job.check()?;
     let taken: HashSet<_> = ids.into_iter().flatten().collect();
-    let former = groups.iter().flat_map(|group| &group.files).flat_map(|file| import.index.owners(file));
+    let former = groups.iter().flat_map(|found| &found.group.files).flat_map(|file| import.index.owners(file));
     let former: HashSet<_> = former.filter_map(movie_id).filter(|id| !taken.contains(id)).collect();
     for id in former {
         if store.movie(id)?.is_some_and(|movie| movie.files.is_empty()) {
@@ -68,8 +71,9 @@ pub fn import(import: &Import, groups: &[MovieGroup]) -> Result<(), Stop> {
 
 type OwnersOf<'a> = dyn Fn(&MovieGroup) -> Vec<ItemRef> + 'a;
 
-/// Finds the stored movie of each group. The surest signs count first, over all groups.
-fn match_movies(import: &Import, groups: &[MovieGroup]) -> Vec<Option<MovieId>> {
+/// Finds the stored movie of each group. The surest signs count first, over all groups. Those the user put together have
+/// theirs already.
+fn match_movies(import: &Import, groups: &[Found]) -> Vec<Option<MovieId>> {
     let index = &import.index;
     let signs: [&OwnersOf; 3] = [
         &|group| index::videos(&group.files).flat_map(|video| index.owners(video)).copied().collect(),
@@ -83,10 +87,10 @@ fn match_movies(import: &Import, groups: &[MovieGroup]) -> Vec<Option<MovieId>> 
             owners
         },
     ];
-    let mut ids = vec![None; groups.len()];
-    let mut taken = HashSet::new();
+    let mut ids: Vec<_> = groups.iter().map(|found| found.movie).collect();
+    let mut taken: HashSet<_> = ids.iter().copied().flatten().collect();
     for owners in signs {
-        for (group, id) in groups.iter().zip(&mut ids).filter(|(_, id)| id.is_none()) {
+        for (Found { group, .. }, id) in groups.iter().zip(&mut ids).filter(|(_, id)| id.is_none()) {
             *id = owners(group).iter().filter_map(movie_id).find(|id| !taken.contains(id));
             taken.extend(*id);
         }
@@ -98,24 +102,35 @@ fn movie_id(item: &ItemRef) -> Option<MovieId> {
     if let ItemRef::Movie(id) = item { Some(*id) } else { None }
 }
 
-fn build(import: &Import, group: &MovieGroup, id: Option<MovieId>) -> mm_store::Result<Imported> {
+fn build(import: &Import, found: &Found, id: Option<MovieId>) -> mm_store::Result<Imported> {
+    let group = &found.group;
     let mut stored = id.map(|id| import.core.store.movie(id)).transpose()?.flatten();
     if let Some(movie) = &mut stored {
         files::sort(&mut movie.files);
     }
     let old_files = stored.as_ref().map_or(&[][..], |movie| &movie.files);
-    let mut files = files::merge(&group.files, old_files, import.root.id, &import.index);
+    let mut files = files::merge(&group.files, old_files, import.root.id, &import.index, found.movie.is_some());
+    if found.is_sorted {
+        assigned::keep_versions(&mut files, old_files);
+    }
     let bases = video_bases(&files);
     recognize_images(import, group, &mut files, &bases);
-    let candidates = nfo::candidates(&files, |path| nfo_rank(path, group, &bases));
+    let mut movie = stored.clone().unwrap_or_else(|| {
+        let place = (import.root.id, &*group.folder, group.layout);
+        new_movie(import.library.id, place, &group.parsed, &files, import.now)
+    });
+    movie.root_id = import.root.id;
+    if !(found.is_sorted && assigned::is_at_home(&movie, group, &import.index)) {
+        movie.folder.clone_from(&group.folder);
+        movie.layout = group.layout;
+    }
+    // Beside another version lies the NFO file of the movie it was before the user merged them.
+    let counts = |path: &Path| found.movie.is_none() || movie.is_home(path);
+    let rank = |path: &Path| nfo_rank(path, &movie.folder, &bases).filter(|_| counts(path));
+    let candidates = nfo::candidates(&files, rank);
     let (nfo, notes) = nfo::read_changed(&import.root.path, &mut files, &candidates, old_files, |bytes| {
         mm_nfo::movies::read(bytes, nfo::offset_at)
     });
-
-    let mut movie = stored.clone().unwrap_or_else(|| new_movie(import, group, &files));
-    movie.root_id = import.root.id;
-    movie.folder.clone_from(&group.folder);
-    movie.layout = group.layout;
     movie.files = files;
     if let Some(nfo) = nfo {
         apply(nfo, &mut movie, stored.is_none());
@@ -123,14 +138,19 @@ fn build(import: &Import, group: &MovieGroup, id: Option<MovieId>) -> mm_store::
     Ok(Imported { changed: stored.as_ref() != Some(&movie), movie, notes })
 }
 
-fn new_movie(import: &Import, group: &MovieGroup, files: &[MediaFile]) -> Movie {
-    let parsed = &group.parsed;
+fn new_movie(
+    library: LibraryId,
+    (root, folder, layout): (RootId, &Path, MovieLayout),
+    parsed: &ParsedName,
+    files: &[MediaFile],
+    now: Timestamp,
+) -> Movie {
     Movie {
         id: MovieId::NEW,
-        library_id: import.library.id,
-        root_id: import.root.id,
-        folder: group.folder.clone(),
-        layout: group.layout,
+        library_id: library,
+        root_id: root,
+        folder: folder.to_owned(),
+        layout,
         metadata: MovieMetadata {
             title: parsed.title.clone(),
             year: parsed.year,
@@ -142,10 +162,31 @@ fn new_movie(import: &Import, group: &MovieGroup, files: &[MediaFile]) -> Movie 
         edition: parsed.edition.clone(),
         source: parsed.source,
         set_id: None,
-        added: import.now,
+        added: now,
         original_filename: files::video_name(files),
         files: Vec::new(),
     }
+}
+
+/// The movie a scan would make of these files, which the library has already.
+pub fn read_new(
+    library: LibraryId,
+    root: &LibraryRoot,
+    (folder, layout): (&Path, MovieLayout),
+    parsed: &ParsedName,
+    mut files: Vec<MediaFile>,
+    now: Timestamp,
+) -> Movie {
+    let bases = video_bases(&files);
+    let candidates = nfo::candidates(&files, |path| nfo_rank(path, folder, &bases));
+    let read = |bytes: &[u8]| mm_nfo::movies::read(bytes, nfo::offset_at);
+    let (nfo, _) = nfo::read_changed(&root.path, &mut files, &candidates, &[], read);
+    let mut movie = new_movie(library, (root.id, folder, layout), parsed, &files, now);
+    movie.files = files;
+    if let Some(nfo) = nfo {
+        apply(nfo, &mut movie, true);
+    }
+    movie
 }
 
 fn apply(nfo: MovieNfo, movie: &mut Movie, is_new: bool) {
@@ -162,14 +203,14 @@ fn apply(nfo: MovieNfo, movie: &mut Movie, is_new: bool) {
 }
 
 /// Named like the video, then `movie.nfo`, then any other in the folder.
-fn nfo_rank(path: &Path, group: &MovieGroup, bases: &[String]) -> Option<u8> {
+fn nfo_rank(path: &Path, folder: &Path, bases: &[String]) -> Option<u8> {
     let stem = path.file_stem()?.to_str()?.to_lowercase();
     if bases.iter().any(|base| base.to_lowercase() == stem) {
         Some(0)
     } else if ["movie", "video_ts", "index"].contains(&stem.as_str()) {
         Some(1)
     } else {
-        (path.parent() == Some(&group.folder)).then_some(2)
+        (path.parent() == Some(folder)).then_some(2)
     }
 }
 

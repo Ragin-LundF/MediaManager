@@ -21,7 +21,7 @@ pub fn preview(items: &[ItemRef], cx: &App) -> Planned {
     // Asked for one title, it is shown even if its name is right.
     let titles = titles.filter(|title| items.len() == 1 || title.has(Gap::Name));
     let items = titles.enumerate().map(|(index, title)| item(index, title.item(), title.name(), title.year()));
-    Planned { plan: RenamePlan { items: items.collect(), asked: Vec::new() }, shows: HashMap::new() }
+    Planned { plan: RenamePlan { items: items.collect(), ..RenamePlan::default() }, shows: HashMap::new() }
 }
 
 fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRename {
@@ -34,6 +34,9 @@ fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRenam
     operations.push(file(format!("{old}.{year}.1080p.mkv"), format!("{name} ({year}) - 1080p.mkv")));
     operations.push(file(format!("{old}.{year}.1080p.de.srt"), format!("{name} ({year}) - 1080p.de.srt")));
     operations.push(file("folder.jpg".to_owned(), "poster.jpg".to_owned()));
+    if index == 1 {
+        operations.push(RenameOperation::Trash { path: new.join("READ ME.txt"), size: 312, modified: Timestamp(0) });
+    }
     let conflicts = (index == 2).then(|| RenameConflict {
         path: new.join(format!("{name} ({year}) - 1080p.mkv")),
         reason: ConflictReason::DuplicateTarget,
@@ -44,6 +47,7 @@ fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRenam
         root_id: RootId(1),
         operations,
         conflicts: conflicts.into_iter().collect(),
+        stays: (index == 1).then(|| format!("{name} Extended/movie.nfo").into()).into_iter().collect(),
         stamp: 0,
     }
 }
@@ -66,6 +70,7 @@ pub fn operations(run: RenameRunId) -> Vec<JournaledOperation> {
             root_id: RootId(1),
             operation,
             done: true,
+            missing: false,
         })
         .collect()
 }
@@ -79,6 +84,8 @@ pub fn runs() -> Vec<RenameRun> {
         item_count: title_count,
         title_count,
         move_count: title_count * 3,
+        trash_count: 0,
+        missing_count: 0,
     };
     vec![
         run(4, 0, RenameRunState::Finished, 118),

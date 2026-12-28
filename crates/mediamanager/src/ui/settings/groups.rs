@@ -10,20 +10,24 @@ pub enum Group {
     Libraries,
     Servers,
     Sources,
+    Connections,
     Artwork,
     Renaming,
+    Commands,
     Appearance,
     Shortcuts,
     System,
 }
 
 impl Group {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Libraries,
         Self::Servers,
         Self::Sources,
+        Self::Connections,
         Self::Artwork,
         Self::Renaming,
+        Self::Commands,
         Self::Appearance,
         Self::Shortcuts,
         Self::System,
@@ -34,8 +38,10 @@ impl Group {
             Self::Libraries => "library",
             Self::Servers => "hard-drive",
             Self::Sources => "globe",
+            Self::Connections => "plug",
             Self::Artwork => "image",
             Self::Renaming => "text-cursor-input",
+            Self::Commands => "terminal",
             Self::Appearance => "palette",
             Self::Shortcuts => "keyboard",
             Self::System => "settings",
@@ -47,8 +53,10 @@ impl Group {
             Self::Libraries => t("settings.libraries"),
             Self::Servers => t("settings.servers"),
             Self::Sources => t("settings.sources"),
+            Self::Connections => t("settings.connections"),
             Self::Artwork => t("settings.artwork"),
             Self::Renaming => t("settings.renaming"),
+            Self::Commands => t("settings.commands"),
             Self::Appearance => t("settings.appearance"),
             Self::Shortcuts => t("settings.shortcuts"),
             Self::System => t("settings.system"),
@@ -67,22 +75,49 @@ impl Group {
                 ("settings.jellyfin", "settings.words_server"),
                 ("settings.kodi", "settings.words_server"),
                 plain("settings.nfo_files"),
+                plain("settings.kodi_episode_nfos"),
             ]
             .into_iter()
             .chain(KINDS.map(|kind| (kind_text(kind), "settings.words_image")))
+            .chain([("settings.actor_images", "settings.words_actors")])
             .collect(),
             Self::Sources => vec![
                 ("settings.tmdb_key", "settings.words_key"),
+                ("settings.tvdb_key", "settings.words_key"),
+                ("settings.fanart_key", "settings.words_key"),
+                ("settings.omdb_key", "settings.words_key"),
                 plain("settings.tvmaze"),
-                plain("settings.series_source"),
+                ("settings.movie_source", "settings.words_order"),
+                ("settings.series_source", "settings.words_order"),
+                ("settings.text_source", "settings.words_order"),
+                ("settings.artwork_source", "settings.words_order"),
+                ("settings.main_rating", "settings.words_order"),
                 plain("settings.metadata_language"),
                 plain("settings.fallback_language"),
                 ("settings.certification", "settings.words_certification"),
                 ("settings.lock_edited", "settings.words_lock"),
+                ("settings.trailer_after_match", "settings.words_trailer"),
+                ("settings.trailer_quality", "settings.words_trailer"),
+                ("settings.subtitle_key", "settings.words_subtitle"),
+                ("settings.subtitle_account", "settings.words_subtitle"),
+                ("settings.subtitle_languages", "settings.words_subtitle"),
+                ("settings.subtitle_quota", "settings.words_subtitle"),
             ],
-            // Its rows are the images that are switched on; the search leads to the switches.
-            Self::Artwork => Vec::new(),
+            Self::Connections => vec![
+                ("connect.jellyfin", "connect.words_server"),
+                ("connect.emby", "connect.words_server"),
+                ("connect.plex", "connect.words_server"),
+                ("connect.kodi", "connect.words_server"),
+                ("connect.trakt_key", "connect.words_trakt"),
+                ("connect.trakt_direction", "connect.words_trakt"),
+                ("connect.trakt_sync", "connect.words_trakt"),
+            ],
+            // The other rows are the images that are switched on; the search leads to the switches.
+            Self::Artwork => {
+                vec![("settings.max_side", "settings.words_size"), ("settings.to_jpeg", "settings.words_format")]
+            }
             Self::Renaming => [
+                "settings.rename_profile",
                 "settings.movie_folder",
                 "settings.movie_file",
                 "settings.show_folder",
@@ -90,7 +125,10 @@ impl Group {
                 "settings.episode_file",
             ]
             .map(|key| (key, "settings.words_template"))
-            .into(),
+            .into_iter()
+            .chain([("settings.unwanted_files", "settings.words_unwanted")])
+            .collect(),
+            Self::Commands => vec![("settings.user_command", "settings.words_command")],
             Self::Appearance => vec![
                 plain("settings.language"),
                 ("settings.mode", "settings.words_mode"),
@@ -101,12 +139,16 @@ impl Group {
             ],
             Self::Shortcuts => SHORTCUTS.map(|(key, _)| (key, "settings.words_shortcut")).into(),
             Self::System => vec![
+                ("settings.ask_before_writing", "settings.words_ask"),
                 plain("settings.scan_at_start"),
                 plain("settings.watch_folders"),
                 plain("settings.scan_interval"),
                 plain("settings.skipped_folders"),
                 plain("settings.bad_words"),
                 ("settings.ffprobe", "settings.words_ffprobe"),
+                ("settings.ytdlp", "settings.words_trailer"),
+                ("settings.backup", "settings.words_backup"),
+                ("settings.restore", "settings.words_backup"),
                 plain("settings.deleted_files"),
                 ("settings.log", "settings.words_log"),
                 plain("settings.version"),

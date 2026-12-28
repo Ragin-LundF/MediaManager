@@ -4,8 +4,11 @@
 //! Work in the background starts in `app/commands.rs`; [`details`] loads and saves single items.
 
 mod artwork;
+mod backup;
 mod details;
 mod errors;
+mod export;
+mod folder;
 mod loading;
 mod matching;
 pub mod online;
@@ -17,6 +20,7 @@ mod tv;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use gpui_kit::{App, Global, Subscription, Task};
@@ -28,18 +32,23 @@ use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
 use super::log;
 pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_artwork};
-pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set, set_lists};
+pub use backup::{accept_backup, back_up, read_backup, tell_restored};
+pub use details::{duplicates, movie, movie_sets, remove_movie_set, save_movie, save_movie_set, set_lists, studios};
 pub use errors::{code_text, error_text};
+pub use export::export;
+pub use folder::{Refused, config_folder, confirm_folder, data_folder};
 use loading::Libraries;
 pub use loading::{has_ended, reload_libraries, show_jobs};
-pub use matching::{Decision, FileFacts, Stored, decide, file_facts, search, suggestions};
+pub use matching::{Decision, FileFacts, Stored, decide, file_facts, preview_match, preview_undo, search, suggestions};
 use online::Source;
-pub use quitting::quit;
-pub use tv::{assign_episode, episode, episodes, save_episode, save_season, save_show, show, show_of, show_of_season};
+pub use quitting::{quit, restart, start_again};
+pub use tv::{
+    assign_episode, episode, episode_orders, episodes, renumber_episodes, save_episode, save_season, save_show,
+    set_episode_order, show, show_of, show_of_season,
+};
 
-/// Another folder for the data of the app, for trying things out without touching the real library.
-const FOLDER_VARIABLE: &str = "MEDIAMANAGER_DATA";
-
+/// After a restart, the app from before may not have ended yet.
+const PATIENCE: Duration = Duration::from_secs(3);
 const LARGEST_OWN_IMAGE: u64 = 64 * 1024 * 1024;
 
 pub struct Backend {
@@ -52,6 +61,8 @@ pub struct Backend {
     saving_settings: Option<Task<()>>,
     saving_looks: Option<Task<()>>,
     is_quitting: bool,
+    /// The app starts again when it has ended.
+    is_restarting: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -67,23 +78,15 @@ pub struct Opened {
     libraries: Libraries,
 }
 
-/// Where the library, thumbnails and view settings are.
-pub fn data_folder() -> PathBuf {
-    if let Some(folder) = std::env::var_os(FOLDER_VARIABLE).filter(|folder| !folder.is_empty()) {
-        return PathBuf::from(folder);
-    }
-    let home = std::env::home_dir().unwrap_or_default();
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/MediaManager")
-    } else {
-        home.join(".local/share/mediamanager")
-    }
-}
-
 /// Opens the library in `folder`. Reads and writes files, so run it on a worker.
 pub async fn open(folder: PathBuf) -> mm_app::Result<Opened> {
-    let app = mm_app::App::open(&folder)?;
-    prepare(app, folder).await
+    let start = Instant::now();
+    loop {
+        match mm_app::App::open(&folder, &folder::config_folder(&folder)) {
+            Err(mm_app::Error::InUse) if start.elapsed() < PATIENCE => {}
+            app => return prepare(app?, folder).await,
+        }
+    }
 }
 
 /// [`open`] with invented providers and keys.
@@ -93,7 +96,7 @@ pub async fn open_with(
     secrets: Box<dyn mm_app::SecretStore>,
     services: Box<dyn mm_app::Services>,
 ) -> mm_app::Result<Opened> {
-    let app = mm_app::App::open_with(&folder, secrets, services)?;
+    let app = mm_app::App::open_with(&folder, &folder::config_folder(&folder), secrets, services)?;
     prepare(app, folder).await
 }
 
@@ -117,6 +120,7 @@ pub fn connect(opened: Opened, cx: &mut App) {
         saving_settings: None,
         saving_looks: None,
         is_quitting: false,
+        is_restarting: false,
         _subscriptions: subscriptions,
     });
     loading::show_libraries(libraries, cx);

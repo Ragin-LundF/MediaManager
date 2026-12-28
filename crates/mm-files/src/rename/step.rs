@@ -26,15 +26,24 @@ pub fn run(root: &LibraryRoot, operation: &RenameOperation) -> Result<bool, Path
         RenameOperation::RemoveEmptyFolder { path } => {
             remove_empty(root, path).map_err(|error| PathFailure::new(path, error))
         }
+        // The app has the Trash.
+        RenameOperation::Trash { .. } => Ok(false),
     }
 }
 
-/// Fine when the folder is already there; returns whether it is new.
+/// Fine when the folder is already there; returns whether it is new. The library knows of nothing in it then, so it can
+/// just get the case of the path.
 pub fn create_folder(root: &LibraryRoot, path: &Path) -> Result<bool, FileError> {
     let folder = root.resolve(path)?;
     match fs::create_dir(&folder) {
         Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => {
+            let there = folder.canonicalize()?;
+            if there != folder && path_key(&there) == path_key(&folder) {
+                fs::rename(there, folder)?;
+            }
+            Ok(false)
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -53,6 +62,7 @@ pub fn move_entry(root: &LibraryRoot, from: &Path, to: &Path) -> Result<(), File
 }
 
 /// Whether both names, different in case or Unicode form, stand for the same file.
+#[must_use]
 pub fn is_same_entry(from: &Path, to: &Path, source: &Metadata, target: Option<&Metadata>) -> bool {
     target.is_some_and(|target| os::is_same_file(source, target)) && path_key(from) == path_key(to)
 }
@@ -78,7 +88,9 @@ pub fn look_up(root: &LibraryRoot, path: &Path) -> Result<Option<Metadata>, File
 /// The path to show for an operation.
 pub fn main_path(operation: &RenameOperation) -> &Path {
     match operation {
-        RenameOperation::CreateFolder { path } | RenameOperation::RemoveEmptyFolder { path } => path,
+        RenameOperation::CreateFolder { path }
+        | RenameOperation::RemoveEmptyFolder { path }
+        | RenameOperation::Trash { path, .. } => path,
         RenameOperation::Move { from, .. } => from,
     }
 }

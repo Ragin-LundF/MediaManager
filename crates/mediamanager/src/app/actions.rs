@@ -26,6 +26,7 @@ actions!(
         ShowMatch,
         ShowRename,
         ShowHistory,
+        ShowDuplicates,
         NextLayout,
         ShowPosters,
         ShowShelf,
@@ -50,6 +51,12 @@ actions!(
         AddLibrary,
         /// Reads the folders of the current library again.
         ScanLibrary,
+        /// Gives the filter, search and order of the library a name.
+        SaveView,
+        /// Writes titles of the library into a file for others.
+        ExportList,
+        /// Gets new ratings for the current library.
+        UpdateRatings,
         // On the page of a title.
         EditTitle,
         ShowArtwork,
@@ -193,12 +200,15 @@ pub fn set_menus(cx: &mut App) {
     go.extend([
         MenuItem::separator(),
         MenuItem::action(t("menu.scan"), ScanLibrary),
+        MenuItem::action(t("menu.ratings"), UpdateRatings),
+        MenuItem::action(t("menu.export"), ExportList),
         MenuItem::action(t("menu.add_library"), AddLibrary),
         MenuItem::separator(),
         MenuItem::action(t("menu.sets"), ShowSets),
         MenuItem::action(t("menu.match"), ShowMatch),
         MenuItem::action(t("menu.rename"), ShowRename),
         MenuItem::action(t("menu.history"), ShowHistory),
+        MenuItem::action(t("menu.duplicates"), ShowDuplicates),
         MenuItem::separator(),
         MenuItem::action(t("menu.back"), Back),
     ]);

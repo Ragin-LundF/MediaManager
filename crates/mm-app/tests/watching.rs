@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::world::{in_set, movie};
 use common::{Fixture, movies_in, scrape, wait};
-use mm_app::Patience;
+use mm_app::{Files, Patience};
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::jobs::JobKind;
 use mm_domain::library::LibraryKind;
@@ -46,7 +46,7 @@ fn files_of_others_are_found_and_those_of_the_app_are_not_scanned() {
     assert_ne!(plan.items, []);
     assert_eq!(fixture.finish(fixture.app.start_rename(movies, plan)), []);
     let up = ItemRef::Movie(fixture.movie(movies, "Up").id);
-    assert_eq!(fixture.finish(fixture.app.start_trash(movies, vec![up])), []);
+    assert_eq!(fixture.finish(fixture.app.start_trash(movies, vec![up], Files::Write)), []);
     assert_ne!(fixture.files("Movies"), ["Heat.1995/Heat.1995.mkv"]);
 
     // Reported after all that.

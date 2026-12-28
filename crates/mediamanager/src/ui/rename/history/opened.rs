@@ -59,7 +59,7 @@ impl HistoryPage {
         let draw = move |range: Range<usize>, _: &mut Window, cx: &mut App| {
             let line = |at: usize| {
                 let line = &lines[at];
-                let look = ChangeLook { is_folder: line.is_folder, ..ChangeLook::default() };
+                let look = ChangeLook { kind: line.kind, ..ChangeLook::default() };
                 change_line(at, &line.from, &line.to, look, cx)
             };
             range.map(line).collect::<Vec<_>>()

@@ -38,6 +38,7 @@ pub fn library(name: &str, kind: LibraryKind, paths: &[&str]) -> Library {
         metadata_language: "de".to_owned(),
         set_info_folder: None,
         profile: None,
+        rename_profile: None,
     }
 }
 
@@ -75,6 +76,7 @@ pub fn show(library: &Library, title: &str, files: Vec<MediaFile>) -> Show {
         metadata: ShowMetadata { title: title.to_owned(), ..Default::default() },
         locked: LockedFields::default(),
         order: EpisodeOrder::Aired,
+        alternative: None,
         user_rating: None,
         note: None,
         added: Timestamp(1_700_000_000),

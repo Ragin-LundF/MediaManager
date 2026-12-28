@@ -6,24 +6,26 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
-use mm_app::ScrapeOptions;
+use mm_app::{Files, ScrapeOptions};
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::library::LibraryKind;
 use mm_domain::rows::AttentionFlag;
+use mm_domain::scraped::SearchResult;
 
 use super::answers::{Answer, Found};
 use super::flight::{Flight, Places, note};
 use super::queue::{Fate, Queue};
-use super::saving::Saving;
+use super::saving::{Saving, ask_to_undo};
 use super::trouble::Trouble;
 use super::{FocusSearch, LeaveSearch, MatchAll, NoTitle, Skip, Take, UndoLast, options};
 use crate::app::actions::{Back, CloseWindow, MoveLeft, MoveRight, Play, Primary, Quit};
 use crate::app::backend::online::{self, Source};
-use crate::app::backend::{Backend, FileFacts};
-use crate::app::commands::{self, Command};
-use crate::app::i18n::t;
+use crate::app::backend::{self, Backend, FileFacts, error_text};
+use crate::app::commands::{self, Command, WithFiles};
+use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::title::{Gap, Title};
+use crate::ui::confirm::{Question, choose};
 use crate::ui::settings;
 use crate::ui::widgets::media::open_file;
 use crate::ui::widgets::toast;
@@ -42,6 +44,8 @@ pub struct MatchPage {
     pub(super) search: Entity<InputState>,
     pub(super) saving: Saving,
     pub(super) options: ScrapeOptions,
+    /// A question about files is open, or about to be.
+    is_asking: bool,
     pub(super) places: Places,
     pub(super) flight: Option<Flight>,
     pub(super) flights: usize,
@@ -88,6 +92,7 @@ impl MatchPage {
             search,
             saving: Saving::new(window),
             options: ScrapeOptions::default(),
+            is_asking: false,
             places: Places::default(),
             flight: None,
             flights: 0,
@@ -180,11 +185,52 @@ impl MatchPage {
             toast(reason, window, cx);
             return;
         }
-        let picture = result.poster_url.as_ref().map(|url| online::picture(Source::Url(url.clone())));
-        if let Some(index) = self.queue.decide(Fate::Taken(Box::new(result))) {
-            self.take_off(index, place, picture, cx);
-            self.hold(index, cx);
+        let Some(index) = self.queue.current() else { return };
+        if !commands::asks_before_writing(cx) {
+            self.taken(index, place, result, Files::Write, window, cx);
+            return;
         }
+        // Its last decision is still being taken back; the preview would show a state that is gone in a moment.
+        if self.saving.is_busy(index) || self.is_asking {
+            return;
+        }
+        self.is_asking = true;
+        let (item, id, options) = (self.queue.entry(index).title.item(), result.id.clone(), self.options.clone());
+        let question = Question::new(tr("confirm.match", &[("name", &result.title)])).can_keep_files();
+        let look = move |files, cx: &mut App| backend::preview_match(item, id.clone(), options.clone(), files, cx);
+        let answer = choose(question, look, window, cx);
+        cx.spawn_in(window, async move |page, cx| {
+            let answer = answer.await;
+            let _ = page.update_in(cx, |page, window, cx| {
+                page.is_asking = false;
+                match answer {
+                    Some(Err(error)) => toast(error_text(&error), window, cx),
+                    Some(Ok(files)) if page.queue.current() == Some(index) => {
+                        page.taken(index, place, result, files, window, cx);
+                    }
+                    // Not wanted, or a job matched it meanwhile.
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Goes on to the next file; this one is saved in a moment.
+    fn taken(
+        &mut self,
+        index: usize,
+        place: usize,
+        result: SearchResult,
+        files: Files,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picture = result.poster_url.as_ref().map(|url| online::picture(Source::Url(url.clone())));
+        self.queue.decide(Fate::Taken(Box::new(result)));
+        self.take_off(index, place, picture, cx);
+        self.saving.allow(index, files);
+        self.hold(index, cx);
         self.next(window, cx);
     }
 
@@ -201,9 +247,44 @@ impl MatchPage {
     }
 
     pub(super) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.queue.last_decided() else { return };
+        if !commands::asks_before_writing(cx) {
+            self.undo_now(Files::Write, window, cx);
+            return;
+        }
+        // Until it is saved nothing has happened.
+        if self.saving.holds(index) || !self.saving.is_match(index) {
+            self.undo_now(Files::AppOnly, window, cx);
+            return;
+        }
+        if self.saving.is_busy(index) {
+            self.saving.undo_afterwards(index);
+            return;
+        }
+        if std::mem::replace(&mut self.is_asking, true) {
+            return;
+        }
+        let title = &self.queue.entry(index).title;
+        let answer = ask_to_undo(title.item(), title.name(), window, cx);
+        cx.spawn_in(window, async move |page, cx| {
+            let answer = answer.await;
+            let _ = page.update_in(cx, |page, window, cx| {
+                page.is_asking = false;
+                match answer {
+                    Some(Ok(files)) if page.queue.last_decided() == Some(index) => page.undo_now(files, window, cx),
+                    Some(Err(error)) => toast(error_text(&error), window, cx),
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn undo_now(&mut self, files: Files, window: &mut Window, cx: &mut Context<Self>) {
         let Some((index, fate)) = self.queue.undo() else { return };
         self.flight = None;
         if !self.saving.release(index) && fate != Fate::Skipped {
+            self.saving.allow(index, files);
             self.save(index, cx);
         }
         self.next(window, cx);
@@ -261,10 +342,16 @@ impl MatchPage {
     }
 
     /// Lets a job match everything that is open.
-    pub(super) fn match_all(&mut self, options: ScrapeOptions, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn match_all(
+        &mut self,
+        options: ScrapeOptions,
+        with_files: WithFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.flush(cx);
         let items = self.queue.open().map(|entry| entry.title.item()).collect();
-        commands::run(Command::Match(self.library, items, options.clone()), window, cx);
+        commands::run(Command::Match(self.library, items, options.clone(), with_files), window, cx);
         self.options = options;
         // Titles that have a match only get fresh data: nothing to decide.
         let known: Vec<(usize, Title)> = self

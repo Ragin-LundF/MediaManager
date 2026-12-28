@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, AppContext as _, Task};
-use mm_app::{Error, Result, Saved};
-use mm_domain::ids::{MovieId, MovieSetId};
+use mm_app::{Error, Files, Result, Saved};
+use mm_domain::ids::{ItemRef, MovieId, MovieSetId};
 use mm_domain::jobs::ItemError;
 use mm_domain::movies::{ListedMovie, Movie, MovieSet};
 
@@ -16,6 +16,22 @@ pub fn movie(id: MovieId, cx: &App) -> Task<Result<Option<Movie>>> {
     match Backend::app(cx) {
         Some(app) => cx.background_spawn(async move { app.movie(id).await }),
         None => Task::ready(Ok(demo::movie::movie(id, cx))),
+    }
+}
+
+/// Movies of all libraries that are there more than once, with their copies.
+pub fn duplicates(cx: &App) -> Task<Result<Vec<Vec<Movie>>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.duplicates().await }),
+        None => Task::ready(Ok(demo::movie::duplicates(cx))),
+    }
+}
+
+/// Their studios, each with the number of titles that have it.
+pub fn studios(items: Vec<ItemRef>, cx: &App) -> Task<Result<Vec<(String, usize)>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.studios(items).await }),
+        None => Task::ready(Ok(Vec::new())),
     }
 }
 
@@ -35,27 +51,27 @@ pub fn set_lists(cx: &App) -> Task<Result<HashMap<MovieSetId, Vec<ListedMovie>>>
     }
 }
 
-/// Stores what differs between the two, and writes the NFO file if the library wants it. The demo keeps nothing, so
-/// its pages do not offer this: see `commands::no_changes`.
-pub fn save_movie(before: Movie, after: Movie, cx: &App) -> Task<Result<Saved<Movie>>> {
+/// Stores what differs between the two, and writes the NFO file if the library wants it and `files` allow it. The demo
+/// keeps nothing, so its pages do not offer this: see `commands::no_changes`.
+pub fn save_movie(before: Movie, after: Movie, files: Files, cx: &App) -> Task<Result<Saved<Movie>>> {
     match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.save_movie(before, after).await }),
+        Some(app) => cx.background_spawn(async move { app.save_movie(before, after, files).await }),
         None => Task::ready(Err(Error::Internal)),
     }
 }
 
 /// Stores what is different in `after`. Creates the set if the id of `before` is [`MovieSetId::NEW`].
-pub fn save_movie_set(before: MovieSet, after: MovieSet, cx: &App) -> Task<Result<Saved<MovieSet>>> {
+pub fn save_movie_set(before: MovieSet, after: MovieSet, files: Files, cx: &App) -> Task<Result<Saved<MovieSet>>> {
     match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.save_movie_set(before, after).await }),
+        Some(app) => cx.background_spawn(async move { app.save_movie_set(before, after, files).await }),
         None => Task::ready(Err(Error::Internal)),
     }
 }
 
 /// Its movies stay.
-pub fn remove_movie_set(id: MovieSetId, cx: &App) -> Task<Result<Vec<ItemError>>> {
+pub fn remove_movie_set(id: MovieSetId, files: Files, cx: &App) -> Task<Result<Vec<ItemError>>> {
     match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.remove_movie_set(id).await }),
+        Some(app) => cx.background_spawn(async move { app.remove_movie_set(id, files).await }),
         None => Task::ready(Err(Error::Internal)),
     }
 }

@@ -13,13 +13,16 @@ use mm_domain::ids::ItemRef;
 
 use super::Workspace;
 use crate::app::actions::{
-    AddLibrary, Go, OpenSettings, ScanLibrary, SetTheme, ShowMatch, ShowRename, SwitchMode, theme_name,
+    AddLibrary, ExportList, Go, OpenSettings, SaveView, ScanLibrary, SetTheme, ShowDuplicates, ShowMatch, ShowRename,
+    SwitchMode, UpdateRatings, theme_name,
 };
 use crate::app::arrange;
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::route::{Route, Show};
+use crate::app::saved_views::SavedViews;
 use crate::app::title::{Gap, Title};
+use crate::ui::library::RunBulk;
 use crate::ui::theme::{THEMES, theme};
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::shelf::poster_or_sleeve;
@@ -31,6 +34,8 @@ const ROW: f32 = 32.;
 const TITLES: usize = 6;
 
 type Actions = Vec<Vec<Box<dyn Action>>>;
+/// Icon, label and what it does.
+type Offer = (&'static str, String, Box<dyn Action>);
 
 pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
@@ -77,14 +82,29 @@ fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App
             actions.push(targets);
         }
     }
-    let (items, targets): (Vec<_>, Vec<_>) = commands(library)
-        .into_iter()
-        .filter(|(_, label, _)| label.to_lowercase().contains(&query.to_lowercase()))
-        .map(|(name, label, action)| (command_item(name, label.into()), action))
-        .unzip();
-    if !targets.is_empty() {
-        command = command.group(CommandGroup::new().label(t("palette.actions")).items(items));
-        actions.push(targets);
+    let page = workspace.read(cx).library_page();
+    let mut groups = Vec::new();
+    if let Some((count, offers)) = page.and_then(|page| page.read(cx).offers(cx)) {
+        let label = match count {
+            1 => t("palette.selected_one").to_owned(),
+            count => tr("palette.selected", &[("n", &number(count))]),
+        };
+        let offers =
+            offers.into_iter().map(|bulk| -> Offer { (bulk.icon(), bulk.text().to_owned(), Box::new(RunBulk(bulk))) });
+        groups.push((label, offers.collect()));
+    }
+    groups.push((t("palette.views").to_owned(), library.map_or_default(|library| views(library, cx))));
+    groups.push((t("palette.actions").to_owned(), commands(library, page.is_some())));
+    for (label, offers) in groups {
+        let (items, targets): (Vec<_>, Vec<_>) = offers
+            .into_iter()
+            .filter(|(_, label, _)| label.to_lowercase().contains(&query.to_lowercase()))
+            .map(|(name, label, action)| (command_item(name, label.into()), action))
+            .unzip();
+        if !targets.is_empty() {
+            command = command.group(CommandGroup::new().label(label).items(items));
+            actions.push(targets);
+        }
     }
 
     let nothing = SharedString::from(tr("palette.nothing", &[("q", &query)]));
@@ -113,7 +133,7 @@ fn title_items(query: &str, library: mm_domain::ids::LibraryId, cx: &App) -> (Ve
     if count > TITLES && in_library > 0 {
         let label = tr("palette.show_all", &[("n", &number(in_library)), ("q", &query)]);
         items.push(command_item("library", label.into()));
-        let show = Show { gap: None, text: query.to_owned() };
+        let show = Show { text: query.to_owned(), ..Show::default() };
         actions.push(Box::new(Go(Route::Library { id: library, show: Some(show) })));
     }
     for title in found {
@@ -157,19 +177,30 @@ fn row() -> gpui_kit::Div {
     div().flex().w_full().items_center().gap(px(12.)).h(px(ROW)).px(px(4.))
 }
 
-/// Icon, label and what it does.
-fn commands(library: Option<mm_domain::ids::LibraryId>) -> Vec<(&'static str, String, Box<dyn Action>)> {
-    let mut commands: Vec<(&'static str, String, Box<dyn Action>)> = Vec::new();
+fn views(library: mm_domain::ids::LibraryId, cx: &App) -> Vec<Offer> {
+    let views = SavedViews::of(library, cx).iter();
+    views.map(|view| -> Offer { ("bookmark", view.name.clone(), Box::new(Go(view.route(library)))) }).collect()
+}
+
+/// `on_page`: the library is on screen.
+fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool) -> Vec<Offer> {
+    let mut commands: Vec<Offer> = Vec::new();
     if let Some(id) = library {
-        let show = Show { gap: Some(Gap::Poster), text: String::new() };
+        let show = Show { gap: Some(Gap::Poster), ..Show::default() };
         commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
         commands.push(("refresh-cw", t("palette.scan").to_owned(), Box::new(ScanLibrary)));
+        commands.push(("star", t("palette.ratings").to_owned(), Box::new(UpdateRatings)));
         commands.push(("text-cursor-input", t("palette.rename").to_owned(), Box::new(ShowRename)));
         commands.push((
             "image",
             t("palette.posters").to_owned(),
             Box::new(Go(Route::Library { id, show: Some(show) })),
         ));
+    }
+    commands.push(("clapperboard", t("palette.duplicates").to_owned(), Box::new(ShowDuplicates)));
+    if on_page {
+        commands.push(("bookmark-plus", t("views.save").to_owned(), Box::new(SaveView)));
+        commands.push(("file-output", t("menu.export").to_owned(), Box::new(ExportList)));
     }
     commands.push(("plus", t("shell.add_library").to_owned(), Box::new(AddLibrary)));
     commands.push(("settings", t("shell.settings").to_owned(), Box::new(OpenSettings)));

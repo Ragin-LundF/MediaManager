@@ -33,7 +33,7 @@ fn run(core: &Core, library: LibraryId, job: &JobContext) -> Result<(), Stop> {
     if videos.is_empty() {
         return Ok(());
     }
-    let settings = core.store.settings()?;
+    let settings = core.settings()?;
     let ffprobe = Ffprobe::locate(settings.scan.ffprobe_path.as_deref())
         .map_err(|error| Stop::failed("ffprobe", error.code()))?;
     job.set_progress(0, u32::try_from(videos.len()).ok(), || name_of(&videos[0].1));

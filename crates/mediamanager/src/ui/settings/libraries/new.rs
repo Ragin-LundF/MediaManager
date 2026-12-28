@@ -96,6 +96,7 @@ impl NewLibrary {
             metadata_language: draft.language.to_owned(),
             set_info_folder: None,
             profile: None,
+            rename_profile: None,
         };
         let scan = self.scan;
         self.is_saving = true;

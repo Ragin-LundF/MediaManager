@@ -1,5 +1,6 @@
 //! Ends the app without losing anything: a job finishes the item it works on, and changes that wait are saved.
 
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,10 +37,36 @@ pub fn quit(cx: &mut App) {
             if !cx.background_spawn(async move { app.finish(LIMIT) }).await {
                 tracing::warn!("quitting although something is still in work");
             }
-            cx.update(|cx| cx.quit());
+            cx.update(|cx| {
+                if cx.global::<Backend>().is_restarting {
+                    start_again();
+                }
+                cx.quit();
+            });
         })
         .detach();
     });
+}
+
+/// Quits and starts the app again.
+///
+/// Not with the restart of GPUI: on macOS that opens the bundle, which then does not know the variables of this start and
+/// could take another data folder.
+pub fn restart(cx: &mut App) {
+    cx.global_mut::<Backend>().is_restarting = true;
+    quit(cx);
+}
+
+pub fn start_again() {
+    if cfg!(test) {
+        // This program would be all tests once more.
+        return;
+    }
+    // The new one waits until this one has ended.
+    let started = std::env::current_exe().and_then(|program| Command::new(program).spawn());
+    if let Err(error) = started {
+        tracing::error!(%error, "the app does not start again by itself");
+    }
 }
 
 /// For a quit that does not come from the app itself: the Dock, or the end of the session.

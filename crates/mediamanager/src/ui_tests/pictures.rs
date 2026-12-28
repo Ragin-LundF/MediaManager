@@ -13,10 +13,18 @@ use gpui_kit::platform::current_headless_renderer;
 use gpui_kit::{HeadlessAppContext, InputEvent as _, KeyUpEvent, px, size};
 use gpui_platform_apple::AppleTextSystem;
 
-use crate::app::actions::OpenPalette;
+use mm_domain::ids::ItemRef;
+
+use crate::app::actions::{ExportList, OpenPalette, SaveView};
 use crate::app::demo::link::Link;
+use crate::app::demo::movie::{duplicates, movie};
+use crate::app::demo::{MOVIES, SERIES};
+use crate::app::library_data::LibraryData;
+use crate::app::route::Route;
+use crate::app::title::Title;
 use crate::assets::Assets;
 use crate::ui::shell::window::open_main_window;
+use crate::ui::widgets::media::versions;
 
 #[test]
 #[ignore = "paints pictures; run by hand"]
@@ -49,6 +57,28 @@ fn paint(file: &Path, link: &Link) {
         workspace.update(cx, |workspace, cx| match link.overlay.as_deref() {
             Some("palette") => window.dispatch_action(Box::new(OpenPalette), cx),
             Some("activity") => workspace.set_activity_open(true, window, cx),
+            Some("export") => window.dispatch_action(Box::new(ExportList), cx),
+            Some("save") => window.dispatch_action(Box::new(SaveView), cx),
+            Some("confirm") => crate::ui::confirm::open_demo(window, cx),
+            Some("versions") => {
+                let mut ids = LibraryData::global(cx).shelf(MOVIES).unwrap().titles.iter().map(Title::item);
+                let movie = ids.find_map(|item| {
+                    let ItemRef::Movie(id) = item else { return None };
+                    movie(id, cx).filter(|movie| versions(&movie.files).len() > 1)
+                });
+                crate::ui::versions::edit(MOVIES, &movie.unwrap(), window, cx);
+            }
+            Some("order") => {
+                let Route::Show(show) = *workspace.route() else { panic!("no show") };
+                crate::ui::tv::open_order(SERIES, show, window, cx);
+            }
+            Some("numbers") => {
+                let Route::Show(show) = *workspace.route() else { panic!("no show") };
+                let episodes = crate::app::demo::tv::episodes(show, cx);
+                let items: Vec<_> = episodes.iter().take(5).map(|row| ItemRef::Episode(row.id)).collect();
+                crate::ui::tv::open_numbers(SERIES, &items, window, cx);
+            }
+            Some("merge") => crate::ui::versions::merge(MOVIES, duplicates(cx).swap_remove(2), window, cx),
             _ => {}
         });
     })

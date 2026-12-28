@@ -3,7 +3,9 @@
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::{AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, Styled as _, px};
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, Styled as _, Window, px,
+};
 use mm_domain::ids::EpisodeId;
 use mm_domain::rows::EpisodeRow;
 
@@ -13,6 +15,7 @@ use super::super::seasons::State;
 use crate::app::backend::{self, code_text, error_text};
 use crate::app::commands;
 use crate::app::i18n::{t, tr};
+use crate::ui::confirm::{Question, ask};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::toast_anywhere;
@@ -73,7 +76,7 @@ impl ShowPage {
                 let from = *from;
                 PopupMenuItem::new(name.clone())
                     .disabled(obstacle.is_some())
-                    .on_click(move |_, _, cx| assign(id, from, cx))
+                    .on_click(move |_, window, cx| assign(id, from, window, cx))
             };
             let menu = unnumbered.iter().fold(menu, |menu, file| menu.item(entry(file)));
             let menu = if unnumbered.is_empty() || of_season.is_empty() { menu } else { menu.separator() };
@@ -109,10 +112,13 @@ impl ShowPage {
     }
 }
 
-fn assign(hole: EpisodeId, from: EpisodeId, cx: &mut App) {
-    let assigned = backend::assign_episode(hole, from, cx);
+fn assign(hole: EpisodeId, from: EpisodeId, window: &Window, cx: &App) {
+    let question = Question::new(t("confirm.assign")).can_keep_files();
+    let assign = move |files, cx: &mut App| backend::assign_episode(hole, from, files, cx);
+    let assigned = ask(question, assign, window, cx);
     cx.spawn(async move |cx| {
-        let text = match assigned.await {
+        let Some(assigned) = assigned.await else { return };
+        let text = match assigned {
             Err(error) => error_text(&error),
             Ok(problems) => match problems.first() {
                 None => t("tv.assigned").to_owned(),

@@ -10,6 +10,7 @@ pub fn fold(name: &str) -> String {
 }
 
 /// Folds a path; `/` separates folders on every system.
+#[must_use]
 pub fn path_key(path: &Path) -> String {
     fold(&slashed(path))
 }

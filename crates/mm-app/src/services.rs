@@ -1,13 +1,17 @@
 //! The world outside of the app: metadata providers, images from the internet and the trash.
 
+use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use mm_domain::metadata::Provider;
 use mm_domain::settings::Settings;
-use mm_files::{DownloadedImage, Existing, FileError, ImageDownloader, ImageError, LibraryRoot};
-use mm_providers::{MovieProvider, MovieSetProvider, ProviderError, ShowProvider, Tmdb, TvMaze};
+use mm_files::{DownloadedImage, Existing, FileError, ImageDownloader, ImageError, LibraryRoot, SubtitleDownloader};
+use mm_providers::{
+    ArtworkProvider, FanartTv, MovieProvider, MovieSetProvider, Omdb, OpenSubtitles, ProviderError, RatingProvider,
+    ShowProvider, Tmdb, Trakt, TvMaze, Tvdb,
+};
 
 use crate::app::Core;
 use crate::settings::secret_name;
@@ -23,6 +27,34 @@ pub trait Services: Send + Sync {
 
     fn shows(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn ShowProvider>>;
 
+    /// Those that have nothing but images.
+    fn artwork(&self, _provider: &Provider, _key: Option<&str>) -> Option<Arc<dyn ArtworkProvider>> {
+        None
+    }
+
+    /// Those that have nothing but ratings.
+    fn ratings(&self, _provider: &Provider, _key: Option<&str>) -> Option<Arc<dyn RatingProvider>> {
+        None
+    }
+
+    /// # Errors
+    /// The text is no app key of Trakt.
+    fn trakt(&self, app: &str) -> Result<Trakt, ProviderError> {
+        Trakt::new(app)
+    }
+
+    /// `secrets` as for [`OpenSubtitles::new`].
+    ///
+    /// # Errors
+    /// There is no key.
+    fn subtitles(&self, secrets: &str) -> Result<OpenSubtitles, ProviderError> {
+        OpenSubtitles::new(secrets)
+    }
+
+    /// # Errors
+    /// The link is not allowed, the server fails, or the answer is no subtitle.
+    async fn download_subtitle(&self, url: &str) -> Result<Vec<u8>, ImageError>;
+
     /// # Errors
     /// The link is not allowed, the server fails, or the answer is no image.
     async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError>;
@@ -35,6 +67,14 @@ pub trait Services: Send + Sync {
         root.write(path, content, Existing::Trash)
     }
 
+    /// Like [`Self::write`], with a copy of `source`.
+    ///
+    /// # Errors
+    /// The same.
+    fn place(&self, root: &LibraryRoot, path: &Path, source: &Path) -> Result<(), FileError> {
+        root.write_from(path, &mut File::open(source)?, Existing::Trash)
+    }
+
     /// # Errors
     /// Nothing is there, or the volume has no trash. Nothing is deleted then.
     fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
@@ -42,45 +82,92 @@ pub trait Services: Send + Sync {
     }
 }
 
+/// A provider with the key it was made for.
+struct Keyed<T>(Provider, Mutex<Option<(String, T)>>);
+
+impl<T: Clone> Keyed<T> {
+    fn new(provider: Provider) -> Self {
+        Self(provider, Mutex::default())
+    }
+
+    fn get(&self, provider: &Provider, key: Option<&str>, create: fn(&str) -> Result<T, ProviderError>) -> Option<T> {
+        let key = key.filter(|_| *provider == self.0)?;
+        let mut current = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, known)) = current.as_ref().filter(|(known, _)| known == key) {
+            return Some(known.clone());
+        }
+        let new = create(key).ok()?;
+        *current = Some((key.to_owned(), new.clone()));
+        Some(new)
+    }
+}
+
 /// The real providers. Each lives as long as its key, because its clones share one rate limit.
 pub(crate) struct Online {
-    tmdb: Mutex<Option<(String, Tmdb)>>,
+    tmdb: Keyed<Tmdb>,
+    tvdb: Keyed<Tvdb>,
+    fanart: Keyed<FanartTv>,
+    omdb: Keyed<Omdb>,
     tvmaze: TvMaze,
     images: ImageDownloader,
+    /// The provider is only a name for its key.
+    opensubtitles: Keyed<OpenSubtitles>,
+    subtitles: SubtitleDownloader,
 }
 
 impl Online {
     pub fn new() -> Result<Self, ImageError> {
-        Ok(Self { tmdb: Mutex::default(), tvmaze: TvMaze::default(), images: ImageDownloader::new()? })
-    }
-
-    fn tmdb(&self, provider: &Provider, key: Option<&str>) -> Option<Tmdb> {
-        let key = key.filter(|_| *provider == Provider::Tmdb)?;
-        let mut current = self.tmdb.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, tmdb)) = current.as_ref().filter(|(known, _)| known == key) {
-            return Some(tmdb.clone());
-        }
-        let tmdb = Tmdb::new(key).ok()?;
-        *current = Some((key.to_owned(), tmdb.clone()));
-        Some(tmdb)
+        Ok(Self {
+            tmdb: Keyed::new(Provider::Tmdb),
+            tvdb: Keyed::new(Provider::Tvdb),
+            fanart: Keyed::new(Provider::FanartTv),
+            omdb: Keyed::new(Provider::Omdb),
+            tvmaze: TvMaze::default(),
+            images: ImageDownloader::new()?,
+            opensubtitles: Keyed::new(Provider::Other(String::new())),
+            subtitles: SubtitleDownloader::new()?,
+        })
     }
 }
 
 #[async_trait]
 impl Services for Online {
     fn movies(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn MovieProvider>> {
-        self.tmdb(provider, key).map(|tmdb| Arc::new(tmdb) as _)
+        if let Some(tvdb) = self.tvdb.get(provider, key, Tvdb::new) {
+            return Some(Arc::new(tvdb));
+        }
+        self.tmdb.get(provider, key, Tmdb::new).map(|tmdb| Arc::new(tmdb) as _)
     }
 
     fn movie_sets(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn MovieSetProvider>> {
-        self.tmdb(provider, key).map(|tmdb| Arc::new(tmdb) as _)
+        self.tmdb.get(provider, key, Tmdb::new).map(|tmdb| Arc::new(tmdb) as _)
     }
 
     fn shows(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn ShowProvider>> {
         if *provider == Provider::Tvmaze {
             return Some(Arc::new(self.tvmaze.clone()));
         }
-        self.tmdb(provider, key).map(|tmdb| Arc::new(tmdb) as _)
+        if let Some(tvdb) = self.tvdb.get(provider, key, Tvdb::new) {
+            return Some(Arc::new(tvdb));
+        }
+        self.tmdb.get(provider, key, Tmdb::new).map(|tmdb| Arc::new(tmdb) as _)
+    }
+
+    fn artwork(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn ArtworkProvider>> {
+        self.fanart.get(provider, key, FanartTv::new).map(|fanart| Arc::new(fanart) as _)
+    }
+
+    fn ratings(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn RatingProvider>> {
+        self.omdb.get(provider, key, Omdb::new).map(|omdb| Arc::new(omdb) as _)
+    }
+
+    fn subtitles(&self, secrets: &str) -> Result<OpenSubtitles, ProviderError> {
+        let known = self.opensubtitles.get(&self.opensubtitles.0, Some(secrets), OpenSubtitles::new);
+        known.ok_or(ProviderError::RejectedKey)
+    }
+
+    async fn download_subtitle(&self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.subtitles.download(url).await
     }
 
     async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
@@ -88,42 +175,27 @@ impl Services for Online {
     }
 }
 
-/// Which providers to ask, the preferred one first. Those without a key and those that do not exist yet are left out.
 impl Core {
+    /// The main source of movies.
     pub fn movie_provider(&self, settings: &Settings) -> Result<Arc<dyn MovieProvider>, ProviderError> {
         let find = |provider: &Provider| self.services.movies(provider, self.key_of(provider).as_deref());
         settings.scrape.movie_providers.iter().find_map(find).ok_or(ProviderError::MissingKey)
     }
 
+    /// The main source of shows.
     pub fn show_provider(&self, settings: &Settings) -> Result<Arc<dyn ShowProvider>, ProviderError> {
         let find = |provider: &Provider| self.services.shows(provider, self.key_of(provider).as_deref());
         settings.scrape.tv_providers.iter().find_map(find).ok_or(ProviderError::MissingKey)
     }
 
-    pub fn set_provider(&self, settings: &Settings) -> Result<Arc<dyn MovieSetProvider>, ProviderError> {
-        let find = |provider: &Provider| self.services.movie_sets(provider, self.key_of(provider).as_deref());
-        settings.scrape.movie_providers.iter().find_map(find).ok_or(ProviderError::MissingKey)
-    }
-
-    pub fn movie_artwork_providers(&self, settings: &Settings) -> Vec<Arc<dyn MovieProvider>> {
-        let find = |provider: &Provider| self.services.movies(provider, self.key_of(provider).as_deref());
-        settings.scrape.artwork_providers.iter().filter_map(find).collect()
-    }
-
-    /// The metadata providers help out, so that there are images without any key.
-    pub fn show_artwork_providers(&self, settings: &Settings) -> Vec<Arc<dyn ShowProvider>> {
-        let scrape = &settings.scrape;
-        let mut names: Vec<&Provider> = Vec::new();
-        for name in scrape.artwork_providers.iter().chain(&scrape.tv_providers) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names.into_iter().filter_map(|name| self.services.shows(name, self.key_of(name).as_deref())).collect()
+    /// Only TMDB has sets, also when the movies come from elsewhere.
+    pub fn set_provider(&self) -> Result<Arc<dyn MovieSetProvider>, ProviderError> {
+        let key = self.key_of(&Provider::Tmdb);
+        self.services.movie_sets(&Provider::Tmdb, key.as_deref()).ok_or(ProviderError::MissingKey)
     }
 
     /// The cause of a failure is in the log already.
-    fn key_of(&self, provider: &Provider) -> Option<String> {
+    pub fn key_of(&self, provider: &Provider) -> Option<String> {
         // Asking the keychain can bring up a dialog of the system.
         if *provider == Provider::Tvmaze { None } else { self.secrets.get(&secret_name(provider)).unwrap_or(None) }
     }

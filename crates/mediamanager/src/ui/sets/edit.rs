@@ -14,7 +14,7 @@ use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::app::title::Title;
-use crate::ui::edit::{Saved, Setup, edit_page};
+use crate::ui::edit::{Setup, edit_page, save_item};
 use crate::ui::shell::Page;
 use crate::ui::widgets::form::{Field, FieldId, Group, Kind, Value};
 use crate::ui::widgets::shelf::poster_or_sleeve;
@@ -70,14 +70,12 @@ fn setup(library: LibraryId, set: MovieSet) -> Setup {
         changed: "form.changed",
         saved: "form.saved",
         count: 1,
-        save: Rc::new(move |changes, locked, _, cx| {
+        save: Rc::new(move |changes, locked, window, cx| {
             let after = apply(&set, changes, locked)?;
-            let saving = backend::save_movie_set(set.clone(), after, cx);
-            Ok(cx.spawn(async move |_| {
-                let saved = saving.await?;
-                let next = is_new.then_some(Route::Set(library, saved.item.id));
-                Ok(Saved { problems: saved.problems, next })
-            }))
+            let (before, name) = (set.clone(), after.name.clone());
+            let save = move |files, cx: &mut App| backend::save_movie_set(before.clone(), after.clone(), files, cx);
+            let next = move |set: &MovieSet| is_new.then_some(Route::Set(library, set.id));
+            Ok(save_item(&name, save, next, window, cx))
         }),
     }
 }

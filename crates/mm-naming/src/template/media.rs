@@ -81,7 +81,8 @@ fn audio_codec(audio: &AudioStream) -> String {
 fn subtitle_languages(info: Option<&MediaInfo>, files: &[MediaFile]) -> Vec<String> {
     let streams = info.into_iter().flat_map(|info| &info.subtitles).filter_map(|stream| stream.language.clone());
     let files = files.iter().filter(|file| !file.missing).filter_map(|file| match &file.role {
-        FileRole::Subtitle(tags) => tags.language.clone(),
+        // Without a region, as those inside the video.
+        FileRole::Subtitle(tags) => tags.language.as_ref().and_then(|code| code.split('-').next()).map(str::to_owned),
         _ => None,
     });
     streams.chain(files).collect()
@@ -97,6 +98,7 @@ fn list(entries: impl IntoIterator<Item = String>) -> Value {
     Value::List(unique)
 }
 
+#[must_use]
 pub fn resolution_name(resolution: Resolution) -> &'static str {
     match resolution {
         Resolution::Sd => "480p",

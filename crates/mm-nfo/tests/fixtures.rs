@@ -135,9 +135,9 @@ fn a_rewrite_of_every_fixture_is_stable_and_keeps_the_data() {
 
     let old = fixture("episode/kodi17.0.nfo");
     let nfo = episodes::read(&old, utc).unwrap().nfo;
-    let first = episodes::write(&nfo, Some(&old), &options).unwrap();
+    let first = episodes::write(&nfo, &[], Some(&old), &options).unwrap();
     let read = episodes::read(first.as_bytes(), utc).unwrap().nfo;
-    assert_eq!(episodes::write(&read, Some(first.as_bytes()), &options).unwrap(), first);
+    assert_eq!(episodes::write(&read, &[], Some(first.as_bytes()), &options).unwrap(), first);
     assert_eq!(read, nfo);
 
     let old = fixture("season/emby.nfo");

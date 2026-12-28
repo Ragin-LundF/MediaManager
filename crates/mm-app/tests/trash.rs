@@ -4,12 +4,13 @@
 mod common;
 
 use common::{Fixture, movies_in};
+use mm_app::Files;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::jobs::ErrorCode;
 
 fn trash(fixture: &Fixture, library: LibraryId, titles: &[&str]) -> Vec<(String, ErrorCode)> {
     let items = titles.iter().map(|title| ItemRef::Movie(fixture.movie(library, title).id)).collect();
-    fixture.finish(fixture.app.start_trash(library, items))
+    fixture.finish(fixture.app.start_trash(library, items, Files::Write))
 }
 
 #[test]
@@ -53,4 +54,22 @@ fn what_the_library_does_not_know_stays_and_is_reported() {
     assert_eq!(fixture.world.trash(), ["Heat.mkv", "poster.jpg"]);
     assert_eq!(fixture.files("Movies/Heat (1995)"), [".DS_Store", "more/Another film.mkv"]);
     assert_eq!(fixture.titles(library), Vec::<String>::new());
+}
+
+#[test]
+fn a_merged_movie_goes_with_every_folder_that_is_its_own() {
+    let (fixture, library) = movies_in(&[
+        ("Mixed/Heat (1995).mkv", "a"),
+        ("Mixed/Up (2009).mkv", "bb"),
+        ("Second/Second.mkv", "ccc"),
+        ("Second/Subs/English.srt", "text"),
+        ("Many/Third (2001).mkv", "dddd"),
+        ("Many/Fourth (2002).mkv", "eeeee"),
+    ]);
+    let id = |title: &str| fixture.movie(library, title).id;
+    let job = fixture.app.start_merge(library, id("Heat"), vec![id("Second"), id("Third")]);
+    assert_eq!(fixture.finish(job), []);
+    assert_eq!(trash(&fixture, library, &["Heat"]), []);
+    assert_eq!(fixture.world.trash(), ["Heat (1995).mkv", "Second", "Third (2001).mkv"]);
+    assert_eq!(fixture.files("Movies"), ["Many/Fourth (2002).mkv", "Mixed/Up (2009).mkv"]);
 }

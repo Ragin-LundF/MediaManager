@@ -5,7 +5,7 @@ use mm_app::names::{
     Image, MoviePlace, episode_artwork, movie_artwork, season_artwork, set_artwork as set_names, show_artwork,
     video_bases,
 };
-use mm_app::{Error, ImageChoice, Result, ShowDetail};
+use mm_app::{Error, Files, ImageChoice, Result, ShowDetail};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::files::MediaFile;
 use mm_domain::ids::{ItemRef, LibraryId};
@@ -19,7 +19,7 @@ use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
 
 /// In the order they are offered.
-const KINDS: [ArtworkKind; 11] = [
+const KINDS: [ArtworkKind; 12] = [
     ArtworkKind::Poster,
     ArtworkKind::Fanart,
     ArtworkKind::Clearlogo,
@@ -31,6 +31,7 @@ const KINDS: [ArtworkKind; 11] = [
     ArtworkKind::Squareart,
     ArtworkKind::Characterart,
     ArtworkKind::Keyart,
+    ArtworkKind::Extrafanart,
 ];
 
 /// The item whose images are chosen.
@@ -58,16 +59,16 @@ pub fn artwork_candidates(item: ItemRef, cx: &App) -> Task<Result<Vec<ArtworkCan
 }
 
 /// The work goes on when the task is dropped. The demo keeps nothing.
-pub fn set_artwork(item: ItemRef, kind: ArtworkKind, image: ImageChoice, cx: &App) -> Task<Result<()>> {
+pub fn set_artwork(item: ItemRef, kind: ArtworkKind, image: ImageChoice, files: Files, cx: &App) -> Task<Result<()>> {
     let Some(app) = Backend::app(cx) else { return Task::ready(Err(Error::Internal)) };
-    let saved = app.set_artwork(item, kind, image);
+    let saved = app.set_artwork(item, kind, image, files);
     cx.background_spawn(saved)
 }
 
 /// Moves the image to the trash.
-pub fn remove_artwork(item: ItemRef, kind: ArtworkKind, cx: &App) -> Task<Result<()>> {
+pub fn remove_artwork(item: ItemRef, kind: ArtworkKind, files: Files, cx: &App) -> Task<Result<()>> {
     let Some(app) = Backend::app(cx) else { return Task::ready(Err(Error::Internal)) };
-    let removed = app.remove_artwork(item, kind);
+    let removed = app.remove_artwork(item, kind, files);
     cx.background_spawn(removed)
 }
 
@@ -146,7 +147,7 @@ async fn find(item: ItemRef, cx: &mut AsyncApp) -> Result<Option<Found>> {
             let Some(detail) = cx.update(|cx| show(episode.show_id, cx)).await? else { return Ok(None) };
             let number = episode
                 .numbers
-                .aired
+                .in_order(detail.show.order)
                 .map_or_else(String::new, |EpisodeNumber { season, episode }| format!(" S{season:02}E{episode:02}"));
             let base = video_bases(&episode.files).into_iter().next().unwrap_or_default();
             let name = format!("{}{number}", detail.show.metadata.title);

@@ -91,9 +91,15 @@ impl Undone<'_> {
                 return (!is_there).then_some(if is_new { Ok(target) } else { Err(()) });
             }
         }
+        let has_video =
+            |folder: &Path| self.now.iter().any(|now| now.role == FileRole::Video && folder_of(&now.path) == folder);
         let is_left = |way: &&Way| {
             let (from, to) = (folder_of(way.from), folder_of(way.to));
-            from != to && file.path.starts_with(from) && !(to.starts_with(from) && file.path.starts_with(to))
+            // It belongs to another version that is still there.
+            from != to
+                && !has_video(from)
+                && file.path.starts_with(from)
+                && !(to.starts_with(from) && file.path.starts_with(to))
         };
         let way = ways.iter().find(is_left)?;
         let folder = folder_of(way.to);

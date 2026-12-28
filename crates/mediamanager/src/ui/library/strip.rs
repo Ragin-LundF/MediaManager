@@ -83,6 +83,7 @@ impl LibraryView {
                     .children(labels),
             )
             .child(filter)
+            .child(self.views_menu(cx))
             .child(div().flex_1())
             .child(self.sort_menu(wide, cx))
             .when(wide && layout == Layout::Posters, |strip| {
@@ -151,6 +152,6 @@ fn layout_choice(library: LibraryId, current: Layout, cx: &gpui_kit::App) -> imp
     segments("layout", t("library.view"), choices, cx)
 }
 
-fn sort_text(field: Field) -> &'static str {
+pub(super) fn sort_text(field: Field) -> &'static str {
     if field == Field::Added { t("sort.added") } else { field_text(field) }
 }

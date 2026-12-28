@@ -3,6 +3,7 @@
 //! What the user edited, locked or scraped stays: an existing item only gets its files and, when an NFO changed outside
 //! the app, the fields of that NFO that are not locked.
 
+mod assigned;
 mod files;
 mod index;
 mod movies;
@@ -23,8 +24,10 @@ use crate::app::{Core, now};
 use crate::jobs::{JobContext, Stop};
 use crate::retry::Task;
 use crate::{App, AppEvent, Reply, probe};
+pub(crate) use assigned::add_bases;
 use index::FileIndex;
-pub(crate) use nfo::{offset_at, read_bytes};
+pub(crate) use movies::read_new;
+pub(crate) use nfo::{merge_user, offset_at, read_bytes};
 
 impl App {
     /// Compares a library with its folders and stores the difference. Then a probe job follows when there are new videos.
@@ -128,7 +131,8 @@ fn scan(
     if total > 0 {
         job.set_progress(0, u32::try_from(total).ok(), String::new);
     }
-    movies::import(&import, &found.movies)?;
+    let groups = assigned::regroup(found.movies, &core.store.movies_by_hand(library.id)?, &import.index);
+    movies::import(&import, &groups)?;
     shows::import(&import, found.shows)?;
 
     // Last, so that a scan that was cut off finds the same differences again.

@@ -4,14 +4,14 @@ use mm_domain::jobs::ErrorCode;
 
 use crate::error::io_code;
 
-/// Why an image cannot be used.
+/// Why an image, or a subtitle from the internet, cannot be used.
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
-    #[error("not a JPEG, PNG or WebP image, or a broken one")]
+    #[error("not a JPEG, PNG or WebP image, no subtitle, or a broken one")]
     Unreadable,
-    #[error("the image has too many bytes or pixels")]
+    #[error("too many bytes or pixels")]
     TooLarge,
-    #[error("only http and https links are allowed")]
+    #[error("this kind of link is not allowed")]
     InvalidUrl,
     /// It would let a link in a foreign NFO file reach devices in the home network.
     #[error("the link leads to a private address")]

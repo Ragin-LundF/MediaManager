@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mm_domain::ids::RootId;
-use mm_domain::rename::JournaledOperation;
+use mm_domain::rename::{JournaledOperation, RenameOperation};
 
 use super::paths::UnsafePaths;
 use super::undo::{Step, TakeBack};
@@ -60,8 +60,17 @@ fn run_item(
     observer: &mut dyn RenameObserver,
 ) -> (ItemState, Vec<PathFailure>) {
     let mut done = Vec::new();
-    let Err(failure) = item.iter().try_for_each(|operation| run_operation(operation, root, observer, &mut done)) else {
-        return (ItemState::Done, Vec::new());
+    let mut not_trashed = Vec::new();
+    let result = item.iter().try_for_each(|operation| {
+        if let RenameOperation::Trash { path, .. } = &operation.operation {
+            // The names are right without it, so this does not take them back. Nothing brings the file back either.
+            not_trashed.extend(observer.trash(root, operation).err().map(|error| PathFailure::new(path, error)));
+            return Ok(());
+        }
+        run_operation(operation, root, observer, &mut done)
+    });
+    let Err(failure) = result else {
+        return (ItemState::Done, not_trashed);
     };
     tracing::warn!(error = %failure.error, "rename of an item failed, taking it back");
     let mut failures = vec![failure];

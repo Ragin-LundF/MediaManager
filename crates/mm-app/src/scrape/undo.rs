@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mm_domain::ids::{EpisodeId, ItemRef};
 use mm_domain::jobs::ItemError;
@@ -13,12 +13,13 @@ use crate::items::{self, Scope};
 use crate::nfo::{NfoMode, save_movie};
 use crate::series::Series;
 use crate::sets::Sets;
-use crate::{App, AppEvent, Error, Reply, Result};
+use crate::{App, AppEvent, Error, Files, Reply, Result};
 
 /// Movies and shows before and after the user picked a match. Gone after a restart.
 #[derive(Default)]
 pub(crate) struct Matches(Mutex<HashMap<ItemRef, Picked>>);
 
+#[derive(Clone)]
 struct Picked {
     before: Title,
     after: Title,
@@ -36,8 +37,13 @@ impl Matches {
         Ok(())
     }
 
-    fn take(&self, item: ItemRef) -> Option<Picked> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&item)
+    fn of(&self, item: ItemRef) -> Option<Picked> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&item).cloned()
+    }
+
+    /// The last match cannot be undone any more.
+    pub fn forget(&self, item: ItemRef) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&item);
     }
 }
 
@@ -47,10 +53,11 @@ impl App {
     /// what went wrong with files.
     ///
     /// Fails with [`Error::NotFound`] when there is nothing to take back.
-    pub fn undo_match(&self, item: ItemRef) -> Reply<Vec<ItemError>> {
-        self.run(move |core| {
-            let Picked { before, after, needed_review } = core.matches.take(item).ok_or(Error::NotFound)?;
-            let _changes = core.change_items();
+    pub fn undo_match(&self, item: ItemRef, files: Files) -> Reply<Vec<ItemError>> {
+        // A rehearsal has no matches of its own.
+        let matches = Arc::clone(&self.core.matches);
+        self.change(files, item, move |core| {
+            let Picked { before, after, needed_review } = matches.of(item).ok_or(Error::NotFound)?;
             let library = before.library();
             let problems = match (before, after) {
                 (Title::Movie(before), Title::Movie(after)) => {
@@ -63,6 +70,9 @@ impl App {
                 _ => return Err(Error::Internal),
             };
             identify::set_review(core, item, needed_review)?;
+            if !core.is_rehearsal() {
+                matches.forget(item);
+            }
             core.events.send(AppEvent::ItemsChanged(library));
             Ok(problems)
         })
@@ -72,6 +82,9 @@ impl App {
 fn restore(core: &Core, old: Series, after: &Series) -> Result<Vec<ItemError>> {
     let now = Series::load(&core.store, old.show.id)?.ok_or(Error::NotFound)?;
     let mut series = now.clone();
+    if (series.show.order, &series.show.alternative) == (after.show.order, &after.show.alternative) {
+        (series.show.order, series.show.alternative) = (old.show.order, old.show.alternative.clone());
+    }
     series.show.metadata.put_back(old.show.metadata, &after.show.metadata);
     for season in &mut series.seasons {
         let before = old.seasons.iter().find(|old| old.id == season.id).map(|old| old.metadata.clone());

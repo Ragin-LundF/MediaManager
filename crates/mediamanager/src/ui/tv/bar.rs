@@ -72,6 +72,14 @@ impl ShowPage {
             .key("esc")
             .on_click(|_, window, cx| window.dispatch_action(Back.boxed_clone(), cx));
         let mut buttons = vec![clear.into_any_element()];
+        // An icon alone: there is no room for one more word.
+        let renumbered = target.clone();
+        buttons.push(
+            PushButton::icon(Act::Numbers.icon(), Act::Numbers.icon(), Act::Numbers.text())
+                .hint(Act::Numbers.obstacle(&target, cx))
+                .on_click(move |_, window, cx| Act::Numbers.run(&renumbered, window, cx))
+                .into_any_element(),
+        );
         let edits = (target.items.len() == 1).then_some(Act::Edit);
         buttons.extend(edits.into_iter().chain(BUTTONS).map(|act| {
             let target = target.clone();

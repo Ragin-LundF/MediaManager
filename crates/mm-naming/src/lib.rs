@@ -12,4 +12,5 @@ pub mod names;
 pub mod plan;
 pub mod template;
 
+pub use paths::path_key;
 pub use sanitize::sanitize;

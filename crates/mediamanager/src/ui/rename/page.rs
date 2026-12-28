@@ -11,9 +11,9 @@ use gpui_kit::{
     Window, div,
 };
 use mm_domain::ids::{ItemRef, JobId, LibraryId, Timestamp};
-use mm_domain::jobs::{ItemError, JobState};
+use mm_domain::jobs::{ErrorCode, ItemError, JobState};
 use mm_domain::profile::RenameTemplates;
-use mm_domain::rename::{RenamePlan, RenameRun};
+use mm_domain::rename::{RenameOperation, RenamePlan, RenameRun};
 
 use super::list::{self, Row};
 use super::model::{self, TitleChange};
@@ -26,6 +26,7 @@ use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
 use crate::app::title::Title;
+use crate::ui::confirm::{Question, ask_plainly};
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::{counter, crumb_with, empty};
 
@@ -77,11 +78,13 @@ impl Preview {
         titles.filter(|(index, title)| !title.conflicts.is_empty() && !self.left_out.contains(index)).count()
     }
 
-    /// Titles and files that the button renames.
-    pub fn counts(&self) -> (usize, usize) {
+    /// Titles and files that the button renames, and files it moves to the Trash.
+    pub fn counts(&self) -> (usize, usize, usize) {
         let kept = self.titles.iter().enumerate();
         let kept = kept.filter(|(index, title)| !self.left_out.contains(index) && title.can_run(&self.plan));
-        kept.fold((0, 0), |(titles, files), (_, title)| (titles + 1, files + title.file_count()))
+        kept.fold((0, 0, 0), |(titles, files, trash), (_, title)| {
+            (titles + 1, files + title.file_count(), trash + title.trash.len())
+        })
     }
 }
 
@@ -108,17 +111,13 @@ impl RenamePage {
                 if !page.asked {
                     page.load(cx);
                 }
+                page.follow_templates(cx);
                 page.follow_scan(cx);
                 page.follow_job(cx);
                 cx.notify();
             }),
             cx.observe_global::<SettingsModel>(|page, cx| {
-                if page.templates != templates(page.library, cx) {
-                    page.templates = templates(page.library, cx);
-                    if matches!(page.phase, Phase::Preview(_)) {
-                        page.load(cx);
-                    }
-                }
+                page.follow_templates(cx);
                 cx.notify();
             }),
         ];
@@ -136,6 +135,17 @@ impl RenamePage {
         };
         page.load(cx);
         page
+    }
+
+    /// The settings changed, or the library chose another profile.
+    fn follow_templates(&mut self, cx: &mut Context<Self>) {
+        let templates = templates(self.library, cx);
+        if self.templates != templates {
+            self.templates = templates;
+            if matches!(self.phase, Phase::Preview(_)) {
+                self.load(cx);
+            }
+        }
     }
 
     /// Asks for a fresh preview, once the titles of the library are there.
@@ -184,15 +194,43 @@ impl RenamePage {
         }
     }
 
-    fn apply(&mut self, cx: &mut Context<Self>) {
-        let Phase::Preview(preview) = &self.phase else { return };
-        if commands::no_changes(self.library, cx).is_some() {
-            return;
-        }
+    /// What the preview on screen would do. `None` when there is nothing to do or nothing can be done.
+    fn plan(&self, cx: &App) -> Option<RenamePlan> {
+        let Phase::Preview(preview) = &self.phase else { return None };
         let plan = model::wanted(&preview.plan, &preview.titles, &preview.left_out);
-        if plan.items.is_empty() {
+        (!plan.items.is_empty() && commands::no_changes(self.library, cx).is_none()).then_some(plan)
+    }
+
+    /// The page shows every name, so the question only counts them.
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plan) = self.plan(cx) else { return };
+        let all = plan.items.iter().flat_map(|item| &item.operations);
+        let trash = all.clone().filter(|operation| matches!(operation, RenameOperation::Trash { .. })).count();
+        let text = tr("confirm.rename_text", &[("n", &number(all.count() - trash))]);
+        let mut question =
+            Question::about_titles("confirm.rename_one", "confirm.rename", plan.items.len()).button(t("bulk.rename"));
+        question = if trash > 0 {
+            // No undo gets these back, so this is asked in any case.
+            let note = tr("rename.trash_note", &[("n", &number(trash))]);
+            question.about(format!("{text} {note}")).always().dangerous()
+        } else {
+            question.about(text)
+        };
+        let answer = ask_plainly(question, window, cx);
+        cx.spawn(async move |page, cx| {
+            if answer.await.is_some() {
+                let _ = page.update(cx, |page, cx| page.start(plan, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn start(&mut self, plan: RenamePlan, cx: &mut Context<Self>) {
+        // A new preview came meanwhile: that one was not agreed to.
+        if self.plan(cx).as_ref() != Some(&plan) {
             return;
         }
+        let Phase::Preview(preview) = &self.phase else { return };
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         let started = Timestamp(i64::try_from(now.as_secs()).unwrap_or_default());
         let items = plan.items.len();
@@ -227,7 +265,8 @@ impl RenamePage {
         }
         let errors = Backend::app(cx).map_or_default(|app| app.job_errors(job));
         let done = ended.map_or(0, |known| known.progress.done as usize);
-        let renamed = done.min(items).saturating_sub(errors.len());
+        let failed = errors.iter().filter(|error| error.code != ErrorCode::NotTrashed).count();
+        let renamed = done.min(items).saturating_sub(failed);
         self.phase = Phase::Done(Outcome { state, renamed, errors, run: None });
         let runs = backend::rename::runs(cx);
         self.loading = cx.spawn(async move |page, cx| {
@@ -242,9 +281,9 @@ impl RenamePage {
     }
 
     fn footer(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
-        let (titles, files) = preview.counts();
+        let (titles, files, trash) = preview.counts();
         let conflicts = preview.conflicts();
-        let sentence = if conflicts > 0 {
+        let mut sentence = if conflicts > 0 {
             let key = if conflicts == 1 { "rename.conflict" } else { "rename.conflicts" };
             tr(key, &[("n", &number(conflicts)), ("files", &number(files))])
         } else if titles == 0 {
@@ -252,18 +291,25 @@ impl RenamePage {
         } else {
             tr("rename.summary", &[("files", &number(files)), ("titles", &number(titles))])
         };
+        if trash > 0 {
+            sentence = format!("{sentence} {}", tr("rename.trash_note", &[("n", &number(trash))]));
+        }
         let cancel = PushButton::new("rename-cancel", t("common.cancel"))
             .quiet()
             .key("esc")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Back), cx));
-        let label = tr(if files == 1 { "rename.apply_one" } else { "rename.apply" }, &[("n", &number(files))]);
+        let label = match (files, trash) {
+            (0, 1..) => tr("rename.trash_only", &[("n", &number(trash))]),
+            (1, _) => tr("rename.apply_one", &[("n", &number(files))]),
+            _ => tr("rename.apply", &[("n", &number(files))]),
+        };
         let apply = PushButton::new("apply-rename", label)
             .primary()
             .large()
             .key("⌘⏎")
             .disabled(titles == 0)
             .hint(commands::no_changes(self.library, cx))
-            .on_click(cx.listener(|page, _, _, cx| page.apply(cx)));
+            .on_click(cx.listener(|page, _, window, cx| page.apply(window, cx)));
         counter(&sentence, vec![cancel.into_any_element(), apply.into_any_element()], cx).into_any_element()
     }
 }
@@ -271,8 +317,7 @@ impl RenamePage {
 fn templates(library: LibraryId, cx: &App) -> RenameTemplates {
     let settings = &cx.global::<SettingsModel>().0;
     let library = LibraryData::global(cx).library(library);
-    let profile = library.map_or(&settings.default_profile, |known| known.effective_profile(&settings.default_profile));
-    profile.templates.clone()
+    library.map_or(&settings.default_profile.templates, |known| known.rename_templates(settings)).clone()
 }
 
 impl Focusable for RenamePage {
@@ -314,9 +359,9 @@ impl Render for RenamePage {
             .flex_col()
             // Enter must not rename by accident; it takes the key with Cmd.
             .on_action(|_: &Primary, _, _| {})
-            .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.platform && event.keystroke.key == "enter" && !event.is_held {
-                    page.apply(cx);
+                    page.apply(window, cx);
                 }
             }))
             .child(crumb_with(name, vec![tabs(false, cx).into_any_element()]))

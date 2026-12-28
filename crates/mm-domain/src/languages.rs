@@ -220,6 +220,32 @@ pub fn to_three_letters(language: &str) -> String {
     known.map_or(language, |(long, _)| long).to_owned()
 }
 
+/// Languages whose subtitles differ so much between regions that the region belongs to the code.
+pub const REGIONAL: [&str; 4] = ["pt-BR", "pt-PT", "zh-CN", "zh-TW"];
+
+/// The code of a subtitle: two letters, with the region for those of [`REGIONAL`]. `pt_br` becomes `pt-BR`, "de-AT"
+/// becomes "de".
+#[must_use]
+pub fn to_subtitle_language(language: &str) -> String {
+    let code = language.to_lowercase().replace('_', "-");
+    // The two ways to write Chinese.
+    let code = match code.as_str() {
+        "zh-hans" => "zh-cn",
+        "zh-hant" => "zh-tw",
+        code => code,
+    };
+    if let Some(regional) = REGIONAL.iter().find(|known| known.eq_ignore_ascii_case(code)) {
+        return (*regional).to_owned();
+    }
+    to_two_letters(code.split('-').next().unwrap_or_default())
+}
+
+/// Whether a subtitle in `language` is what somebody wants who asks for `wanted`. Without a region, any one does.
+#[must_use]
+pub fn is_wanted_language(wanted: &str, language: &str) -> bool {
+    language == wanted || language.split_once('-').is_some_and(|(primary, _)| primary == wanted)
+}
+
 /// "deu" and "ger" become "de". Unknown languages stay as they are.
 #[must_use]
 pub fn to_two_letters(language: &str) -> String {

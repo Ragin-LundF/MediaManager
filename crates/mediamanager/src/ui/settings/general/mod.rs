@@ -1,6 +1,7 @@
 //! Appearance, shortcuts and system: what concerns the whole app.
 
 mod appearance;
+mod backup;
 mod gallery;
 mod shortcuts;
 mod system;
@@ -10,3 +11,4 @@ pub use appearance::{AppearancePane, language_choice, mode_choice};
 pub use gallery::theme_gallery;
 pub use shortcuts::{SHORTCUTS, ShortcutsPane};
 pub use system::SystemPane;
+pub use word_list::chip;

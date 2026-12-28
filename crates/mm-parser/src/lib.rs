@@ -25,3 +25,4 @@ pub use episodes::{parse_episode, season_folder};
 pub use movies::parse_movie;
 pub use roles::classify;
 pub use stacks::{Stack, find_stacks};
+pub use subtitles::is_subtitle_tags;

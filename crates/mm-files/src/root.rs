@@ -24,6 +24,11 @@ impl LibraryRoot {
         if path.is_dir() { Ok(Self { path }) } else { Err(FileError::NotFound) }
     }
 
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The real place of a file or folder, which need not exist; its folder must. The last part of the path is not
     /// followed when it is a link.
     ///

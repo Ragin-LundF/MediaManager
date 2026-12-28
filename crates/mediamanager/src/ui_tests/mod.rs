@@ -2,14 +2,20 @@
 
 mod artwork;
 mod backend;
+mod backup;
+mod confirm;
+mod connections;
+mod extras;
+mod failure;
 mod firstrun;
 mod harness;
 mod jobs;
 mod library;
+mod lists;
 mod movie;
 #[cfg(target_os = "macos")]
 mod pictures;
-mod providers;
+pub mod providers;
 mod rename;
 mod scrape;
 #[cfg(target_os = "macos")]
@@ -19,4 +25,8 @@ mod settings;
 #[cfg(target_os = "macos")]
 mod settings_pictures;
 mod shell;
+#[path = "../../../mm-providers/src/test_server.rs"]
+mod test_server;
 mod tv;
+mod user_commands;
+mod versions;

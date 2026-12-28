@@ -5,6 +5,7 @@ mod titles;
 use mm_domain::scraped::{MatchReason, SearchResult};
 
 use crate::provider::SearchQuery;
+pub use titles::similarity;
 
 /// Below the same title in the search language, so that one wins.
 const ALTERNATIVE_TITLE_PENALTY: f32 = 0.02;

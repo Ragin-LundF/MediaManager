@@ -9,13 +9,13 @@ use mm_domain::locks::LockedFields;
 use mm_domain::movies::{Movie, MovieSet, SetReference};
 use mm_store::Store;
 
-pub(crate) use files::{SetFolder, write_files};
+pub(crate) use files::{SetFolder, gather, write_files};
 
 use crate::app::Core;
 use crate::edit::{Saved, lock, take_changes};
 use crate::items::Scope;
 use crate::nfo::{NfoMode, save_movie};
-use crate::{App, AppEvent, Error, Reply};
+use crate::{App, AppEvent, Error, Files, Reply};
 
 impl App {
     /// Creates a set when the id of `before` is [`MovieSetId::NEW`], or stores what differs from what the page showed, like
@@ -23,14 +23,13 @@ impl App {
     /// get their NFO written again.
     ///
     /// Fails with [`Error::NoTitle`] without a name.
-    pub fn save_movie_set(&self, before: MovieSet, after: MovieSet) -> Reply<Saved<MovieSet>> {
-        self.run(move |core| {
+    pub fn save_movie_set(&self, before: MovieSet, after: MovieSet, files: Files) -> Reply<Saved<MovieSet>> {
+        self.change(files, ItemRef::MovieSet(before.id), move |core| {
             if after.name.trim().is_empty() {
                 return Err(Error::NoTitle);
             }
-            let _changes = core.change_items();
             let set = if before.id == MovieSetId::NEW {
-                after
+                after.clone()
             } else {
                 let mut set = find(&core.store, before.id)?.ok_or(Error::NotFound)?;
                 take_changes!(set, before, after; name, sort_name, plot, ids);
@@ -44,9 +43,8 @@ impl App {
     }
 
     /// Removes a set; its movies stay, without a set.
-    pub fn remove_movie_set(&self, id: MovieSetId) -> Reply<Vec<ItemError>> {
-        self.run(move |core| {
-            let _changes = core.change_items();
+    pub fn remove_movie_set(&self, id: MovieSetId, files: Files) -> Reply<Vec<ItemError>> {
+        self.change(files, ItemRef::MovieSet(id), move |core| {
             let mut set = find(&core.store, id)?.ok_or(Error::NotFound)?;
             set.movies.clear();
             let (_, problems) = store(core, set)?;
@@ -102,6 +100,8 @@ pub(crate) fn store(core: &Core, mut set: MovieSet) -> mm_store::Result<(MovieSe
         problems.extend(files::follow_name(core, before, &set)?);
     }
     problems.extend(write_files(core, id, NfoMode::Auto)?);
+    // Both can fail to move the same folder.
+    problems.dedup();
     for scope in libraries {
         core.events.send(AppEvent::ItemsChanged(scope.library.id));
     }

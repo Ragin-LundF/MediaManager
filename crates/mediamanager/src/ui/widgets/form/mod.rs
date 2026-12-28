@@ -77,11 +77,26 @@ pub struct Field {
     pub required: Option<Key>,
     /// Offered while typing into a list.
     pub suggestions: Vec<String>,
+    /// Offers the first ones before anything is typed.
+    pub offers_at_once: bool,
+    /// For a switch: what to say while it is on and this list is empty.
+    pub clears: Option<(FieldId, SharedString)>,
 }
 
 impl Field {
     pub fn new(id: FieldId, label: Key, kind: Kind, lock: Option<LockableField>, value: Option<Value>) -> Self {
-        Self { id, label, kind, lock, value, hint: None, required: None, suggestions: Vec::new() }
+        Self {
+            id,
+            label,
+            kind,
+            lock,
+            value,
+            hint: None,
+            required: None,
+            suggestions: Vec::new(),
+            offers_at_once: false,
+            clears: None,
+        }
     }
 
     pub fn hint(mut self, hint: Key) -> Self {
@@ -96,6 +111,16 @@ impl Field {
 
     pub fn suggest(mut self, suggestions: Vec<String>) -> Self {
         self.suggestions = suggestions;
+        self
+    }
+
+    pub fn offer(mut self, words: Vec<String>) -> Self {
+        self.offers_at_once = true;
+        self.suggest(words)
+    }
+
+    pub fn clears(mut self, list: FieldId, warning: impl Into<SharedString>) -> Self {
+        self.clears = Some((list, warning.into()));
         self
     }
 }

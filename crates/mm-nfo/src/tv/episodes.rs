@@ -2,7 +2,7 @@
 
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::Timestamp;
-use mm_domain::metadata::{Certification, UserState};
+use mm_domain::metadata::{Certification, ExternalId, UserState};
 use mm_domain::release::MediaSource;
 use mm_domain::streams::MediaInfo;
 use mm_domain::tv::{EpisodeMetadata, EpisodeNumber};
@@ -19,6 +19,8 @@ use crate::xml::{Element, write as xml};
 pub struct EpisodeNfo {
     /// In the order the show uses.
     pub number: Option<EpisodeNumber>,
+    /// The number the existing file has for it, if it was another one. Reading gives none.
+    pub former_number: Option<EpisodeNumber>,
     /// Where a special is shown among the regular episodes.
     pub display_number: Option<EpisodeNumber>,
     pub show_title: Option<String>,
@@ -82,19 +84,23 @@ pub fn read(bytes: &[u8], offset_at: OffsetAt) -> Result<ReadNfo<Vec<EpisodeNfo>
 }
 
 /// Writes the episodes of one video. `existing` is the content of the file this one replaces; the blocks of its other
-/// episodes stay.
+/// episodes stay, except for those with a number in `former`: the video no longer holds them.
 ///
 /// # Errors
 /// When `existing` is not blank and cannot be read as an episode NFO.
-pub fn write(episodes: &[EpisodeNfo], existing: Option<&[u8]>, options: &WriteOptions) -> Result<String, NfoError> {
+pub fn write(
+    episodes: &[EpisodeNfo],
+    former: &[EpisodeNumber],
+    existing: Option<&[u8]>,
+    options: &WriteOptions,
+) -> Result<String, NfoError> {
     let existing = document::existing_roots(existing, ROOT, Subject::Episode)?;
-    let mut others: Vec<Option<&Element>> = existing.iter().map(Some).collect();
-    let mut old: Vec<Option<&Element>> = Vec::new();
-    for nfo in episodes {
-        let same = others.iter_mut().find(|root| root.is_some_and(|root| number_of(root) == nfo.number));
-        old.push(same.and_then(Option::take));
-    }
-    let mut others: Vec<&Element> = others.into_iter().flatten().collect();
+    let blocks: Vec<Block> =
+        existing.iter().map(|root| Block { number: number_of(root), ids: ids::read(root, Subject::Episode) }).collect();
+    let same = blocks_of(episodes, &blocks);
+    let mut old: Vec<Option<&Element>> = same.iter().map(|same| same.map(|index| &existing[index])).collect();
+    let others = existing.iter().enumerate().filter(|(index, _)| !same.contains(&Some(*index)));
+    let mut others: Vec<&Element> = others.map(|(_, root)| root).collect();
     if existing.len() == episodes.len() || others.len() == existing.len() {
         // As many episodes as before are the same ones, some with a corrected number. And when no number fits, the
         // blocks are not about further episodes of this video.
@@ -103,6 +109,8 @@ pub fn write(episodes: &[EpisodeNfo], existing: Option<&[u8]>, options: &WriteOp
             old.iter_mut().filter(|old| old.is_none()).zip(rest).for_each(|(old, root)| *old = Some(root));
         }
     }
+
+    others.retain(|root| number_of(root).is_none_or(|number| !former.contains(&number)));
 
     let numbers = episodes.iter().map(|nfo| nfo.number).chain(others.iter().map(|root| number_of(root)));
     let last = numbers.flatten().max().filter(|_| episodes.len() + others.len() > 1);
@@ -119,6 +127,34 @@ pub fn write(episodes: &[EpisodeNfo], existing: Option<&[u8]>, options: &WriteOp
     Ok(xml::write(&roots))
 }
 
+/// What tells which episode a part of an existing file is about.
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub number: Option<EpisodeNumber>,
+    pub ids: Vec<ExternalId>,
+}
+
+/// The position of the block about each episode: the one with its id, else with its old number, else with its number.
+/// After a change of numbers, the last one alone would give an episode what belongs to another.
+#[must_use]
+pub fn blocks_of(episodes: &[EpisodeNfo], blocks: &[Block]) -> Vec<Option<usize>> {
+    let mut found: Vec<Option<usize>> = vec![None; episodes.len()];
+    let is_same = |rule: u8, nfo: &EpisodeNfo, block: &Block| match rule {
+        0 => block.ids.iter().any(|id| nfo.metadata.ids.contains(id)),
+        1 => nfo.former_number.is_some() && nfo.former_number == block.number,
+        _ => nfo.number == block.number,
+    };
+    for rule in 0..3 {
+        for (index, nfo) in episodes.iter().enumerate() {
+            if found[index].is_none() {
+                let mut free = (0..blocks.len()).filter(|block| !found.contains(&Some(*block)));
+                found[index] = free.find(|block| is_same(rule, nfo, &blocks[*block]));
+            }
+        }
+    }
+    found
+}
+
 fn number_of(root: &Element) -> Option<EpisodeNumber> {
     read_number(root, "season", "episode")
 }
@@ -131,6 +167,7 @@ fn read_number(root: &Element, season: &str, episode: &str) -> Option<EpisodeNum
 fn read_root(root: &Element, offset_at: OffsetAt) -> EpisodeNfo {
     EpisodeNfo {
         number: number_of(root),
+        former_number: None,
         display_number: read_number(root, "displayseason", "displayepisode"),
         show_title: root.child_text("showtitle"),
         studios: common::read_list(root, "studio"),

@@ -24,7 +24,8 @@ pub struct Link {
     pub state: Option<String>,
     pub cover_width: Option<f32>,
     pub window: Option<(f32, f32)>,
-    /// What to open on top: `palette`, `activity` or `settings`.
+    /// What to open on top: `palette`, `activity`, `confirm`, `export`, `save` or `settings`; for pictures also
+    /// `versions` or `merge`.
     pub overlay: Option<String>,
     /// Keys to press at the start, separated by commas: `down,right,x`.
     pub keys: Vec<Keystroke>,
@@ -43,7 +44,8 @@ impl Link {
         let (path, query) = link.trim_start_matches(['#', '/']).split_once('?').unwrap_or((link, ""));
         let query: Vec<(&str, &str)> = query.split('&').filter_map(|pair| pair.split_once('=')).collect();
         let value = |key: &str| query.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
-        let show = Show { gap: value("gap").and_then(gap), text: value("q").unwrap_or_default().replace('+', " ") };
+        let text = value("q").unwrap_or_default().replace('+', " ");
+        let show = Show { gap: value("gap").and_then(gap), text, ..Show::default() };
         let size = |key| value(key).and_then(|value| value.parse().ok());
         Self {
             route: route(path, show),
@@ -123,8 +125,10 @@ fn route(path: &str, show: Show) -> Route {
             Route::Artwork(ItemRef::MovieSet(MovieSetId(index_of(argument))), ArtworkKind::Poster)
         }
         "artwork" if argument.ends_with("/fanart") => Route::Artwork(item, ArtworkKind::Fanart),
+        "artwork" if argument.ends_with("/extrafanart") => Route::Artwork(item, ArtworkKind::Extrafanart),
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
         "rename" => Route::Rename(library, None),
+        "duplicates" => Route::Duplicates,
         "history" => Route::RenameHistory,
         "welcome" => Route::FirstRun,
         _ => Route::Library { id: library, show: Some(show) },
@@ -154,7 +158,7 @@ mod tests {
             Link::parse("#/lib/series?theme=vorspann&mode=dark&lang=de&layout=shelf&gap=ep&width=1000&height=700");
         assert_eq!(
             link.route,
-            Route::Library { id: SERIES, show: Some(Show { gap: Some(Gap::Episodes), text: String::new() }) }
+            Route::Library { id: SERIES, show: Some(Show { gap: Some(Gap::Episodes), ..Show::default() }) }
         );
         assert_eq!((link.appearance.theme.as_str(), link.appearance.color_mode), ("vorspann", ColorMode::Dark));
         assert_eq!((link.layout, link.window), (Layout::Shelf, Some((1000., 700.))));

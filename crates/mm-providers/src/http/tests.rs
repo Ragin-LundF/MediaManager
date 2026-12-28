@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use reqwest::header::HeaderValue;
 use serde_json::Value;
 
 use super::*;
@@ -15,6 +16,7 @@ fn client_with(url: &str, auth: Auth) -> HttpClient {
         auth,
         rate: RateLimit { concurrent: 4, requests: 100, per: Duration::from_secs(1) },
         first_backoff: Duration::from_millis(1),
+        limit_text: None,
     })
 }
 
@@ -46,9 +48,12 @@ async fn too_many_requests_wait_as_long_as_asked() {
 
 #[tokio::test]
 async fn final_answers_are_not_retried() {
-    for (status, error) in
-        [(401, ProviderError::RejectedKey), (404, ProviderError::NotFound), (403, ProviderError::Unavailable)]
-    {
+    for (status, error) in [
+        (400, ProviderError::NotFound),
+        (401, ProviderError::RejectedKey),
+        (404, ProviderError::NotFound),
+        (403, ProviderError::Unavailable),
+    ] {
         let server = TestServer::start(vec![Reply::status("/a", status)]);
         assert_eq!(get(&client(&server)).await, Err(error));
         assert_eq!(server.requests().len(), 1);

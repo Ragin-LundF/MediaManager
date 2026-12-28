@@ -3,6 +3,7 @@
 mod artwork;
 mod back;
 mod below;
+mod bulk;
 mod case;
 mod edit;
 mod fields;
@@ -13,7 +14,8 @@ mod page;
 use gpui_kit::{App, Hsla};
 use mm_domain::ids::LibraryId;
 
-pub use edit::{bulk_page as bulk_edit_page, page as edit_page};
+pub use bulk::page as bulk_edit_page;
+pub use edit::page as edit_page;
 pub use page::page;
 
 use crate::app::library_data::LibraryData;

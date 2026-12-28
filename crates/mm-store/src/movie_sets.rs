@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use mm_domain::ids::{ItemRef, MovieId, MovieSetId};
 use mm_domain::movies::MovieSet;
-use rusqlite::{Transaction, named_params, params};
+use rusqlite::{Connection, named_params, params};
 
 use crate::sql::{Json, json};
 use crate::{Result, Store, files, items, set_lists};
@@ -37,7 +37,7 @@ impl Store {
     }
 }
 
-fn movies_by_set(tx: &Transaction<'_>) -> Result<HashMap<i64, Vec<MovieId>>> {
+fn movies_by_set(tx: &Connection) -> Result<HashMap<i64, Vec<MovieId>>> {
     let mut statement = tx.prepare_cached(
         "SELECT set_id, id FROM movies WHERE set_id IS NOT NULL
          ORDER BY set_id, set_position NULLS LAST, year NULLS LAST, title",
@@ -50,7 +50,7 @@ fn movies_by_set(tx: &Transaction<'_>) -> Result<HashMap<i64, Vec<MovieId>>> {
     Ok(movies)
 }
 
-fn save_set(tx: &Transaction<'_>, set: &MovieSet) -> Result<MovieSetId> {
+fn save_set(tx: &Connection, set: &MovieSet) -> Result<MovieSetId> {
     let id = tx
         .prepare_cached(
             "INSERT INTO movie_sets (id, name, sort_name, plot, ids, locked)

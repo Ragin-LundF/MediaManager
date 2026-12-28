@@ -236,6 +236,7 @@ impl<'a> Walker<'a> {
     }
 }
 
+#[must_use]
 pub fn is_disc_folder(name: &str) -> bool {
     DISC_FOLDERS.iter().any(|disc| name.eq_ignore_ascii_case(disc))
 }

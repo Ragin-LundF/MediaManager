@@ -1,10 +1,13 @@
 //! Rename plans: what a rename will do, before it touches the disk. The journal for undo stores them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ItemRef, LibraryId, RenameOperationId, RenameRunId, RootId, Timestamp};
+
+/// How the names begin that files have for a moment, when others have to leave first.
+pub const DETOUR_PREFIX: &str = ".mm-rename-";
 
 /// All paths are relative to the root of the item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +20,17 @@ pub enum RenameOperation {
     Move { from: PathBuf, to: PathBuf },
     /// Skipped when something the library does not know is left in the folder.
     RemoveEmptyFolder { path: PathBuf },
+    /// An unwanted file, as the preview saw it. An undo cannot get it back.
+    Trash { path: PathBuf, size: u64, modified: Timestamp },
+}
+
+impl RenameOperation {
+    /// Whether it makes room for another file and hides this one for a moment.
+    #[must_use]
+    pub fn is_detour(&self) -> bool {
+        let Self::Move { to, .. } = self else { return false };
+        to.file_name().is_some_and(|name| name.to_string_lossy().starts_with(DETOUR_PREFIX))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -32,8 +46,7 @@ pub enum ConflictReason {
     SourceMissing,
     PathTooLong,
     OutsideRoot,
-    /// The file cannot come along: a disc whose files lie loose among other videos would be torn apart, or the file is
-    /// in none of the folders of its movie.
+    /// The file cannot come along: a disc whose files lie loose among other videos would be torn apart.
     CannotMove,
 }
 
@@ -54,6 +67,9 @@ pub struct ItemRename {
     /// In the order they must run; with conflicts just the wanted moves, to show them.
     pub operations: Vec<RenameOperation>,
     pub conflicts: Vec<RenameConflict>,
+    /// Files of a merged movie that stay where they are, maybe in its new folder: a second poster, the NFO file of the
+    /// movie that became a version, or a disc when the movie has other videos.
+    pub stays: Vec<PathBuf>,
     /// Stands for the files as the preview saw them; 0 without a preview.
     pub stamp: u64,
 }
@@ -65,6 +81,8 @@ pub struct RenamePlan {
     pub items: Vec<ItemRename>,
     /// What the preview was made for. The rename plans the same again and refuses what turns out different.
     pub asked: Vec<ItemRef>,
+    /// Unwanted files stay, whatever the list of the user says.
+    pub keeps_unwanted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -91,6 +109,10 @@ pub struct RenameRun {
     pub title_count: u32,
     /// Files and folders that got, or should get, another path.
     pub move_count: u32,
+    /// Unwanted files that went to the Trash.
+    pub trash_count: u32,
+    /// Files that were at none of their names in the end.
+    pub missing_count: u32,
 }
 
 /// An operation as the journal knows it.
@@ -104,4 +126,27 @@ pub struct JournaledOperation {
     pub operation: RenameOperation,
     /// A crash can lose the newest marks: look at the disk before trusting `false`.
     pub done: bool,
+    /// The file was at none of its names when an interrupted run was kept, or when a run was undone.
+    pub missing: bool,
+}
+
+/// The names of each file that is missing: the old one, the new one, and the hidden one of a detour.
+#[must_use]
+pub fn missing_files(operations: &[JournaledOperation]) -> Vec<Vec<&Path>> {
+    let missing = operations.iter().enumerate().filter(|(_, operation)| operation.missing);
+    let names = missing.filter_map(|(index, operation)| {
+        let RenameOperation::Move { from, to } = &operation.operation else { return None };
+        let onwards = operations[index + 1..].iter().filter(|_| operation.operation.is_detour()).find_map(|later| {
+            match &later.operation {
+                RenameOperation::Move { from: hidden, to: new }
+                    if later.root_id == operation.root_id && hidden == to =>
+                {
+                    Some(new)
+                }
+                _ => None,
+            }
+        });
+        Some([Some(from), onwards, Some(to)].into_iter().flatten().map(PathBuf::as_path).collect())
+    });
+    names.collect()
 }

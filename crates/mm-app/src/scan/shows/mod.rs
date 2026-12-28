@@ -121,7 +121,7 @@ fn build_show(import: &Import, group: &ShowGroup, mut stored: Option<Show>) -> (
         files::sort(&mut show.files);
     }
     let old_files = stored.as_ref().map_or(&[][..], |show| &show.files);
-    let mut files = files::merge(&group.files, old_files, import.root.id, &import.index);
+    let mut files = files::merge(&group.files, old_files, import.root.id, &import.index, false);
     let is_show_nfo = |path: &Path| {
         let name = path.file_name()?.to_str()?;
         (path.parent() == Some(&group.folder) && name.eq_ignore_ascii_case("tvshow.nfo")).then_some(0)
@@ -156,6 +156,7 @@ fn new_show(import: &Import, group: &ShowGroup) -> Show {
         },
         locked: LockedFields::default(),
         order: EpisodeOrder::default(),
+        alternative: None,
         user_rating: None,
         note: None,
         added: import.now,

@@ -2,7 +2,7 @@
 
 use mm_domain::ids::{ItemRef, LibraryId, RootId, SeasonId, ShowId, Timestamp};
 use mm_domain::tv::{Season, Show};
-use rusqlite::{OptionalExtension, Row, Transaction, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::sql::{Json, json, path, path_text};
 use crate::{Result, Store, files, items};
@@ -92,6 +92,7 @@ fn show_without_files(row: &Row<'_>) -> rusqlite::Result<Show> {
         metadata: json(row, "metadata")?,
         locked: json(row, "locked")?,
         order: json(row, "episode_order")?,
+        alternative: json(row, "alternative_order")?,
         user_rating: row.get("user_rating")?,
         note: row.get("note")?,
         added: Timestamp(row.get("added")?),
@@ -99,17 +100,18 @@ fn show_without_files(row: &Row<'_>) -> rusqlite::Result<Show> {
     })
 }
 
-fn save_show(tx: &Transaction<'_>, show: &Show) -> Result<ShowId> {
+fn save_show(tx: &Connection, show: &Show) -> Result<ShowId> {
     let metadata = &show.metadata;
     let id = tx
         .prepare_cached(
-            "INSERT INTO shows (id, library_id, root_id, folder, episode_order, added, user_rating, note, search_text,
+            "INSERT INTO shows (id, library_id, root_id, folder, episode_order, alternative_order, added, user_rating, note, search_text,
                                 locked, metadata)
-             VALUES (:id, :library, :root, :folder, :order, :added, :user_rating, :note, :search_text,
+             VALUES (:id, :library, :root, :folder, :order, :alternative, :added, :user_rating, :note, :search_text,
                      :locked, :metadata)
              ON CONFLICT (id) DO UPDATE SET
                  library_id = excluded.library_id, root_id = excluded.root_id, folder = excluded.folder,
-                 episode_order = excluded.episode_order, added = excluded.added, user_rating = excluded.user_rating,
+                 episode_order = excluded.episode_order, alternative_order = excluded.alternative_order,
+                 added = excluded.added, user_rating = excluded.user_rating,
                  note = excluded.note, search_text = excluded.search_text, locked = excluded.locked,
                  metadata = excluded.metadata
              RETURNING id",
@@ -121,6 +123,7 @@ fn save_show(tx: &Transaction<'_>, show: &Show) -> Result<ShowId> {
                 ":root": show.root_id.0,
                 ":folder": path_text(&show.folder)?,
                 ":order": Json(show.order),
+                ":alternative": show.alternative.as_ref().map(Json),
                 ":added": show.added.0,
                 ":user_rating": show.user_rating,
                 ":note": show.note,
@@ -136,7 +139,7 @@ fn save_show(tx: &Transaction<'_>, show: &Show) -> Result<ShowId> {
     Ok(id)
 }
 
-fn save_season(tx: &Transaction<'_>, season: &Season) -> Result<SeasonId> {
+fn save_season(tx: &Connection, season: &Season) -> Result<SeasonId> {
     let id = tx
         .prepare_cached(
             "INSERT INTO seasons (id, show_id, number, locked, metadata)

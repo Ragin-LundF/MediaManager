@@ -5,6 +5,7 @@ use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::LibraryId;
 use mm_domain::library::{Library, LibraryKind};
+use mm_domain::metadata::Provider;
 use mm_domain::profile::MediaServer;
 use mm_domain::settings::{ScanInterval, Settings};
 
@@ -18,7 +19,7 @@ use crate::ui::settings::{Goal, Group, Hit, SettingsView};
 use crate::ui::theme::theme;
 
 /// Opens the settings in a window of the test.
-fn open<'a>(cx: &mut VisualTestContext) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
+pub fn open<'a>(cx: &mut VisualTestContext) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
     let opened = cx.update(|_, cx| crate::ui::settings::open_window(cx));
     cx.run_until_parked();
     let (handle, view) = cx.foreground_executor.block_test(opened).expect("open the settings");
@@ -31,7 +32,7 @@ fn open<'a>(cx: &mut VisualTestContext) -> (Entity<SettingsView>, &'a mut Visual
 }
 
 #[track_caller]
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+pub fn click(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
     cx.simulate_click(bounds.center(), Modifiers::none());
@@ -40,7 +41,7 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
 
 /// Clicks the control at the right end of a row.
 #[track_caller]
-fn click_end(row: &'static str, from_right: f32, cx: &mut VisualTestContext) {
+pub fn click_end(row: &'static str, from_right: f32, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let bounds = cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}"));
     let end = gpui_kit::point(bounds.right() - gpui_kit::px(from_right), bounds.top() + gpui_kit::px(27.));
@@ -48,7 +49,7 @@ fn click_end(row: &'static str, from_right: f32, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn show(view: &Entity<SettingsView>, group: Group, cx: &mut VisualTestContext) {
+pub fn show(view: &Entity<SettingsView>, group: Group, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| view.open_group(group, window, cx));
     cx.run_until_parked();
 }
@@ -151,6 +152,36 @@ fn a_library_gets_its_own_rules_and_gives_them_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn sizes_and_actors_are_chosen_for_one_library(cx: &mut TestAppContext) {
+    let (_, main) = start("lib/movies", cx);
+    let (view, cx) = open(main);
+    view.update_in(cx, |view, window, cx| view.show(Goal::RulesOf(SERIES), window, cx));
+    cx.run_until_parked();
+    // Some explanations have two lines, and the control stands in the middle.
+    let click_control = |row: &'static str, from_right: f32, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}"));
+        let control = gpui_kit::point(bounds.right() - gpui_kit::px(from_right), bounds.center().y);
+        cx.simulate_click(control, Modifiers::none());
+        cx.run_until_parked();
+    };
+    click_control("row settings.actor_images", 18., cx);
+    click_control("row settings.extrafanart", 18., cx);
+    show(&view, Group::Artwork, cx);
+    click_control("row settings.to_jpeg", 18., cx);
+    // The menu starts with "Keep the size", then comes the largest one.
+    click_control("row settings.max_side", 30., cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+
+    let own = library(SERIES, cx).profile.expect("own rules");
+    assert!(own.actor_images && own.converts_to_jpeg && own.artwork.contains(&ArtworkKind::Extrafanart));
+    assert_eq!(own.max_image_side, Some(3840));
+    assert!(cx.debug_bounds("row settings.extra_count").is_some());
+    let shared = settings(cx).default_profile;
+    assert!(!shared.actor_images && !shared.converts_to_jpeg && shared.max_image_side.is_none());
+}
+
+#[gpui_kit::test]
 fn a_template_with_a_mistake_is_explained_and_not_saved(cx: &mut TestAppContext) {
     let (_, main) = start("lib/movies", cx);
     let (view, cx) = open(main);
@@ -248,7 +279,7 @@ fn a_real_library_is_added_changed_and_removed(cx: &mut TestAppContext) {
 }
 
 #[track_caller]
-fn wait_for(selector: &'static str, cx: &mut VisualTestContext) {
+pub fn wait_for(selector: &'static str, cx: &mut VisualTestContext) {
     for _ in 0..500 {
         cx.executor().advance_clock(std::time::Duration::from_millis(100));
         cx.run_until_parked();
@@ -283,4 +314,77 @@ fn the_user_decides_when_libraries_are_scanned(cx: &mut TestAppContext) {
     click("row settings.scan_interval");
     let scan = settings(cx).scan;
     assert_eq!((scan.watch_folders, scan.interval), (false, ScanInterval::Daily));
+}
+
+#[gpui_kit::test]
+fn sources_are_put_in_order_one_by_one(cx: &mut TestAppContext) {
+    let (_, main) = start("lib/movies", cx);
+    let (view, cx) = open(main);
+    show(&view, Group::Sources, cx);
+    assert_eq!(settings(cx).scrape.movie_providers, [Provider::Tmdb]);
+
+    // The last control adds a source: none, TMDB, TheTVDB.
+    click_end("row settings.movie_source", 30., cx);
+    cx.simulate_keystrokes("down down down enter");
+    assert_eq!(settings(cx).scrape.movie_providers, [Provider::Tmdb, Provider::Tvdb]);
+
+    // The same control now takes it out again.
+    click_end("row settings.movie_source", 30., cx);
+    cx.simulate_keystrokes("down enter");
+    assert_eq!(settings(cx).scrape.movie_providers, [Provider::Tmdb]);
+
+    click_end("row settings.main_rating", 30., cx);
+    cx.simulate_keystrokes("down down enter");
+    assert_eq!(settings(cx).scrape.main_rating, Some(Provider::Imdb));
+}
+
+#[gpui_kit::test]
+fn a_library_chooses_a_rename_profile_and_loses_it_when_that_is_deleted(cx: &mut TestAppContext) {
+    let (_, main) = start("lib/movies", cx);
+    let (view, cx) = open(main);
+    let before = settings(cx).default_profile;
+    view.update_in(cx, |view, window, cx| view.show(Goal::RulesOf(SERIES), window, cx));
+    show(&view, Group::Renaming, cx);
+
+    click("PushButton add-profile", cx);
+    // The name has the focus.
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Plain");
+    let row = cx.debug_bounds("row settings.unwanted_files").unwrap();
+    cx.simulate_click(gpui_kit::point(row.center().x, row.bottom() - gpui_kit::px(24.)), Modifiers::none());
+    cx.simulate_input("*.txt, , sample?.url ");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    let profiles = settings(cx).rename_profiles;
+    assert_eq!((profiles.len(), profiles[0].name.as_str()), (1, "Plain"));
+    assert_eq!(profiles[0].templates.unwanted_files, ["*.txt", "sample?.url"]);
+    assert_eq!(profiles[0].templates.movie_file, before.templates.movie_file, "it starts as a copy");
+    assert_eq!(settings(cx).default_profile, before);
+    assert_eq!(library(SERIES, cx).rename_profile, Some(profiles[0].id));
+    assert_eq!((library(SERIES, cx).profile, library(MOVIES, cx).rename_profile), (None, None));
+
+    // The default again, and back.
+    let choose = |keys: &'static str, cx: &mut VisualTestContext| {
+        let name = cx.debug_bounds("PushButton add-profile").unwrap();
+        cx.simulate_click(gpui_kit::point(name.left() - gpui_kit::px(20.), name.center().y), Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    choose("down enter", cx);
+    assert_eq!(library(SERIES, cx).rename_profile, None);
+    assert!(cx.debug_bounds("profile-name").is_none());
+    choose("down down enter", cx);
+    assert_eq!(library(SERIES, cx).rename_profile, Some(profiles[0].id));
+
+    click("PushButton delete-profile", cx);
+    assert_eq!(settings(cx).rename_profiles.len(), 1, "asks first");
+    let question = cx.debug_bounds("dialog-0").expect("the question");
+    let confirm = question.bottom_right() - gpui_kit::point(gpui_kit::px(50.), gpui_kit::px(32.));
+    cx.simulate_click(confirm, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(settings(cx).rename_profiles, []);
+    assert_eq!(library(SERIES, cx).rename_profile, None);
+    assert_eq!(settings(cx).default_profile, before, "the default never got the texts of the profile");
 }
