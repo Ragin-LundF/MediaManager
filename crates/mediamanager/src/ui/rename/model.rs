@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use mm_domain::ids::{EpisodeId, ItemRef, ShowId};
+use mm_domain::ids::{EpisodeId, ItemRef, RootId, ShowId};
 use mm_domain::rename::{ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan};
 
 use crate::app::title::fold;
@@ -26,6 +26,8 @@ pub struct PathChange {
 }
 
 pub struct TitleChange {
+    /// The movie or show.
+    pub item: ItemRef,
     pub name: String,
     /// Places in the plan.
     items: Vec<usize>,
@@ -74,7 +76,7 @@ pub fn titles(
                     conflicts.push(conflict.clone());
                 }
             }
-            TitleChange { name, items, changes, conflicts }
+            TitleChange { item: title, name, items, changes, conflicts }
         })
         .collect();
     titles.sort_by_cached_key(|title| (title.conflicts.is_empty(), fold(&title.name)));
@@ -82,7 +84,7 @@ pub fn titles(
 }
 
 /// The moves of `items`, each from where the file is now to where it ends up, without the steps between.
-fn changes<'a>(items: impl Iterator<Item = &'a ItemRename>) -> Vec<PathChange> {
+pub fn changes<'a>(items: impl Iterator<Item = &'a ItemRename>) -> Vec<PathChange> {
     let mut changes: Vec<PathChange> = Vec::new();
     // Where a change has its file at this point of the plan.
     let mut at: HashMap<PathBuf, usize> = HashMap::new();
@@ -133,22 +135,39 @@ fn is_file(path: &Path) -> bool {
         .is_some_and(|ending| FILES.iter().any(|known| ending.eq_ignore_ascii_case(known)))
 }
 
-impl TitleChange {
-    /// How the two sides of `change` read: names alone while the file stays in its folder, else whole paths.
-    pub fn sides(&self, change: &PathChange) -> (String, String) {
-        let folder = change.from.parent().unwrap_or(Path::new(""));
-        let moved = self
-            .changes
-            .iter()
-            .filter(|other| other.is_folder)
-            .find_map(|other| Some(other.to.join(folder.strip_prefix(&other.from).ok()?)));
-        let stays = moved.as_deref().unwrap_or(folder) == change.to.parent().unwrap_or(Path::new(""));
-        match (change.from.file_name(), change.to.file_name()) {
-            (Some(from), Some(to)) if stays && !change.is_folder => {
-                (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned())
-            }
-            _ => (change.from.display().to_string(), change.to.display().to_string()),
+/// How the two sides of `change`, one of `changes`, read: names alone while the file stays in its folder, else whole
+/// paths.
+pub fn sides(changes: &[PathChange], change: &PathChange) -> (String, String) {
+    let folder = change.from.parent().unwrap_or(Path::new(""));
+    let moved = changes
+        .iter()
+        .filter(|other| other.is_folder)
+        .find_map(|other| Some(other.to.join(folder.strip_prefix(&other.from).ok()?)));
+    let stays = moved.as_deref().unwrap_or(folder) == change.to.parent().unwrap_or(Path::new(""));
+    match (change.from.file_name(), change.to.file_name()) {
+        (Some(from), Some(to)) if stays && !change.is_folder => {
+            (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned())
         }
+        _ => (change.from.display().to_string(), change.to.display().to_string()),
+    }
+}
+
+impl TitleChange {
+    /// See [`sides`].
+    pub fn sides(&self, change: &PathChange) -> (String, String) {
+        sides(&self.changes, change)
+    }
+
+    /// The item that cannot be renamed because of `conflict`, and the folder of the library it is in.
+    pub fn owner_of(&self, plan: &RenamePlan, conflict: &RenameConflict) -> Option<(ItemRef, RootId)> {
+        let mut items = self.items.iter().map(|index| &plan.items[*index]);
+        items.find(|item| item.conflicts.contains(conflict)).map(|item| (item.item, item.root_id))
+    }
+
+    /// What runs of it, and its place in the plan.
+    pub fn running<'a>(&'a self, plan: &'a RenamePlan) -> impl Iterator<Item = (usize, ItemRef)> + 'a {
+        let items = self.items.iter().map(|index| (*index, &plan.items[*index]));
+        items.filter(|(_, item)| item.conflicts.is_empty()).map(|(index, item)| (index, item.item))
     }
 
     /// Whether any part of it can be renamed.
@@ -190,7 +209,7 @@ pub fn reason_key(reason: ConflictReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use mm_domain::ids::{MovieId, RootId};
+    use mm_domain::ids::MovieId;
 
     use super::*;
 

@@ -112,3 +112,15 @@ fn a_problem_in_the_activity_leads_to_its_title(cx: &mut TestAppContext) {
     let route = workspace.read_with(cx, |workspace, _| workspace.route().clone());
     assert!(matches!(route, Route::Show(_)), "{route:?}");
 }
+
+#[gpui_kit::test]
+fn a_past_run_opens_and_escape_returns_to_the_history(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("history", cx);
+    click(cx, "run 4");
+    appears(cx, "opened-run");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("opened-run").is_none() && cx.debug_bounds("run 4").is_some());
+    let route = workspace.read_with(cx, |workspace, _| workspace.route().clone());
+    assert!(matches!(route, Route::RenameHistory), "{route:?}");
+}

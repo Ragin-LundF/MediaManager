@@ -10,12 +10,12 @@ use gpui_kit::{
 use super::Form;
 use crate::app::i18n::{t, tr};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{focus_ring, icon};
+use crate::ui::widgets::controls::{focus_ring, icon, on_demand};
 
 const LABEL_WIDTH: f32 = 116.;
 
 impl Form {
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
         let state = &self.fields[index];
         let field = &state.field;
@@ -28,6 +28,8 @@ impl Form {
         let has_problem = state.problem.is_some();
         div()
             .debug_selector(|| format!("field-{}", field.id))
+            .group(field.id)
+            .track_focus(&state.focus)
             .flex()
             .flex_none()
             .items_start()
@@ -66,7 +68,12 @@ impl Form {
             )
             .when(self.locked.is_some(), |row| {
                 row.child(match field.lock {
-                    Some(_) => self.lock(index, locked, cx),
+                    Some(_) if locked => self.lock(index, locked, cx),
+                    // Open locks would only say twenty times that nothing is locked.
+                    Some(_) => on_demand(field.id.into(), &state.focus, window, cx)
+                        .flex_none()
+                        .child(self.lock(index, locked, cx))
+                        .into_any_element(),
                     None => div().w(px(32.)).flex_none().into_any_element(),
                 })
             })
@@ -108,7 +115,7 @@ impl Form {
 }
 
 impl Render for Form {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let mut lines = Vec::new();
         for (title, range) in self.groups.clone() {
@@ -122,7 +129,7 @@ impl Render for Form {
                 .line_height(relative(1.2))
                 .child(theme.title_case(t(title)));
             lines.push(heading.into_any_element());
-            lines.extend(range.map(|index| self.row(index, cx)));
+            lines.extend(range.map(|index| self.row(index, window, cx)));
         }
         div()
             .relative()

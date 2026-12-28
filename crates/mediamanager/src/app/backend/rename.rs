@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{App, AppContext as _, Task};
 use mm_app::Result;
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, ShowId};
-use mm_domain::rename::{RenamePlan, RenameRun};
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, RenameRunId, ShowId};
+use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRun};
 
 use super::Backend;
 use crate::app::demo;
@@ -42,6 +42,14 @@ pub fn preview(library: LibraryId, items: Vec<ItemRef>, cx: &App) -> Task<Result
         }
         Ok(Planned { plan, shows })
     })
+}
+
+/// What a run did or tried to do, in its order.
+pub fn operations(run: RenameRunId, cx: &App) -> Task<Result<Vec<JournaledOperation>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.rename_operations(run).await }),
+        None => Task::ready(Ok(demo::rename::operations(run))),
+    }
 }
 
 /// Newest first.

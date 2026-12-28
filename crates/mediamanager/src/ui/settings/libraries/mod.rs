@@ -21,8 +21,9 @@ use mm_domain::library::{Library, LibraryKind};
 use super::Show;
 use super::edits;
 use super::row::explanation;
-use crate::app::i18n::t;
-use crate::app::library_data::{LibraryData, Trouble};
+use crate::app::i18n::{moment, number, t, tr};
+use crate::app::library_data::{LibraryData, Shelf, Trouble};
+use crate::app::library_look::Looks;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
 use details::LibraryDetails;
@@ -85,7 +86,20 @@ impl Render for LibrariesPane {
     }
 }
 
-/// Spine, name, kind and folders of a library. Buttons go to the end.
+/// "5,214 movies, scanned today 14:20, own rules"
+fn content_text(library: &Library, cx: &App) -> String {
+    let (one, many) = match library.kind {
+        LibraryKind::Movies => ("settings.one_movie", "settings.count_movies"),
+        LibraryKind::Tv => ("settings.one_series", "settings.count_series"),
+    };
+    let count = LibraryData::global(cx).shelf(library.id).map(Shelf::count);
+    let count = count.map(|count| tr(if count == 1 { one } else { many }, &[("n", &number(count))]));
+    let scan = Looks::last_scan(library.id, cx).map(|at| tr("settings.scanned", &[("when", &moment(at))]));
+    let rules = library.profile.is_some().then(|| t("settings.with_own_rules").to_owned());
+    [count, scan, rules].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// Spine, name, content and folders of a library. Buttons go to the end.
 pub fn library_card(library: &Library, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let theme = theme(cx);
     let spine = div()
@@ -100,13 +114,22 @@ pub fn library_card(library: &Library, cx: &App) -> gpui_kit::Stateful<gpui_kit:
         .bg(theme.library_color(&library.color))
         .text_color(theme.on_library())
         .child(icon(&library.icon, px(16.)));
-    let kind = if library.kind == LibraryKind::Tv { t("settings.series") } else { t("settings.movies") };
-    let kind =
-        if library.profile.is_some() { format!("{kind}, {}", t("settings.with_own_rules")) } else { kind.into() };
     let missing = match LibraryData::global(cx).trouble(library.id) {
         Some(Trouble::DriveMissing { folder, .. }) => Some(folder.clone()),
         _ => None,
     };
+    let is_offline = matches!(
+        LibraryData::global(cx).trouble(library.id),
+        Some(Trouble::DriveMissing { is_whole_library: true, .. })
+    );
+    let content = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .when(is_offline, |line| {
+            line.text_color(theme.colors.error).child(icon("wifi-off", px(14.))).child(t("shell.offline"))
+        })
+        .when(!is_offline, |line| line.child(content_text(library, cx)));
     let folders = library.roots.iter().map(|root| {
         let is_missing = missing.as_ref() == Some(&root.path);
         div()
@@ -114,7 +137,7 @@ pub fn library_card(library: &Library, cx: &App) -> gpui_kit::Stateful<gpui_kit:
             .gap(px(6.))
             .items_center()
             .child(explanation(root.path.display().to_string(), cx))
-            .when(is_missing, |row| row.child(icon("wifi-off", px(14.))).child(t("shell.offline")))
+            .when(is_missing && !is_offline, |row| row.child(icon("wifi-off", px(14.))).child(t("shell.offline")))
     });
     let name = library.name.clone();
     div()
@@ -132,7 +155,7 @@ pub fn library_card(library: &Library, cx: &App) -> gpui_kit::Stateful<gpui_kit:
                 .flex_1()
                 .min_w_0()
                 .child(div().text_size(theme.text.lead).font_weight(FontWeight::BOLD).child(library.name.clone()))
-                .child(kind)
+                .child(content)
                 .children(folders),
         )
 }

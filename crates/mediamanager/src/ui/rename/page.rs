@@ -1,13 +1,14 @@
 //! The preview. It is the only place that starts a rename, and only with what it shows.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement as _,
     KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, UniformListScrollHandle,
-    Window, div, px,
+    Window, div,
 };
 use mm_domain::ids::{ItemRef, JobId, LibraryId, Timestamp};
 use mm_domain::jobs::{ItemError, JobState};
@@ -16,15 +17,15 @@ use mm_domain::rename::{RenamePlan, RenameRun};
 
 use super::list::{self, Row};
 use super::model::{self, TitleChange};
+use super::running::{Slot, running, slots};
 use super::{outcome, tabs};
-use crate::app::actions::{Back, OpenSettings, Primary};
-use crate::app::backend::{self, Backend, error_text};
+use crate::app::actions::{Back, Primary};
+use crate::app::backend::{self, Backend, error_text, has_ended};
 use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
 use crate::app::title::Title;
-use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::{counter, crumb_with, empty};
 
@@ -32,7 +33,7 @@ pub enum Phase {
     Loading,
     Failed(SharedString),
     Preview(Preview),
-    Running { job: JobId, started: Timestamp, items: usize },
+    Running { job: JobId, started: Timestamp, items: usize, slots: Rc<[Slot]> },
     Done(Outcome),
 }
 
@@ -54,7 +55,7 @@ pub struct Outcome {
 }
 
 impl Preview {
-    fn new(plan: RenamePlan, titles: Vec<TitleChange>) -> Self {
+    pub fn new(plan: RenamePlan, titles: Vec<TitleChange>) -> Self {
         let mut preview = Self {
             plan: Arc::new(plan),
             titles: titles.into(),
@@ -89,11 +90,13 @@ pub struct RenamePage {
     /// `None`: all titles of the library.
     items: Option<Vec<ItemRef>>,
     pub phase: Phase,
-    templates: RenameTemplates,
+    pub(super) templates: RenameTemplates,
     pub scroll: UniformListScrollHandle,
     focus: FocusHandle,
     /// Whether the titles of the library were there to be asked for.
     asked: bool,
+    /// Started because files were gone; a new preview follows it.
+    scan: Option<JobId>,
     loading: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -105,6 +108,7 @@ impl RenamePage {
                 if !page.asked {
                     page.load(cx);
                 }
+                page.follow_scan(cx);
                 page.follow_job(cx);
                 cx.notify();
             }),
@@ -126,6 +130,7 @@ impl RenamePage {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             asked: false,
+            scan: None,
             loading: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -191,15 +196,30 @@ impl RenamePage {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         let started = Timestamp(i64::try_from(now.as_secs()).unwrap_or_default());
         let items = plan.items.len();
+        let slots = slots(preview, self.library, cx);
         if let Some(job) = commands::start_rename(self.library, plan, cx) {
-            self.phase = Phase::Running { job, started, items };
+            self.phase = Phase::Running { job, started, items, slots };
             cx.notify();
+        }
+    }
+
+    pub(super) fn scan(&mut self, cx: &App) {
+        self.scan = Backend::app(cx).map(|app| app.start_scan(self.library));
+    }
+
+    fn follow_scan(&mut self, cx: &mut Context<Self>) {
+        let Some(scan) = self.scan else { return };
+        if LibraryData::global(cx).jobs().iter().any(|job| job.progress.id == scan && has_ended(job)) {
+            self.scan = None;
+            if matches!(self.phase, Phase::Preview(_)) {
+                self.load(cx);
+            }
         }
     }
 
     /// Shows the result once the job has ended.
     fn follow_job(&mut self, cx: &mut Context<Self>) {
-        let Phase::Running { job, started, items } = self.phase else { return };
+        let Phase::Running { job, started, items, .. } = self.phase else { return };
         let ended = LibraryData::global(cx).jobs().iter().find(|known| known.progress.id == job);
         let Some(state) = ended.map(|known| known.progress.state) else { return };
         if matches!(state, JobState::Queued | JobState::Running) {
@@ -219,62 +239,6 @@ impl RenamePage {
                 }
             });
         });
-    }
-
-    /// The name rule in words the user wrote, and the way to change it.
-    fn rule(&self, cx: &App) -> gpui_kit::Div {
-        let theme = theme(cx);
-        let templates = &self.templates;
-        let is_shows = LibraryData::global(cx)
-            .library(self.library)
-            .is_some_and(|library| library.kind == mm_domain::library::LibraryKind::Tv);
-        let rules = if is_shows {
-            [
-                ("rename.rule_show", &templates.show_folder),
-                ("rename.rule_season", &templates.season_folder),
-                ("rename.rule_episode", &templates.episode_file),
-            ]
-            .to_vec()
-        } else {
-            [("rename.rule_folder", &templates.movie_folder), ("rename.rule_file", &templates.movie_file)].to_vec()
-        };
-        let part = |(label, template): (&'static str, &String)| {
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap(px(8.))
-                .child(div().flex_none().text_color(theme.colors.text_muted).child(t(label)))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .px(px(9.))
-                        .py(px(5.))
-                        .rounded(theme.radius_control)
-                        .border_1()
-                        .border_color(theme.colors.line)
-                        .bg(theme.colors.surface_sunken)
-                        .child(template.clone()),
-                )
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(20.))
-            .px(px(20.))
-            .py(px(8.))
-            .border_b_1()
-            .border_color(theme.colors.line)
-            .children(rules.into_iter().map(part))
-            .child(div().flex_1())
-            .child(
-                PushButton::new("rename-rules", t("rename.change_rules"))
-                    .quiet()
-                    .with_icon("settings")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
-            )
     }
 
     fn footer(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
@@ -318,7 +282,7 @@ impl Focusable for RenamePage {
 }
 
 impl Render for RenamePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let name = LibraryData::global(cx).library(self.library).map_or_default(|library| library.name.clone());
         let mut body: Vec<AnyElement> = Vec::new();
         match &self.phase {
@@ -330,16 +294,16 @@ impl Render for RenamePage {
                 body.push(empty(t("rename.failed"), text, false, vec![again], cx).into_any_element());
             }
             Phase::Preview(preview) if preview.titles.is_empty() => {
-                body.push(self.rule(cx).into_any_element());
+                body.push(self.rule(preview, cx).into_any_element());
                 body.push(empty(t("rename.none"), t("rename.none_text"), false, vec![], cx).into_any_element());
             }
             Phase::Preview(preview) => {
-                body.push(self.rule(cx).into_any_element());
+                body.push(self.rule(preview, cx).into_any_element());
                 body.push(list::header(preview, cx));
                 body.push(list::list(self, preview, cx));
                 body.push(self.footer(preview, cx));
             }
-            Phase::Running { job, .. } => body.extend(outcome::running(*job, cx)),
+            Phase::Running { job, slots, .. } => body.extend(running(*job, slots, window, cx)),
             Phase::Done(done) => body.extend(outcome::done(self.library, done, cx)),
         }
         div()

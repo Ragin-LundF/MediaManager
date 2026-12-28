@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 use gpui_kit::{App, AppContext as _, AsyncApp, BorrowAppContext as _};
 use mm_app::{AppEvent, JobStatus};
-use mm_domain::ids::{LibraryId, RootId};
-use mm_domain::jobs::JobState;
+use mm_domain::ids::{LibraryId, RootId, Timestamp};
+use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::{Library, LibraryKind};
+use time::OffsetDateTime;
 
 use super::{Backend, code_text};
 use crate::app::i18n::{t, tr};
 use crate::app::library_data::{LibraryData, Shelf, Trouble};
+use crate::app::library_look::Looks;
 use crate::app::title::{Title, TitleRow};
 use crate::ui::jobs::job_text;
 use crate::ui::widgets::toast_anywhere;
@@ -105,9 +107,12 @@ pub fn show_jobs(cx: &mut App) {
     LibraryData::update(cx, |data| data.set_jobs(jobs));
 }
 
-/// Tells the user about jobs that ended with problems, once each.
+/// Notes when scans ended, and tells the user about jobs that ended with problems, once each.
 fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
     for job in jobs.filter(has_ended) {
+        if let (JobKind::Scan, JobState::Done, Some(library)) = (job.progress.kind, job.progress.state, job.library) {
+            Looks::note_scan(library, Timestamp(OffsetDateTime::now_utc().unix_timestamp()), cx);
+        }
         let id = job.progress.id;
         let is_failed = job.progress.state == JobState::Failed;
         let count = job.progress.error_count;

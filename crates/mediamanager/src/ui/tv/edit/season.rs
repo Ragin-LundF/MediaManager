@@ -29,6 +29,7 @@ pub fn setup(season: Season, library: LibraryId, cx: &App) -> Setup {
         picture: picture(image_of(&season.files, ArtworkKind::Poster), 1.5, season.show_id),
         changed: changed_text(library, cx),
         saved: "form.saved",
+        count: 1,
         save: Rc::new(move |changes, locked, _, cx| {
             let mut after = apply_changes(season.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);

@@ -56,6 +56,7 @@ fn setup(movie: Movie, sets: Vec<MovieSet>, cx: &App) -> Setup {
         }),
         changed: if super::writes_nfo(library, cx) { "form.changed_nfo" } else { "form.changed" },
         saved: "form.saved",
+        count: 1,
         save: Rc::new(move |changes, locked, _, cx| {
             let mut after =
                 apply_changes(movie.clone(), changes, |movie, id, value| set_field(movie, id, value, &known.sets))?;
@@ -110,7 +111,7 @@ fn bulk_setup(library: LibraryId, items: Vec<ItemRef>, sets: Vec<MovieSet>, cx: 
     fields.push(Field::new("no_rating", "bulk_edit.no_rating", Kind::YesNo, None, Some(Value::YesNo(false))));
     fields.push(Field::new("lock", "bulk_edit.lock", Kind::YesNo, None, None).hint("bulk_edit.lock_hint"));
 
-    let sets = known.sets;
+    let (sets, count) = (known.sets, titles.len());
     Setup {
         library,
         groups: vec![Group { title: "bulk_edit.title", fields }],
@@ -118,6 +119,7 @@ fn bulk_setup(library: LibraryId, items: Vec<ItemRef>, sets: Vec<MovieSet>, cx: 
         picture: Rc::new(move |width, window, cx| covers(&titles, library, width, window, cx)),
         changed: "bulk_edit.changed",
         saved: "bulk_edit.started",
+        count,
         save: Rc::new(move |changes, _, window, cx| {
             for change in bulk_changes(changes, &common, &sets).map_err(|problem| vec![problem])? {
                 commands::run(Command::Change(library, items.clone(), change), window, cx);

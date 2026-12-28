@@ -1,6 +1,7 @@
 //! The left part of the page: the head of the show and a shelf per season. Only lines in sight are drawn.
 
 mod block;
+mod card;
 mod lines;
 
 use std::ops::Range;
@@ -59,7 +60,7 @@ impl ShowPage {
             range
                 .map(|line| match &lines.list[line] {
                     Line::Head => page.head(&shown, is_wide, window, cx).into_any_element(),
-                    Line::Season(index) => page.heading(&shown, *index, is_wide, cx).into_any_element(),
+                    Line::Season(index) => page.heading(&shown, *index, cx).into_any_element(),
                     Line::Blocks(blocks) => page.blocks(&shown, blocks.clone(), window, cx).into_any_element(),
                 })
                 .collect::<Vec<AnyElement>>()
@@ -208,7 +209,7 @@ impl ShowPage {
             }))
     }
 
-    fn heading(&self, shown: &Shown, index: usize, is_wide: bool, cx: &mut Context<Self>) -> Div {
+    fn heading(&self, shown: &Shown, index: usize, cx: &mut Context<Self>) -> Div {
         let theme = theme(cx);
         let Some(season) = self.seasons.list.get(index) else { return div() };
         let number_of = season.number;
@@ -238,7 +239,6 @@ impl ShowPage {
         let muted = || div().flex().flex_none().items_center().gap(px(5.)).text_color(theme.colors.text_muted);
         let is_numbered = number_of.is_some();
         let count = tr("common.of", &[("a", &number(season.present)), ("b", &number(season.total))]);
-        let watched = watched_text(season.watched, season.present).filter(|_| is_wide || season.is_watched());
         let items = self.season_items(season);
         let target = self.target(shown.library, items, format!("{} {name}", shown.title.name()));
         let watch = Act::watch(!season.is_watched());
@@ -249,7 +249,12 @@ impl ShowPage {
         }
         let watch_button = {
             let target = target.clone();
-            PushButton::icon(("watch", index), watch.icon(), watch.text())
+            let text = watched_text(season.watched, season.present);
+            PushButton::new(("watch", index), text.unwrap_or_else(|| t("facet.not_watched").to_owned()))
+                .quiet()
+                .with_icon("eye")
+                .muted(season.watched == 0)
+                .tip(watch.text())
                 .hint(watch.obstacle(&target, cx))
                 .on_click(move |_, window, cx| watch.run(&target, window, cx))
         };
@@ -262,7 +267,6 @@ impl ShowPage {
             .child(title)
             .when(is_numbered, |line| line.child(muted().child(count)))
             .children(is_numbered.then(|| self.season_state(season, cx)))
-            .children(watched.map(|text| muted().child(icon("eye", px(16.))).child(text)))
             .child(div().flex_1())
             .when(season.present > 0, |line| {
                 line.child(div().flex().flex_none().child(watch_button).child(more(
@@ -311,6 +315,7 @@ impl ShowPage {
         };
         let season = self.seasons.list.iter().position(|season| season.blocks.contains(&blocks.start));
         let season_is_watched = season.is_some_and(|index| self.seasons.list[index].is_watched());
+        let has_keyboard = self.blocks_focus.is_focused(window);
         let mut row = div().flex().gap(px(BLOCK_GAP)).px(px(INSET)).pt(px(RISE));
         for index in blocks {
             let place = &self.seasons.blocks[index];
@@ -321,6 +326,7 @@ impl ShowPage {
                 band: BANDS[season.unwrap_or_default() % BANDS.len()],
                 is_chosen: matches!(self.subject, Subject::Episode(id) if episodes.iter().any(|row| row.id == id)),
                 is_selected: self.is_selected(index),
+                is_focused: has_keyboard && self.cursor == index,
                 shows_watched: place.is_watched && !season_is_watched,
             };
             let block = block(("block", index), episodes, &look, window, cx).on_click(cx.listener(

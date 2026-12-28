@@ -1,6 +1,7 @@
 //! Every picture on screen: posters and turned text. A view asks for one while it renders and gets it, or `None` and a
 //! redraw once it is ready. Loading runs on worker threads; memory is bounded, and evicted pictures free their texture.
 
+mod alike;
 pub mod turned_text;
 
 use std::collections::{HashMap, HashSet};
@@ -67,6 +68,16 @@ pub fn cover(image: ImageRef, width: Pixels, window: &Window, cx: &mut App) -> O
         let store = cx.global::<Store>();
         COVER_WIDTHS.iter().rev().find_map(|width| store.entries.get(&Key::Cover(image, *width))?.picture.clone())
     })
+}
+
+/// Whether both are the same picture, perhaps in other sizes. `false` while one of them is not loaded.
+pub fn are_alike(one: ImageRef, other: ImageRef, cx: &App) -> bool {
+    let store = cx.global::<Store>();
+    let loaded = |image| {
+        let entry = |width| store.entries.get(&Key::Cover(image, width))?.picture.as_deref();
+        COVER_WIDTHS.into_iter().find_map(entry)
+    };
+    loaded(one).zip(loaded(other)).is_some_and(|(one, other)| alike::are_alike(one, other))
 }
 
 /// The colours of a poster, from its smallest picture.

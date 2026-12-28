@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::platform::current_headless_renderer;
-use gpui_kit::{HeadlessAppContext, px, size};
+use gpui_kit::{HeadlessAppContext, InputEvent as _, KeyUpEvent, px, size};
 use gpui_platform_apple::AppleTextSystem;
 
 use crate::app::actions::OpenPalette;
@@ -55,7 +55,12 @@ fn paint(file: &Path, link: &Link) {
     .unwrap();
     settle(&mut cx);
     for key in link.keys.clone() {
-        cx.update_window(window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_keystroke(key.clone(), cx);
+            // Buttons click when the key is let go.
+            window.dispatch_event(KeyUpEvent { keystroke: key }.to_platform_input(), cx);
+        })
+        .unwrap();
         settle(&mut cx);
     }
     cx.capture_screenshot(window).unwrap().save(file).unwrap();

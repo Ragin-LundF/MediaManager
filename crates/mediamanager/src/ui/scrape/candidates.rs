@@ -29,15 +29,27 @@ const GAP: f32 = 20.;
 /// How far a card rises under the mouse.
 const LIFT: f32 = 6.;
 
-/// The likeliest title is bigger than the others.
-fn widths(count: usize, room: f32, is_narrow: bool, is_short: bool) -> (f32, f32) {
+/// The widest the first cover gets when there is room.
+const WIDEST: f32 = 260.;
+/// With no more titles than this, a wide window has room for the plot beside them.
+const BESIDE: usize = 3;
+
+/// The likeliest title is bigger than the others. `height` is that of the window.
+fn widths(count: usize, room: f32, height: f32, is_narrow: bool, is_short: bool) -> (f32, f32) {
     let (best, other) = match (is_short, is_narrow) {
         (true, _) => (128., 118.),
         (_, true) => (172., 128.),
         _ => (200., 156.),
     };
     let others = u8::try_from(count.saturating_sub(1)).map_or(0., f32::from);
-    let scale = ((room - others * GAP) / (best + others * other)).min(1.);
+    let scale = (room - others * GAP) / (best + others * other);
+    if is_narrow || is_short {
+        return (best * scale.min(1.), other * scale.min(1.));
+    }
+    // Above and below the covers: the bars, the texts, the shelf, and the plot unless it stands beside them.
+    let texts = if count <= BESIDE { 530. } else { 610. };
+    let tallest = ((height - texts) / 1.5).clamp(best, WIDEST);
+    let scale = scale.min(tallest / best);
     (best * scale, other * scale)
 }
 
@@ -49,11 +61,12 @@ impl MatchPage {
         let (is_narrow, is_short) = (view.width < px(1180.), view.height <= px(800.));
         let left = if is_narrow { NARROW } else { WIDE };
         let room = f32::from(view.width) - RAIL_WIDTH - left - 2. * PADDING;
+        let widths = |count| widths(count, room, f32::from(view.height), is_narrow, is_short);
         let answer = match self.answer() {
             Some(Answer::Ready(results)) if results.is_empty() => {
                 message(t("match.nothing_found"), t("match.nothing_found_text").into(), None, cx)
             }
-            Some(Answer::Ready(_)) => self.cards(widths(self.results().len(), room, is_narrow, is_short), window, cx),
+            Some(Answer::Ready(_)) => self.cards(widths(self.results().len()), window, cx),
             Some(Answer::Failed(trouble)) => {
                 let (title, text) = trouble.texts();
                 let page = cx.weak_entity();
@@ -62,10 +75,24 @@ impl MatchPage {
                 });
                 message(title, text, Some(way_out), cx)
             }
-            Some(Answer::Waiting) | None => waiting(widths(3, room, is_narrow, is_short), cx),
+            Some(Answer::Waiting) | None => waiting(widths(3), cx),
         };
         let shown = self.hovered.unwrap_or(self.chosen);
         let plot = self.results().get(shown).filter(|_| !is_short).and_then(|result| result.overview.clone());
+        let is_beside = !is_narrow && self.results().len() <= BESIDE;
+        let plot = plot.map(|plot| {
+            div()
+                .debug_selector(|| "plot".into())
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .line_height(relative(1.55))
+                .map(|line| if is_beside { line.flex_1().mt(px(18.)) } else { line.flex_none().mt(px(16.)) })
+                .min_w_0()
+                .max_w(px(640.))
+                .child(div().pt(px(1.)).child(KeyHint((shown + 1).to_string().into())))
+                .child(div().min_w_0().line_clamp(if is_beside { 14 } else { 4 }).child(plot))
+        });
         let theme = theme(cx);
         div().flex().flex_1().min_h_0().child(self.file(index, is_narrow, is_short, window, cx)).child(
             div()
@@ -88,20 +115,12 @@ impl MatchPage {
                         .line_height(relative(1.15))
                         .child(theme.title_case(t("match.title"))),
                 )
-                .child(answer)
-                .children(plot.map(|plot| {
-                    div()
-                        .debug_selector(|| "plot".into())
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .gap(px(8.))
-                        .mt(px(16.))
-                        .max_w(px(640.))
-                        .line_height(relative(1.55))
-                        .child(div().pt(px(1.)).child(KeyHint((shown + 1).to_string().into())))
-                        .child(div().min_w_0().line_clamp(4).child(plot))
-                }))
+                .map(|column| match plot {
+                    Some(plot) if is_beside => {
+                        column.child(div().flex().flex_none().items_start().gap(px(28.)).child(answer).child(plot))
+                    }
+                    plot => column.child(answer).children(plot),
+                })
                 .child(div().flex_1().min_h(px(14.)))
                 .child(self.search_row(index, cx)),
         )
@@ -313,12 +332,21 @@ mod tests {
 
     #[test]
     fn five_cards_fit_into_the_smallest_window() {
-        for (room, is_narrow, is_short) in [(1024., false, false), (634., true, true), (634., true, false)] {
-            let (best, other) = widths(5, room, is_narrow, is_short);
+        for (room, height, is_narrow, is_short) in
+            [(1024., 1200., false, false), (634., 700., true, true), (634., 920., true, false)]
+        {
+            let (best, other) = widths(5, room, height, is_narrow, is_short);
             assert!(best + 4. * (other + GAP) <= room + 0.01, "{best} {other}");
             assert!(other >= 100., "still a poster: {other}");
         }
-        assert_eq!(widths(1, 634., false, false), (200., 156.));
+        assert_eq!(widths(1, 634., 700., true, false), (172., 128.));
+    }
+
+    #[test]
+    fn a_few_cards_grow_in_a_wide_window() {
+        let (best, other) = widths(2, 1024., 920., false, false);
+        assert!(best > 250. && best <= WIDEST && other > 195., "{best} {other}");
+        assert!(widths(4, 1024., 820., false, false).0 <= 200., "a low window has no room for them");
     }
 
     #[test]

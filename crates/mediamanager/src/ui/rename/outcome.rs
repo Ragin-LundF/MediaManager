@@ -1,10 +1,10 @@
-//! While a rename runs, and what came of it.
+//! What came of a rename.
 
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use mm_domain::ids::{JobId, LibraryId};
+use mm_domain::ids::LibraryId;
 use mm_domain::jobs::{ErrorCode, JobState};
 use mm_domain::rename::RenameRunState;
 
@@ -13,12 +13,11 @@ use crate::app::actions::{Back, Go};
 use crate::app::backend::code_text;
 use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
-use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::ui::jobs::open_item;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::{counter, leader};
+use crate::ui::widgets::counter;
 
 pub fn waiting(text: &str, cx: &App) -> AnyElement {
     let theme = theme(cx);
@@ -31,31 +30,6 @@ pub fn waiting(text: &str, cx: &App) -> AnyElement {
         .text_color(theme.colors.text_muted)
         .child(text)
         .into_any_element()
-}
-
-/// Progress of the running job, with the way to stop it.
-pub fn running(job: JobId, cx: &mut Context<RenamePage>) -> Vec<AnyElement> {
-    let progress = LibraryData::global(cx).jobs().iter().find(|known| known.progress.id == job);
-    let (done, total) = progress.map_or((0, 0), |known| (known.progress.done, known.progress.total.unwrap_or(0)));
-    let current = progress.and_then(|known| known.progress.current.clone()).unwrap_or_default();
-    let percent = u64::from(done) * 100 / u64::from(total.max(1));
-    let counted = tr("common.of", &[("a", &number(done as usize)), ("b", &number(total as usize))]);
-    let theme = theme(cx);
-    let body = div()
-        .debug_selector(|| "rename-running".into())
-        .flex()
-        .flex_col()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(12.))
-        .child(leader(u32::try_from(percent).unwrap_or(100), cx))
-        .child(div().font_weight(gpui_kit::FontWeight::BOLD).child(counted))
-        .child(div().max_w(px(520.)).truncate().text_color(theme.colors.text_muted).child(current));
-    let stop = PushButton::new("stop-rename", t("activity.stop"))
-        .large()
-        .on_click(move |_, _, cx| commands::cancel_job(job, cx));
-    vec![body.into_any_element(), counter(t("rename.running"), vec![stop.into_any_element()], cx).into_any_element()]
 }
 
 pub fn done(library: LibraryId, outcome: &Outcome, cx: &mut Context<RenamePage>) -> Vec<AnyElement> {

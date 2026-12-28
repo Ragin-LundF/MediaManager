@@ -3,6 +3,7 @@ name = "mm-files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 description = "Safe writes, journalled rename and undo, OS trash, image downloads, thumbnail cache."
 
 [dependencies]

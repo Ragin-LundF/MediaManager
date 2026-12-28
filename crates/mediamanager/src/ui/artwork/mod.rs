@@ -1,6 +1,7 @@
 //! Choosing images for a movie, set, show, season or episode.
 
 mod aside;
+mod bar;
 mod grid;
 mod own_image;
 mod page;

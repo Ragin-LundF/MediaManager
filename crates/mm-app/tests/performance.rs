@@ -3,10 +3,12 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::{fixture, wait};
-use mm_app::{AppEvent, BulkChange};
+use common::world::World;
+use common::{Fixture, Secrets, fixture, library, wait};
+use mm_app::{App, AppEvent, BulkChange};
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::LibraryKind;
@@ -84,4 +86,57 @@ fn five_thousand_movies() {
     let start = Instant::now();
     assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
     println!("rename: {:?}", start.elapsed());
+}
+
+/// Measures a library of `examples/generate_library.rs` with the real `ffprobe`, and leaves the data for the app:
+///
+/// `MEDIAMANAGER_LIBRARY=<generated folder> MEDIAMANAGER_DATA=<new folder> cargo test --release -p mm-app
+/// --test performance generated -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a generated library"]
+fn a_generated_library() {
+    let folder = |name| PathBuf::from(std::env::var_os(name).expect(name));
+    let (media, data) = (folder("MEDIAMANAGER_LIBRARY"), folder("MEDIAMANAGER_DATA"));
+    assert!(!data.join("library.db").exists(), "a new folder for the data, please");
+    let world = World::default();
+    let (app, events) = App::open_with(&data, Box::new(Secrets::default()), Box::new(world.clone())).unwrap();
+    let fixture = Fixture { app, events, secrets: Secrets::default(), world, folder: tempfile::tempdir().unwrap() };
+    let run = |label: &str, job| {
+        let start = Instant::now();
+        while matches!(
+            fixture.app.jobs().iter().find(|status| status.progress.id == job).unwrap().progress.state,
+            JobState::Queued | JobState::Running
+        ) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("{label}: {:?}, {} errors", start.elapsed(), fixture.app.job_errors(job).len());
+    };
+    let folders = [("Filme", LibraryKind::Movies), ("Serien", LibraryKind::Tv), ("Kinderserien", LibraryKind::Tv)];
+    let libraries = folders
+        .map(|(name, kind)| (name, wait(fixture.app.save_library(library(name, kind, &[&media.join(name)]))).unwrap()));
+    for (name, library) in libraries {
+        run(&format!("first scan of {name}"), fixture.app.start_scan(library));
+        let probe = fixture.app.jobs().iter().rfind(|job| job.progress.kind == JobKind::Probe).unwrap().progress.id;
+        run("  ffprobe", probe);
+        run("  unchanged rescan", fixture.app.start_scan(library));
+    }
+    let start = Instant::now();
+    let movies = wait(fixture.app.movies(Some(libraries[0].1))).unwrap();
+    println!("list of {} movies: {:?}", movies.len(), start.elapsed());
+    let start = Instant::now();
+    let shows = wait(fixture.app.shows(None)).unwrap();
+    println!(
+        "list of {} shows, {} episodes: {:?}",
+        shows.len(),
+        shows.iter().map(|show| show.episode_count).sum::<u32>(),
+        start.elapsed()
+    );
+    let start = Instant::now();
+    for movie in &movies[..100] {
+        wait(fixture.app.movie(movie.id)).unwrap().unwrap();
+    }
+    println!("a movie with all details: {:?}", start.elapsed() / 100);
+    let start = Instant::now();
+    wait(fixture.app.episodes(shows[0].id)).unwrap();
+    println!("the {} episodes of a show: {:?}", shows[0].episode_count, start.elapsed());
 }

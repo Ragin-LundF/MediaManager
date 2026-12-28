@@ -1,5 +1,8 @@
 //! The old and new names, one row each, drawn only as far as they are on screen.
 
+mod diff;
+mod solve;
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -12,12 +15,13 @@ use gpui_kit::{
     Window, div, px, uniform_list,
 };
 
-use super::diff::changed;
 use super::model::{TitleChange, reason_key};
 use super::page::{Phase, Preview, RenamePage};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
+use diff::changed;
+use solve::solution;
 
 const ROW: f32 = 36.;
 const BOX_WIDTH: f32 = 36.;
@@ -76,15 +80,15 @@ pub fn list(page: &RenamePage, preview: &Preview, cx: &mut Context<RenamePage>) 
     let draw = cx.processor(|page: &mut RenamePage, range: Range<usize>, _: &mut Window, cx| {
         let Phase::Preview(preview) = &page.phase else { return Vec::new() };
         let rows = range.filter_map(|index| preview.rows.get(index).copied());
-        rows.map(|row| draw_row(preview, row, cx)).collect()
+        rows.map(|row| draw_row(page, preview, row, cx)).collect()
     });
     uniform_list("rename-list", preview.rows.len(), draw).track_scroll(&page.scroll).flex_1().into_any_element()
 }
 
-fn draw_row(preview: &Preview, row: Row, cx: &mut Context<RenamePage>) -> AnyElement {
+fn draw_row(page: &RenamePage, preview: &Preview, row: Row, cx: &mut Context<RenamePage>) -> AnyElement {
     match row {
         Row::Title(title) => title_row(preview, title, cx),
-        Row::Reason(title, reason) => reason_row(preview, title, reason, cx),
+        Row::Reason(title, reason) => reason_row(page, preview, title, reason, cx),
         Row::Change(title, change) => change_row(preview, title, change, cx),
     }
 }
@@ -146,10 +150,18 @@ fn title_row(preview: &Preview, index: usize, cx: &mut Context<RenamePage>) -> A
         .into_any_element()
 }
 
-fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &App) -> AnyElement {
+fn reason_row(
+    page: &RenamePage,
+    preview: &Preview,
+    index: usize,
+    reason: usize,
+    cx: &mut Context<RenamePage>,
+) -> AnyElement {
     let theme = theme(cx);
     let conflict = &preview.titles[index].conflicts[reason];
     let text = t(reason_key(conflict.reason));
+    let id = index * REASONS + reason;
+    let solution = solution(page, preview, index, conflict, id, cx);
     let path: SharedString = conflict.path.display().to_string().into();
     line(cx)
         .debug_selector(move || format!("reason {index}"))
@@ -158,7 +170,7 @@ fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &App) -> AnyEl
         .child(div().flex_none().font_weight(FontWeight::BOLD).text_color(theme.colors.error).child(text))
         .child(
             div()
-                .id(("conflict-path", index * REASONS + reason))
+                .id(("conflict-path", id))
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -166,17 +178,37 @@ fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &App) -> AnyEl
                 .child(path.clone())
                 .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
         )
+        .children(solution)
         .into_any_element()
 }
 
 fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<RenamePage>) -> AnyElement {
-    let theme = theme(cx);
     let title = &preview.titles[index];
-    let change_at = change;
-    let change = &title.changes[change_at];
+    let at = change;
+    let change = &title.changes[at];
     let (from, to) = title.sides(change);
-    let off = change.conflicted || preview.left_out.contains(&index);
-    let (removed, added) = changed(&from, &to);
+    let look = ChangeLook {
+        is_folder: change.is_folder,
+        has_conflict: change.conflicted,
+        is_off: change.conflicted || preview.left_out.contains(&index),
+    };
+    change_line(index * 100_000 + at, &from, &to, look, cx)
+        .debug_selector(move || format!("change {index} {at}"))
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct ChangeLook {
+    pub is_folder: bool,
+    pub has_conflict: bool,
+    /// It keeps its name, so the differences do not matter.
+    pub is_off: bool,
+}
+
+/// An old and a new name beside each other, with their differences marked. `id` tells the lines of a list apart.
+pub fn change_line(id: usize, from: &str, to: &str, look: ChangeLook, cx: &App) -> gpui_kit::Div {
+    let theme = theme(cx);
+    let (removed, added) = if look.is_off { Default::default() } else { changed(from, to) };
     let cut = HighlightStyle {
         background_color: Some(theme.colors.diff_cut),
         strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: None }),
@@ -187,11 +219,10 @@ fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<R
         font_weight: Some(FontWeight::BOLD),
         ..Default::default()
     };
-    let side = |id: &'static str, text: &str, marks: Vec<Range<usize>>, style: HighlightStyle| {
+    let side = |name: &'static str, text: &str, marks: Vec<Range<usize>>, style: HighlightStyle| {
         let full: SharedString = text.to_owned().into();
-        let marks = if off { Vec::new() } else { marks };
         div()
-            .id((id, index * 100_000 + change_at))
+            .id((name, id))
             .flex_1()
             .flex_basis(px(0.))
             .min_w_0()
@@ -199,13 +230,12 @@ fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<R
             .child(StyledText::new(full.clone()).with_highlights(marks.into_iter().map(|mark| (mark, style))))
             .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
     };
-    let kind = if change.is_folder { "folder" } else { "file" };
+    let kind = if look.is_folder { "folder" } else { "file" };
     line(cx)
-        .debug_selector(move || format!("change {index} {change_at}"))
         .gap(px(12.))
-        .when(change.is_folder, |row| row.font_weight(FontWeight::SEMIBOLD))
-        .when(change.conflicted, |row| row.bg(theme.colors.error.opacity(0.08)))
-        .when(off, |row| row.text_color(theme.colors.text_muted))
+        .when(look.is_folder, |row| row.font_weight(FontWeight::SEMIBOLD))
+        .when(look.has_conflict, |row| row.bg(theme.colors.error.opacity(0.08)))
+        .when(look.is_off, |row| row.text_color(theme.colors.text_muted))
         .child(
             div()
                 .w(px(BOX_WIDTH))
@@ -214,8 +244,7 @@ fn change_row(preview: &Preview, index: usize, change: usize, cx: &mut Context<R
                 .justify_end()
                 .child(icon(kind, px(16.)).text_color(theme.colors.text_muted)),
         )
-        .child(side("old", &from, removed, cut))
+        .child(side("old", from, removed, cut))
         .child(div().w(px(ARROW_WIDTH - 12.)).flex_none().child(icon("arrow-right", px(16.))))
-        .child(side("new", &to, added, fresh))
-        .into_any_element()
+        .child(side("new", to, added, fresh))
 }

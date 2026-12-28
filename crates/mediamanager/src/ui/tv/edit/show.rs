@@ -38,6 +38,7 @@ pub fn setup(show: Show, cx: &App) -> Setup {
         picture: picture(None, 1.5, show.id),
         changed: changed_text(library, cx),
         saved: "form.saved",
+        count: 1,
         save: Rc::new(move |changes, locked, _, cx| {
             let mut after = apply_changes(show.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);

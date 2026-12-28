@@ -3,6 +3,7 @@ name = "mm-scan"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 description = "Walks library roots, groups files into movies and shows, detects changes. Read-only."
 
 [dependencies]

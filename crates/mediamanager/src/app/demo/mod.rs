@@ -15,12 +15,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::App;
-use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, ShowId};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, ShowId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
 use super::backend::online;
 use super::library_data::{ImageBytes, Job, LibraryData, LoadImage, Shelf, Trouble};
+use super::library_look::Looks;
 use titles::DemoTitle;
 
 pub const MOVIES: LibraryId = LibraryId(1);
@@ -85,6 +86,9 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     }
     data.set_jobs(jobs());
     cx.set_global(data);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    Looks::note_scan(MOVIES, Timestamp(now), cx);
+    Looks::note_scan(DOCUMENTARIES, Timestamp(now - 3 * 86_400), cx);
     cx.set_global(scrape::State(state.map(str::to_owned)));
 }
 

@@ -11,6 +11,8 @@ mod pictures;
 mod providers;
 mod rename;
 mod scrape;
+#[cfg(target_os = "macos")]
+mod scrolling;
 mod sets;
 mod settings;
 #[cfg(target_os = "macos")]

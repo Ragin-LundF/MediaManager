@@ -32,6 +32,7 @@ pub fn setup(episode: Episode, library: LibraryId, cx: &App) -> Setup {
         picture: picture(image_of(&episode.files, ArtworkKind::Thumb), 9. / 16., episode.show_id),
         changed: changed_text(library, cx),
         saved: "form.saved",
+        count: 1,
         save: Rc::new(move |changes, locked, _, cx| {
             let mut after = apply_changes(episode.clone(), changes, set)?;
             after.locked = locked.unwrap_or(after.locked);

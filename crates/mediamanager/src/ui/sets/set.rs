@@ -18,13 +18,19 @@ use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::app::title::Title;
+use crate::ui::RAIL_WIDTH;
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::shelf::{Standing, cover};
+use crate::ui::widgets::controls::{PushButton, on_demand};
+use crate::ui::widgets::shelf::{Standing, board, cover};
 use crate::ui::widgets::{confirm, crumb, empty, toast, toast_with_undo};
 
 const COVER_WIDTH: f32 = 132.;
+const GAP: f32 = 20.;
+/// Between the edge of a board and its first cover.
+const INSET: f32 = 12.;
+/// Space around the page, with the insets.
+const SIDE: f32 = 32. + INSET;
 
 pub fn page(library: LibraryId, id: MovieSetId, window: &mut Window, cx: &mut App) -> Page {
     let view = cx.new(|cx| SetPage::new(library, id, window, cx));
@@ -256,21 +262,26 @@ impl SetPage {
         });
     }
 
-    fn covers(&self, set: &MovieSet, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn shelves(&self, set: &MovieSet, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let color = color(self.library, cx);
         let can_change = commands::no_changes(self.library, cx).is_none();
         let last = set.movies.len().saturating_sub(1);
         let mut covers: Vec<AnyElement> = Vec::new();
+        let room = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE;
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few covers")]
+        let in_a_row = ((room + GAP) / (COVER_WIDTH + GAP)).max(1.) as usize;
         for (index, id) in set.movies.iter().copied().enumerate() {
             // Its library is still loading.
             let Some(title) = self.title(id, cx).cloned() else { continue };
             let front = cover(("movie", index), &title, color, px(COVER_WIDTH), Standing::default(), window, cx)
                 .focusable(true)
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(Go(Route::Movie(id))), cx));
-            let tools = div()
+            let focus = window.use_keyed_state(("tools", index), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+            let group = SharedString::from(format!("set-movie-{index}"));
+            let tools = on_demand(group.clone(), &focus, window, cx)
                 .flex()
-                .justify_between()
+                .debug_selector(|| format!("set-tools-{index}"))
                 .child(
                     PushButton::icon(("earlier", index), "chevron-left", t("sets.earlier"))
                         .disabled(!can_change || index == 0)
@@ -290,18 +301,38 @@ impl SetPage {
             covers.push(
                 div()
                     .debug_selector(|| format!("set-movie-{index}"))
+                    .group(group)
+                    .track_focus(&focus)
                     .flex()
                     .flex_col()
                     .w(px(COVER_WIDTH))
-                    .gap(px(4.))
                     .child(front)
-                    .child(div().mt(px(6.)).truncate().child(title.name().to_owned()))
-                    .child(div().text_size(theme.text.small).text_color(theme.colors.text_muted).child(year))
-                    .child(tools)
+                    .child(div().mt(theme.board_height + px(8.)).truncate().child(title.name().to_owned()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(theme.text.small)
+                            .text_color(theme.colors.text_muted)
+                            .child(year)
+                            .child(tools),
+                    )
                     .into_any_element(),
             );
         }
-        div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(24.)).pt(px(12.)).children(covers)
+        let mut covers = covers.into_iter();
+        let rows = std::iter::from_fn(|| {
+            let row: Vec<_> = covers.by_ref().take(in_a_row).collect();
+            (!row.is_empty()).then_some(row)
+        });
+        let rows = rows.map(|row| {
+            // The covers stand on it, their names are below it.
+            let board = div().absolute().left_0().right_0().top(px(COVER_WIDTH * 1.5)).child(board(cx));
+            div().relative().child(board).child(div().flex().gap(px(GAP)).px(px(INSET)).children(row))
+        });
+        let rows: Vec<_> = rows.collect();
+        div().flex().flex_col().gap(px(24.)).pt(px(12.)).children(rows)
     }
 }
 
@@ -330,7 +361,7 @@ impl Render for SetPage {
                         .px(px(32.))
                         .pb(px(32.))
                         .child(self.header(&set, cx))
-                        .child(self.covers(&set, window, cx))
+                        .child(self.shelves(&set, window, cx))
                         .child(self.add_movies(&set, window, cx)),
                 )
                 .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)))

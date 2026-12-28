@@ -36,6 +36,17 @@ fn arrows_choose_and_space_shows_it_big(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_image_in_use_is_marked_and_not_offered_again(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("lib/movies", cx);
+    go(&workspace, Link::parse("artwork/movies-9").route, cx);
+    wait_for("image-now", cx);
+    assert!(cx.debug_bounds("PushButton primary").is_none());
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("PushButton primary").is_some());
+}
+
+#[gpui_kit::test]
 fn seasons_and_episodes_have_images_too(cx: &mut TestAppContext) {
     let (workspace, cx) = start("lib/series", cx);
     let Route::Show(show) = Link::parse("show/series-1").route else { panic!("a show") };

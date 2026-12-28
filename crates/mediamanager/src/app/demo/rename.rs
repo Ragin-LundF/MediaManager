@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui_kit::App;
-use mm_domain::ids::{ItemRef, RenameRunId, RootId, Timestamp};
+use mm_domain::ids::{ItemRef, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
 use mm_domain::rename::{
-    ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan, RenameRun, RenameRunState,
+    ConflictReason, ItemRename, JournaledOperation, RenameConflict, RenameOperation, RenamePlan, RenameRun,
+    RenameRunState,
 };
 
 use crate::app::backend::rename::Planned;
@@ -45,6 +46,28 @@ fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRenam
         conflicts: conflicts.into_iter().collect(),
         stamp: 0,
     }
+}
+
+/// The journal of one of [`runs`].
+pub fn operations(run: RenameRunId) -> Vec<JournaledOperation> {
+    let names = ["Salt Road", "Tin Moon", "The Glass Orchard", "Night Ferry", "Paper Lions"];
+    let first = usize::try_from(run.0).unwrap_or_default() % names.len();
+    let names = names.iter().cycle().skip(first).take(names.len()).enumerate();
+    let items = names.flat_map(|(index, name)| {
+        let item = item(0, ItemRef::Movie(MovieId(0)), name, Some(1984 + u16::try_from(index).unwrap_or_default()));
+        item.operations.into_iter().map(move |operation| (item.item, operation))
+    });
+    items
+        .zip(1..)
+        .map(|((item, operation), id)| JournaledOperation {
+            id: RenameOperationId(id),
+            item,
+            also: Vec::new(),
+            root_id: RootId(1),
+            operation,
+            done: true,
+        })
+        .collect()
 }
 
 pub fn runs() -> Vec<RenameRun> {

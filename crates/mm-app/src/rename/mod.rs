@@ -12,7 +12,7 @@ use mm_domain::ids::{ItemRef, JobId, LibraryId, MovieId, RenameRunId};
 use mm_domain::jobs::JobKind;
 use mm_domain::movies::{Movie, MovieSet};
 use mm_domain::profile::RenameTemplates;
-use mm_domain::rename::{RenamePlan, RenameRun, RenameRunState};
+use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRun, RenameRunState};
 use mm_naming::plan::{ExistingFiles, MovieToRename, ShowToRename, plan_movies, plan_shows};
 use mm_store::Store;
 use rayon::prelude::*;
@@ -44,6 +44,11 @@ impl App {
     /// The rename history, newest first.
     pub fn rename_runs(&self) -> Reply<Vec<RenameRun>> {
         self.run(|core| Ok(core.store.rename_runs()?))
+    }
+
+    /// What a run of the history did or tried to do, in its order.
+    pub fn rename_operations(&self, run: RenameRunId) -> Reply<Vec<JournaledOperation>> {
+        self.run(move |core| Ok(core.store.rename_operations(run)?))
     }
 
     /// Renames that were cut off when the app ended the last time, newest first. An undo puts everything back; without

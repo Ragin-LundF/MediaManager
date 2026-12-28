@@ -4,7 +4,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, SharedString, Styled, Subscription, Window, div, px,
 };
 
 use super::list::{Changed, ListEditor};
@@ -169,6 +169,7 @@ impl Editor {
                     .rounded(theme.radius_control)
                     .label(text.clone())
                     .accessibility_label(format!("{label}: {text}"))
+                    .when(value.is_none(), |button| button.text_color(theme.colors.text_muted))
                     .dropdown_caret(true)
                     .dropdown_menu(move |menu, _, _| {
                         let choices = std::iter::once((None, SharedString::from(t("form.none"))));

@@ -3,11 +3,11 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, ElementId, Hsla, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, point, px, rems,
+    Window, div, point, px, rems,
 };
 
 use super::cover::Standing;
-use super::{gap_icon, gap_text, poster_or_sleeve};
+use super::{gap_icon, gap_text, peek, poster_or_sleeve};
 use crate::app::title::{Gap, Title, TitleRow};
 use crate::ui::images;
 use crate::ui::theme::{Theme, theme};
@@ -105,15 +105,9 @@ pub fn spine(
             let color = if focused { theme.colors.focus } else { theme.colors.accent };
             back.child(div().absolute().inset_0().rounded_t(px(2.)).border(px(3.)).border_color(color))
         });
-    let peek = is_hovered.then(|| {
+    let front = is_hovered.then(|| {
         let front = poster_or_sleeve(title, library, px(PEEK_WIDTH), window, cx);
-        deferred(
-            anchored()
-                .anchor(Anchor::TopLeft)
-                .offset(point(width + px(8.), px(-10.)))
-                .snap_to_window_with_margin(px(20.))
-                .child(div().rounded(theme.radius_case).shadow(theme.shadow_pop.clone()).child(front)),
-        )
+        peek(Anchor::TopLeft, point(width + px(8.), px(-10.)), front, cx)
     });
     Button::new(id)
         .focusable(false)
@@ -130,5 +124,5 @@ pub fn spine(
             });
         })
         .child(back)
-        .children(peek.map(|peek| div().absolute().top_0().left_0().child(peek)))
+        .children(front)
 }

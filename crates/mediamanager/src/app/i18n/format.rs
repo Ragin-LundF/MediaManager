@@ -1,9 +1,9 @@
 //! Numbers, sizes, dates and names of languages as the current language writes them.
 
 use mm_domain::ids::Timestamp;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime, UtcOffset};
 
-use super::is_german;
+use super::{is_german, t};
 
 /// A whole number with the separators of the current language: 5,214 or 5.214.
 pub fn number(value: usize) -> String {
@@ -41,9 +41,21 @@ pub fn size(bytes: u64) -> String {
 
 /// The day: 2026-12-28 or 28.12.2026.
 pub fn date(time: Timestamp) -> String {
-    let Ok(time) = OffsetDateTime::from_unix_timestamp(time.0) else { return String::new() };
-    let (year, month, day) = (time.year(), u8::from(time.month()), time.day());
+    OffsetDateTime::from_unix_timestamp(time.0).map_or_default(|time| day(time.date()))
+}
+
+fn day(date: Date) -> String {
+    let (year, month, day) = (date.year(), u8::from(date.month()), date.day());
     if is_german() { format!("{day:02}.{month:02}.{year}") } else { format!("{year}-{month:02}-{day:02}") }
+}
+
+/// Day and time on the clock of the user: "today 14:20", 2026-12-28 14:20 or 28.12.2026 14:20.
+pub fn moment(time: Timestamp) -> String {
+    let local = |time: OffsetDateTime| time.to_offset(UtcOffset::local_offset_at(time).unwrap_or(UtcOffset::UTC));
+    let Ok(at) = OffsetDateTime::from_unix_timestamp(time.0).map(local) else { return String::new() };
+    let is_today = at.date() == local(OffsetDateTime::now_utc()).date();
+    let day = if is_today { t("common.today").to_owned() } else { day(at.date()) };
+    format!("{day} {:02}:{:02}", at.hour(), at.minute())
 }
 
 /// The name of a language by its code; rare ones show their code.

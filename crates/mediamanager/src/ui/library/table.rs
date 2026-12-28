@@ -7,7 +7,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div, px, relative,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled, div, px, relative,
 };
 use mm_domain::library::{Library, LibraryKind};
 
@@ -181,8 +181,11 @@ fn data_cell(title: &Title, field: Field, cx: &gpui_kit::App) -> Div {
                 TitleRow::Movie(_) => LibraryKind::Movies,
                 TitleRow::Show(_) => LibraryKind::Tv,
             };
+            let missing: Vec<&str> =
+                gaps_of(kind).iter().filter(|gap| title.has(**gap)).map(|gap| gap_text(*gap)).collect();
+            let label = if missing.is_empty() { t("library.complete").to_owned() } else { missing.join(", ") };
             let slots = gaps_of(kind).iter().map(|gap| gap_slot(title.has(*gap), theme.colors.gap, theme.colors.warn));
-            cell.gap(px(4.)).text_color(theme.colors.text_muted).children(slots)
+            cell.child(div().id("gaps").role(Role::Group).aria_label(label).flex().gap(px(4.)).children(slots))
         }
         Field::Watched if title.is_watched() => cell.child(icon("check", px(13.)).text_color(theme.colors.ok)),
         // The year read from the name of an unknown file is a guess.
@@ -195,12 +198,12 @@ fn data_cell(title: &Title, field: Field, cx: &gpui_kit::App) -> Div {
     }
 }
 
-/// Missing is a dashed hole, so nobody has to tell colours apart.
+/// Missing is a dashed hole, so nobody has to tell colours apart. What is there needs no mark.
 fn gap_slot(is_missing: bool, hole: Hsla, ink: Hsla) -> Div {
     if is_missing {
         slot().border(px(1.5)).border_dashed().border_color(hole).text_color(ink).child(icon("x", px(13.)))
     } else {
-        slot().child(icon("check", px(13.)))
+        slot()
     }
 }
 

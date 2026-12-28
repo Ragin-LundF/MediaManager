@@ -34,6 +34,12 @@ pub const TEXTS: &[Text] = &[
     ("artwork.size", "Size", "Größe"),
     ("artwork.language", "Language", "Sprache"),
     ("artwork.now", "Now", "Jetzt"),
+    (
+        "artwork.is_poster",
+        "This is your poster now. Choose another one.",
+        "Das ist jetzt dein Poster. Wähle ein anderes.",
+    ),
+    ("artwork.is_image", "This is your image now. Choose another one.", "Das ist jetzt dein Bild. Wähle ein anderes."),
     ("artwork.count", "{n} images to choose from", "{n} Bilder zur Auswahl"),
     ("artwork.preview", "Preview", "Vorschau"),
     ("artwork.space", "Space", "Leertaste"),

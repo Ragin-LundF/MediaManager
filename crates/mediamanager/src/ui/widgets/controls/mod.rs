@@ -18,12 +18,20 @@ pub use select::select;
 pub use shape::{paint_polygon, shape_background};
 pub use toggle::toggle;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, BoxShadow, Div, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
-    point, px,
+    App, BoxShadow, Div, FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, Window, div, point, px,
 };
 
 use crate::ui::theme::{Theme, theme};
+
+/// Room for controls that show only while the mouse is over `group` or something inside of `focus` has the keyboard. The
+/// row around them needs `group(group)` and `track_focus(focus)`. They keep their place and their labels.
+pub fn on_demand(group: SharedString, focus: &FocusHandle, window: &Window, cx: &App) -> Div {
+    let is_shown = focus.contains_focused(window, cx);
+    div().when(!is_shown, |controls| controls.opacity(0.).group_hover(group, |style| style.opacity(1.)))
+}
 
 /// A key as it is printed on the keyboard, in the colour of the text around it.
 #[derive(IntoElement)]

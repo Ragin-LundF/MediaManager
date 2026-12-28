@@ -12,13 +12,13 @@ use gpui_kit::{
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 
 use super::aside;
+use super::bar::small_picture;
 use super::page::ArtworkPage;
 use super::rows::{Row, Rows};
 use super::{is_cut_out, proportion};
-use crate::app::backend::online::{self, Source};
 use crate::app::i18n::{language, number, t};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::ring;
+use crate::ui::widgets::controls::{icon, ring};
 use crate::ui::{RAIL_WIDTH, images};
 
 const PADDING: f32 = 24.;
@@ -104,17 +104,34 @@ impl ArtworkPage {
         let candidate = self.candidate(image)?;
         let theme = theme(cx);
         let is_chosen = self.own.is_none() && self.chosen == image;
-        let source = Source::Url(candidate.preview_url.clone().unwrap_or_else(|| candidate.url.clone()));
-        let picture = images::cover(online::picture(source), px(width), window, cx);
+        let picture = images::cover(small_picture(candidate), px(width), window, cx);
+        let is_in_use = self.is_in_use(candidate, cx);
         let fit = if is_cut_out(self.kind) { ObjectFit::Contain } else { ObjectFit::Cover };
         let text = size_text(candidate).unwrap_or_default();
-        let shadow = if is_chosen { vec![ring(theme.colors.accent, 4.)] } else { theme.shadow_case.clone() };
+        let shadow = match (is_chosen, is_in_use) {
+            (false, _) => theme.shadow_case.clone(),
+            // Nothing would change.
+            (true, true) => vec![ring(theme.colors.text_muted, 4.)],
+            (true, false) => vec![ring(theme.colors.accent, 4.)],
+        };
+        let label = if is_in_use { format!("{}, {text}", t("artwork.now")) } else { text.clone() };
+        let now = is_in_use.then(|| {
+            div()
+                .debug_selector(|| "image-now".into())
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.text)
+                .child(icon("check", px(14.)))
+                .child(t("artwork.now"))
+        });
         Some(
             Button::new(("image", image))
                 .debug_selector(move || format!("image-{image}"))
                 .focusable(false)
                 .selected(is_chosen)
-                .accessibility_label(format!("{} {text}", image + 1))
+                .accessibility_label(format!("{} {label}", image + 1))
                 .flex_col()
                 .flex_none()
                 .items_start()
@@ -138,7 +155,15 @@ impl ArtworkPage {
                             picture.map(|picture| img(picture).size_full().rounded(theme.radius_case).object_fit(fit)),
                         ),
                 )
-                .child(div().text_size(theme.text.small).text_color(theme.colors.text_muted).child(text)),
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .text_size(theme.text.small)
+                        .text_color(theme.colors.text_muted)
+                        .children(now)
+                        .child(text),
+                ),
         )
     }
 }

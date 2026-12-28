@@ -69,6 +69,7 @@ fn setup(library: LibraryId, set: MovieSet) -> Setup {
         }),
         changed: "form.changed",
         saved: "form.saved",
+        count: 1,
         save: Rc::new(move |changes, locked, _, cx| {
             let after = apply(&set, changes, locked)?;
             let saving = backend::save_movie_set(set.clone(), after, cx);

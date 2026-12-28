@@ -1,12 +1,12 @@
 //! New file names: preview, run, history.
 
-mod diff;
 mod history;
-mod interrupted;
 mod list;
 mod model;
 mod outcome;
 mod page;
+mod rule;
+mod running;
 
 use gpui_kit::{App, AppContext as _, Window};
 use mm_domain::ids::{ItemRef, LibraryId};
@@ -17,7 +17,7 @@ use crate::app::route::Route;
 use crate::ui::shell::Page;
 use crate::ui::widgets::controls::{Segment, segments};
 
-pub use interrupted::check as check_interrupted;
+pub use history::interrupted::check as check_interrupted;
 
 /// For the given titles, or for all that need it.
 pub fn page(library: LibraryId, items: Option<&[ItemRef]>, _: &mut Window, cx: &mut App) -> Page {

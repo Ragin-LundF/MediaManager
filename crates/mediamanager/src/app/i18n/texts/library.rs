@@ -91,6 +91,7 @@ pub const TEXTS: &[Text] = &[
     ("library.letters", "Jump to letter", "Zum Buchstaben springen"),
     ("library.letter", "Letter {letter}", "Buchstabe {letter}"),
     ("library.count", "{a} of {b} titles", "{a} von {b} Titeln"),
+    ("library.complete", "Nothing is missing", "Nichts fehlt"),
     ("library.scan", "Scan again", "Neu einlesen"),
     ("library.file", "File", "Datei"),
     ("library.bytes", "Size", "Größe"),

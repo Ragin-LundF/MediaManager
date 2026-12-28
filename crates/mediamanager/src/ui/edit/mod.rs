@@ -18,7 +18,7 @@ use mm_domain::locks::LockedFields;
 use crate::app::actions::{Back, Go};
 use crate::app::backend::{code_text, error_text};
 use crate::app::commands;
-use crate::app::i18n::{t, tr};
+use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
 use crate::ui::shell::{GoOn, Page, WIDE};
 use crate::ui::theme::theme;
@@ -51,6 +51,8 @@ pub struct Setup {
     /// Text keys: for unsaved changes, and after saving.
     pub changed: &'static str,
     pub saved: &'static str,
+    /// How many titles are saved.
+    pub count: usize,
     /// Gets only what was changed. Names the fields it cannot read, or starts to save.
     pub save: OnSave,
 }
@@ -289,7 +291,11 @@ impl EditPage {
             .quiet()
             .key("esc")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Back), cx));
-        let save = PushButton::new("save", t("common.save"))
+        let label = match setup.count {
+            1 => t("common.save").to_owned(),
+            count => tr("form.save_titles", &[("n", &number(count))]),
+        };
+        let save = PushButton::new("save", label)
             .primary()
             .large()
             .key("⌘S")

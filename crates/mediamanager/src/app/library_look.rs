@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, BorrowAppContext as _, Global};
-use mm_domain::ids::LibraryId;
+use mm_domain::ids::{LibraryId, Timestamp};
 use mm_domain::library::LibraryKind;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ pub struct Looks {
     #[serde(skip)]
     pub first: LibraryLook,
     libraries: HashMap<LibraryId, LibraryLook>,
+    /// When each library was last read to its end.
+    scans: HashMap<LibraryId, Timestamp>,
 }
 
 impl Looks {
@@ -94,6 +96,14 @@ impl Looks {
         });
     }
 
+    pub fn last_scan(library: LibraryId, cx: &App) -> Option<Timestamp> {
+        cx.global::<Self>().scans.get(&library).copied()
+    }
+
+    pub fn note_scan(library: LibraryId, at: Timestamp, cx: &mut App) {
+        cx.update_global::<Self, _>(|looks, _| looks.scans.insert(library, at));
+    }
+
     pub fn resize(&mut self, by: f32) {
         self.cover_width = (self.cover_width + by).clamp(Self::MIN_COVER, Self::MAX_COVER);
     }
@@ -101,7 +111,7 @@ impl Looks {
 
 impl Default for Looks {
     fn default() -> Self {
-        Self { cover_width: 148., first: LibraryLook::default(), libraries: HashMap::new() }
+        Self { cover_width: 148., first: LibraryLook::default(), libraries: HashMap::new(), scans: HashMap::new() }
     }
 }
 

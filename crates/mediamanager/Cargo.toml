@@ -3,6 +3,7 @@ name = "mediamanager"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 description = "The MediaManager desktop app."
 
 # Named like the app so the menu bar and Dock show "MediaManager" also under `cargo run`.

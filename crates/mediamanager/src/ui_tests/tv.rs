@@ -45,6 +45,7 @@ fn arrows_change_the_show_until_an_episode_is_chosen(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("right");
     assert_eq!(route(&workspace, cx), show, "now the arrows go through the episodes");
     assert!(!is_there("parts", cx) && is_there("still", cx));
+    assert!(is_there("episode-card", cx), "the keyboard shows what the mouse shows");
 
     cx.simulate_keystrokes("a");
     assert!(matches!(route(&workspace, cx), Route::Artwork(ItemRef::Episode(_), ArtworkKind::Thumb)));

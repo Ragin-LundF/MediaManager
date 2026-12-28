@@ -1,4 +1,4 @@
-use gpui_kit::{App, Context, EventEmitter, SharedString, Subscription, Window};
+use gpui_kit::{App, Context, EventEmitter, FocusHandle, SharedString, Subscription, Window};
 use mm_domain::locks::LockedFields;
 
 use super::editor::Editor;
@@ -21,6 +21,8 @@ pub struct Form {
 pub(super) struct FieldState {
     pub field: Field,
     pub editor: Editor,
+    /// Holds the focus of everything in the row.
+    pub focus: FocusHandle,
     pub problem: Option<SharedString>,
 }
 
@@ -38,7 +40,7 @@ impl Form {
             for field in group.fields {
                 let (editor, changes) = Editor::new(&field, fields.len(), &reveal, window, cx);
                 subscriptions.extend(changes);
-                fields.push(FieldState { field, editor, problem: None });
+                fields.push(FieldState { field, editor, focus: cx.focus_handle(), problem: None });
             }
             ranges.push((group.title, start..fields.len()));
         }

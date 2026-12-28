@@ -16,12 +16,12 @@ use crate::app::actions::{Back, Go, MoveDown, MoveLeft, MoveRight, MoveUp, Prima
 use crate::app::backend::online::{self, Source};
 use crate::app::backend::{self, Owner, error_text};
 use crate::app::commands;
-use crate::app::i18n::{number, t, tr};
+use crate::app::i18n::{t, tr};
 use crate::app::route::Route;
 use crate::ui::scrape::trouble::Trouble;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, segments, select};
-use crate::ui::widgets::{confirm, counter, crumb_with, empty, toast};
+use crate::ui::widgets::{confirm, crumb_with, empty, toast};
 
 /// Kinds beside each other; the rarer ones are in a menu.
 const MOST_SEGMENTS: usize = 7;
@@ -42,7 +42,7 @@ pub struct ArtworkPage {
     /// For the current kind and this number of columns.
     rows: Option<(usize, Rc<Rows>)>,
     pub(super) scroll: VirtualListScrollHandle,
-    is_saving: bool,
+    pub(super) is_saving: bool,
     focus: FocusHandle,
     _back_in_window: Subscription,
 }
@@ -119,7 +119,7 @@ impl ArtworkPage {
         cx.notify();
     }
 
-    fn candidates(&self) -> &[ArtworkCandidate] {
+    pub(super) fn candidates(&self) -> &[ArtworkCandidate] {
         match &self.answer {
             Answer::Ready(candidates) => candidates,
             _ => &[],
@@ -208,7 +208,7 @@ impl ArtworkPage {
 
     fn primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // On a button, Enter belongs to the button.
-        if self.focus.is_focused(window) { self.save(window, cx) } else { cx.propagate() }
+        if self.focus.is_focused(window) && !self.keeps_current(cx) { self.save(window, cx) } else { cx.propagate() }
     }
 
     pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -349,32 +349,6 @@ impl ArtworkPage {
             }
             Answer::Ready(_) => self.grid(window, cx).into_any_element(),
         }
-    }
-
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let count = self.candidates().iter().filter(|candidate| candidate.kind == self.kind).count();
-        let text = if count > 0 { tr("artwork.count", &[("n", &number(count))]) } else { String::new() };
-        let is_poster = self.kind == ArtworkKind::Poster;
-        let hint = if self.is_saving { Some(t("artwork.saving")) } else { self.obstacle(cx) };
-        let mut buttons = Vec::new();
-        if self.own.is_some() || self.chosen_candidate().is_some() {
-            buttons.push(
-                PushButton::new("preview", t("artwork.preview"))
-                    .key(t("artwork.space"))
-                    .on_click(cx.listener(|page, _, _, cx| page.toggle_preview(cx)))
-                    .into_any_element(),
-            );
-            buttons.push(
-                PushButton::new("primary", t(if is_poster { "artwork.use_poster" } else { "artwork.use" }))
-                    .primary()
-                    .large()
-                    .key("⏎")
-                    .hint(hint)
-                    .on_click(cx.listener(|page, _, window, cx| page.save(window, cx)))
-                    .into_any_element(),
-            );
-        }
-        counter(&text, buttons, cx)
     }
 }
 

@@ -2,25 +2,27 @@
 
 use gpui_kit::base::Button;
 use gpui_kit::base::motion::transition;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Hsla, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    Anchor, App, Div, ElementId, FontWeight, Hsla, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, point, px,
 };
 use mm_domain::rows::{AttentionFlag, EpisodeRow};
 
 use super::super::code;
 use super::super::seasons::State;
+use super::card::card;
 use super::lines::{BLOCK_HEIGHT, BLOCK_WIDTH, width_of};
 use crate::app::i18n::t;
 use crate::ui::theme::{Theme, theme};
 use crate::ui::widgets::controls::{icon, ring};
+use crate::ui::widgets::shelf::peek;
 
 const LIFT: f32 = 7.;
 /// Numbers from here on are set smaller to fit.
 const LONG_NUMBER: u32 = 1000;
 
+#[expect(clippy::struct_excessive_bools, reason = "each stands for itself")]
 pub struct Look {
     pub state: State,
     /// Background, band and text of a file: the colours of the show's spine in the library.
@@ -29,6 +31,8 @@ pub struct Look {
     /// The panel tells about it.
     pub is_chosen: bool,
     pub is_selected: bool,
+    /// The keyboard is on it.
+    pub is_focused: bool,
     /// Left out where the whole season was watched.
     pub shows_watched: bool,
 }
@@ -44,7 +48,8 @@ pub fn block(
     let theme = theme(cx);
     let id = id.into();
     let hovered = window.use_keyed_state((id.clone(), "hover"), cx, |_, _| false);
-    let up = *hovered.read(cx) || look.is_chosen;
+    let is_hovered = *hovered.read(cx);
+    let up = is_hovered || look.is_chosen;
     let lift = transition(
         ElementId::from((id.clone(), "lift")),
         if up { px(LIFT) } else { px(0.) },
@@ -79,7 +84,11 @@ pub fn block(
         .children(mark.map(|name| icon(name, px(14.))));
     let body = dress(body, look, &theme);
     let label = label(episodes, look);
-    let tip = label.clone();
+    let is_peeking = if window.last_input_was_keyboard() { look.is_focused } else { is_hovered };
+    let card = is_peeking.then(|| {
+        let card = card(episodes, state_text(look), window, cx);
+        peek(Anchor::BottomLeft, point(px(0.), px(-LIFT - 8.)), card, cx)
+    });
     Button::new(id)
         .focusable(false)
         .selected(look.is_selected)
@@ -93,8 +102,9 @@ pub fn block(
                 cx.notify();
             });
         })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .relative()
         .child(body)
+        .children(card)
 }
 
 fn dress(body: Div, look: &Look, theme: &Theme) -> Div {
@@ -142,13 +152,18 @@ fn mark(episodes: &[EpisodeRow], look: &Look) -> Option<&'static str> {
 fn label(episodes: &[EpisodeRow], look: &Look) -> SharedString {
     let names = episodes.iter().map(|row| format!("{} {}", code(row.number), row.title).trim_end().to_owned());
     let mut parts: Vec<String> = names.collect();
-    let state = match look.state {
-        State::Missing => Some("tv.is_missing"),
-        State::Gone => Some("tv.is_gone"),
-        State::Later => Some("tv.is_later"),
-        State::Unwanted => Some("tv.is_unwanted"),
-        State::Present => look.shows_watched.then_some("facet.is_watched"),
-    };
-    parts.extend(state.map(|key| t(key).to_owned()));
+    parts.extend(state_text(look).map(str::to_owned));
     parts.join(", ").into()
+}
+
+fn state_text(look: &Look) -> Option<&'static str> {
+    let key = match look.state {
+        State::Missing => "tv.is_missing",
+        State::Gone => "tv.is_gone",
+        State::Later => "tv.is_later",
+        State::Unwanted => "tv.is_unwanted",
+        State::Present if look.shows_watched => "facet.is_watched",
+        State::Present => return None,
+    };
+    Some(t(key))
 }

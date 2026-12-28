@@ -24,6 +24,7 @@ enum Kind {
 
 /// The push button of the app: 32 high, 40 when large.
 #[derive(IntoElement)]
+#[expect(clippy::struct_excessive_bools, reason = "each stands for itself")]
 pub struct PushButton {
     id: ElementId,
     label: SharedString,
@@ -34,6 +35,8 @@ pub struct PushButton {
     disabled: bool,
     selected: bool,
     hint: Option<&'static str>,
+    tip: Option<&'static str>,
+    muted: bool,
     on_click: Option<OnClick>,
 }
 
@@ -49,6 +52,8 @@ impl PushButton {
             disabled: false,
             selected: false,
             hint: None,
+            tip: None,
+            muted: false,
             on_click: None,
         }
     }
@@ -96,6 +101,17 @@ impl PushButton {
         self
     }
 
+    /// Says what a click does when the label says how things are.
+    pub fn tip(mut self, tip: &'static str) -> Self {
+        self.tip = Some(tip);
+        self
+    }
+
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
     pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(on_click));
         self
@@ -135,7 +151,7 @@ impl RenderOnce for PushButton {
         let selector = format!("PushButton {}", self.id);
         Button::new(self.id)
             .debug_selector(move || selector)
-            .accessibility_label(match self.hint {
+            .accessibility_label(match self.hint.or(self.tip) {
                 Some(reason) => format!("{}, {reason}", self.label).into(),
                 None => self.label.clone(),
             })
@@ -159,12 +175,13 @@ impl RenderOnce for PushButton {
                 Kind::Primary => button.text_color(colors.on_accent).hover(|style| style.text_color(colors.on_accent)),
                 Kind::Quiet | Kind::Icon => button.hover(|style| style.bg(colors.hover)),
             })
+            .when(self.muted, |button| button.text_color(colors.text_muted))
             .when(self.selected, |button| button.bg(colors.selected))
             .when(self.disabled && !is_primary, |button| button.opacity(0.5))
             .when(!self.disabled, |button| button.active(|style| style.top(px(1.))))
             .focus_visible(|style| style.shadow(focus_ring(&theme)))
             .when_some(
-                self.hint.map(SharedString::from).or_else(|| icon_only.then(|| self.label.clone())),
+                self.hint.or(self.tip).map(SharedString::from).or_else(|| icon_only.then(|| self.label.clone())),
                 |button, tip| button.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
             )
             .children(shape)

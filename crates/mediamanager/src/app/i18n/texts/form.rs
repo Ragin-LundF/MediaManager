@@ -30,6 +30,7 @@ pub const TEXTS: &[Text] = &[
     ("form.has_problems", "<b>Some values need a correction.</b>", "<b>Einige Werte brauchen eine Korrektur.</b>"),
     ("form.unreadable", "This cannot be edited", "Das lässt sich nicht bearbeiten"),
     ("form.saving", "Saving …", "Wird gespeichert …"),
+    ("form.save_titles", "Save {n} titles", "{n} Titel speichern"),
     ("form.saved", "Saved", "Gespeichert"),
     (
         "form.saved_without_files",
