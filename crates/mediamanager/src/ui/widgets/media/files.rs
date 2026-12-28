@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::base::Button;
 use gpui_kit::component::tooltip::Tooltip;
@@ -23,7 +23,7 @@ pub fn file_path(file: &MediaFile, cx: &App) -> Option<PathBuf> {
     Some(roots.find(|root| root.id == file.root_id)?.path.join(&file.path))
 }
 
-/// Shows a file in the Finder, or plays it with the default player.
+/// Shows a file in the Finder, or plays it with the default player. A link to something else is only shown.
 pub fn open_file(file: &MediaFile, plays: bool, window: &mut Window, cx: &mut App) {
     let Some(path) = file_path(file, cx).filter(|_| Backend::app(cx).is_some()) else {
         toast(t("command.demo"), window, cx);
@@ -32,11 +32,23 @@ pub fn open_file(file: &MediaFile, plays: bool, window: &mut Window, cx: &mut Ap
     // One look at the disk after a click: the system would stay silent about a file that is gone.
     if !path.exists() {
         toast(t("error.not_found"), window, cx);
-    } else if plays {
-        cx.open_with_system(&path);
+    } else if let Some(target) = playable(&path).filter(|_| plays) {
+        cx.open_with_system(&target);
     } else {
         cx.reveal_path(&path);
     }
+}
+
+/// The real file behind a video's path. A link named like a video could lead to a program, which the system would start,
+/// so the target must be a file of the same type, or a folder for a disc.
+fn playable(path: &Path) -> Option<PathBuf> {
+    let target = path.canonicalize().ok()?;
+    let is_same_kind = match (path.extension(), target.extension()) {
+        (Some(named), Some(real)) => named.eq_ignore_ascii_case(real) && target.is_file(),
+        (None, None) => target.is_dir(),
+        _ => false,
+    };
+    is_same_kind.then_some(target)
 }
 
 /// The videos, one list per version; the parts of a split video stand together, in order.
@@ -155,6 +167,26 @@ mod tests {
             missing: false,
             info: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_program_is_not_played() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        std::fs::write(at("real.MKV"), "").unwrap();
+        std::fs::write(at("run.command"), "").unwrap();
+        std::fs::write(at("tool"), "").unwrap();
+        for name in ["VIDEO_TS", "Tool.app"] {
+            std::fs::create_dir(at(name)).unwrap();
+        }
+        let links = [("film.mkv", "real.MKV"), ("a.mkv", "run.command"), ("b.mkv", "Tool.app"), ("BDMV", "Tool.app")];
+        for (name, target) in links.into_iter().chain([("HVDVD_TS", "tool")]) {
+            std::os::unix::fs::symlink(at(target), at(name)).unwrap();
+        }
+        let plays = |name: &str| playable(&at(name)).is_some();
+        assert!(["real.MKV", "film.mkv", "VIDEO_TS"].into_iter().all(plays));
+        assert!(!["a.mkv", "b.mkv", "BDMV", "HVDVD_TS", "gone.mkv"].into_iter().any(plays));
     }
 
     #[test]
