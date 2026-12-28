@@ -55,6 +55,8 @@ fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("the pattern is valid")
 }
 
+/// Whether the scan leaves out a file with this name: hidden ones and those of the system.
+#[must_use]
 pub fn is_ignored(name: &str) -> bool {
     if TITLES.iter().any(|title| starts_with_title(name, title)) {
         return false;
@@ -64,6 +66,7 @@ pub fn is_ignored(name: &str) -> bool {
 }
 
 /// Folders of NAS systems (`@eaDir`, `@Recycle`) as well.
+#[must_use]
 pub fn is_ignored_folder(name: &str) -> bool {
     is_ignored(name) || name.starts_with('@') && !starts_with_title(name, "@buelos")
 }

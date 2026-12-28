@@ -79,6 +79,8 @@ fn five_thousand_movies() {
         assert_eq!(fixture.finish(fixture.app.start_change(library, items.clone(), change)), []);
         println!("{label}: {:?}", start.elapsed());
     }
+    // The NFO files are newer than the first preview.
+    let plan = wait(fixture.app.preview_rename(library, items)).unwrap();
     let start = Instant::now();
     assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
     println!("rename: {:?}", start.elapsed());

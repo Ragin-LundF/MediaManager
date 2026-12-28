@@ -50,7 +50,7 @@ pub fn apply(
         set.ids = scraped.ids;
     }
     let artwork = scraped.artwork;
-    let (set, problems) = sets::store(core, set, false)?;
+    let (set, problems) = sets::store(core, set)?;
     let orders = if options.artwork { artwork::for_set(core, &set, &artwork, None)? } else { Vec::new() };
     Ok(Some(Applied { problems, orders }))
 }

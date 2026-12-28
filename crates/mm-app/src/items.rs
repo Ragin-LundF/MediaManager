@@ -116,6 +116,17 @@ pub(crate) fn videos(files: &[MediaFile]) -> impl Iterator<Item = &MediaFile> {
     files.iter().filter(|file| file.role == FileRole::Video && !file.missing)
 }
 
+/// The files in a folder that are not among `own`, as they are on the disk now. What a scan ignores does not count.
+pub(crate) fn others_in(
+    root: &LibraryRoot,
+    folder: &Path,
+    own: &[MediaFile],
+) -> Result<Vec<std::path::PathBuf>, FileError> {
+    root.others_in(folder, own.iter().map(|file| file.path.as_path()), |name, is_folder| {
+        if is_folder { mm_scan::is_ignored_folder(name) } else { mm_scan::is_ignored(name) }
+    })
+}
+
 /// Writes a file of an item and lists it in `files`. The folder of the item must exist, or a movie that was moved away
 /// would get a new, empty folder.
 pub(crate) fn write_file(

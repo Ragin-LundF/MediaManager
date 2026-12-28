@@ -33,7 +33,12 @@ pub fn execute_rename(
         let root_id = item[0].root_id;
         let (state, failures) = match (refusal.or(dependency), roots.get(&root_id)) {
             (Some(failure), _) => (ItemState::Unchanged, vec![failure]),
-            (None, Some(Ok(root))) => run_item(item, root, observer),
+            (None, Some(Ok(root))) => match observer.start(&item[0]) {
+                Ok(()) => run_item(item, root, observer),
+                Err(error) => {
+                    (ItemState::Unchanged, vec![PathFailure::new(step::main_path(&item[0].operation), error)])
+                }
+            },
             (None, _) => (ItemState::Unchanged, vec![PathFailure::new(Path::new(""), FileError::NotFound)]),
         };
         if state != ItemState::Done {

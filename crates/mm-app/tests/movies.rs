@@ -5,35 +5,20 @@ mod common;
 
 use std::fs;
 
-use common::world::{id, in_set, movie};
-use common::{Fixture, fixture, wait};
+use common::world::{id, movie};
+use common::{fixture, movies_in, scrape, wait};
 use mm_app::{BulkChange, Error, ImageChoice, ScrapeOptions, SearchQuery};
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{ErrorCode, JobState};
 use mm_domain::library::LibraryKind;
 use mm_domain::locks::LockableField;
 use mm_domain::metadata::Provider;
 use mm_domain::rows::AttentionFlag;
 
-fn scanned(files: &[(&str, &str)]) -> (Fixture, LibraryId) {
-    let fixture = fixture().with_key();
-    for (path, content) in files {
-        fixture.write(&format!("Movies/{path}"), content);
-    }
-    let library = fixture.add_library("Movies", LibraryKind::Movies);
-    fixture.scan(library);
-    (fixture, library)
-}
-
-fn scrape(fixture: &Fixture, library: LibraryId, title: &str) -> Vec<(String, ErrorCode)> {
-    let item = ItemRef::Movie(fixture.movie(library, title).id);
-    fixture.finish(fixture.app.start_scrape(library, vec![item], ScrapeOptions::default()))
-}
-
 #[test]
 fn a_scrape_writes_nfo_and_artwork() {
-    let (fixture, library) = scanned(&[("Heat (1995)/Heat (1995).mkv", "video")]);
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat (1995).mkv", "video")]);
     fixture.world.add_movie(movie("949", "Heat", 1995));
     fixture.world.add_movie(movie("111", "Heat", 1986));
 
@@ -64,13 +49,14 @@ fn a_scrape_writes_nfo_and_artwork() {
 
 #[test]
 fn unknown_tags_survive_an_edit() {
-    let (fixture, library) = scanned(&[
+    let (fixture, library) = movies_in(&[
         ("Heat (1995)/Heat.mkv", "video"),
         ("Heat (1995)/Heat.nfo", "<movie><title>Heat</title><myskin>x</myskin></movie>"),
     ]);
     let before = fixture.movie(library, "Heat");
     let mut after = before.clone();
     after.metadata.title = "Hitze".to_owned();
+    after.locked.fields.insert(LockableField::Title);
     after.user.watched = true;
 
     // Something else changed the movie since the page was opened.
@@ -93,12 +79,13 @@ fn unknown_tags_survive_an_edit() {
 
 #[test]
 fn a_locked_title_stays_when_scraped_again() {
-    let (fixture, library) = scanned(&[("Heat (1995)/Heat.mkv", "video")]);
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video")]);
     fixture.world.add_movie(movie("949", "Heat", 1995));
     scrape(&fixture, library, "Heat");
     let before = fixture.movie(library, "Heat");
     let mut after = before.clone();
     after.metadata.title = "Mine".to_owned();
+    after.locked.fields.insert(LockableField::Title);
     wait(fixture.app.save_movie(before, after)).unwrap();
     fixture.world.change_movies(|movies| movies[0].metadata.plot = Some("New plot".to_owned()));
 
@@ -116,8 +103,18 @@ fn a_locked_title_stays_when_scraped_again() {
 }
 
 #[test]
+fn a_field_the_user_unlocked_after_the_edit_stays_unlocked() {
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video")]);
+    let before = fixture.movie(library, "Heat");
+    let mut after = before.clone();
+    after.metadata.plot = Some("Mine".to_owned());
+    let saved = wait(fixture.app.save_movie(before, after)).unwrap();
+    assert_eq!((saved.item.metadata.plot.as_deref(), saved.item.locked.fields.len()), (Some("Mine"), 0));
+}
+
+#[test]
 fn an_unclear_match_waits_for_the_user() {
-    let (fixture, library) = scanned(&[("Heat/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
+    let (fixture, library) = movies_in(&[("Heat/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
     fixture.world.add_movie(movie("949", "Heat", 1995));
     fixture.world.add_movie(movie("111", "Heat", 1986));
     fixture.world.add_movie(movie("14160", "Up", 2009));
@@ -150,7 +147,7 @@ fn an_unclear_match_waits_for_the_user() {
 #[test]
 fn a_damaged_nfo_is_only_replaced_when_the_user_says_so() {
     let broken = "<movie><title>Heat</title><plot>unfinished";
-    let (fixture, library) = scanned(&[("Heat (1995)/Heat.mkv", "video"), ("Heat (1995)/Heat.nfo", broken)]);
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video"), ("Heat (1995)/Heat.nfo", broken)]);
     let item = vec![ItemRef::Movie(fixture.movies(library)[0].id)];
     let title = fixture.movies(library)[0].title.clone();
 
@@ -164,7 +161,7 @@ fn a_damaged_nfo_is_only_replaced_when_the_user_says_so() {
 
 #[test]
 fn the_user_can_pick_and_remove_images() {
-    let (fixture, library) = scanned(&[
+    let (fixture, library) = movies_in(&[
         ("Heat (1995)/Heat.mkv", "video"),
         ("Heat (1995)/poster.png", "old"),
         ("Alone.mkv", "a"),
@@ -193,40 +190,8 @@ fn the_user_can_pick_and_remove_images() {
 }
 
 #[test]
-fn sets_come_from_the_provider_and_can_be_changed() {
-    let (fixture, library) =
-        scanned(&[("Alien (1979)/a.mkv", "a"), ("Aliens (1986)/b.mkv", "bb"), ("Up (2009)/c.mkv", "c")]);
-    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
-    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
-    let items = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
-    fixture.finish(fixture.app.start_scrape(library, items, ScrapeOptions::default()));
-
-    let sets = wait(fixture.app.movie_sets()).unwrap();
-    assert_eq!(sets.len(), 1);
-    let mut set = sets[0].clone();
-    assert_eq!((set.name.as_str(), set.movies.len()), ("Alien Collection", 2));
-
-    let up = fixture.movie(library, "Up").id;
-    set.name = "Space".to_owned();
-    set.movies = vec![up, set.movies[0]];
-    let saved = wait(fixture.app.save_movie_set(set.clone())).unwrap();
-    assert_eq!((saved.item.movies.clone(), saved.problems), (set.movies, Vec::new()));
-    assert!(fixture.read("Movies/Up (2009)/c.nfo").contains("Space"));
-    assert!(!fixture.read("Movies/Aliens (1986)/b.nfo").contains("Collection"));
-    // The renamed set is still the one of the provider, and who left it stays out.
-    scrape(&fixture, library, "Alien");
-    scrape(&fixture, library, "Aliens");
-    let sets = wait(fixture.app.movie_sets()).unwrap();
-    assert_eq!(sets.iter().map(|set| (set.name.as_str(), set.movies.len())).collect::<Vec<_>>(), [("Space", 2)]);
-
-    wait(fixture.app.remove_movie_set(sets[0].id)).unwrap();
-    assert_eq!(fixture.movie(library, "Up").metadata.set, None);
-    assert_eq!(wait(fixture.app.movie_sets()).unwrap(), []);
-}
-
-#[test]
 fn many_movies_change_at_once() {
-    let (fixture, library) = scanned(&[("Heat (1995)/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video"), ("Up (2009)/Up.mkv", "other")]);
     let mut items: Vec<_> = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
     items.push(ItemRef::Movie(mm_domain::ids::MovieId(99)));
     let change = |change| fixture.finish(fixture.app.start_change(library, items.clone(), change));
@@ -261,26 +226,8 @@ fn a_folder_that_is_offline_only_fails_its_own_items() {
 }
 
 #[test]
-fn trash_takes_the_folder_only_when_nothing_else_is_in_it() {
-    let (fixture, library) = scanned(&[
-        ("Heat (1995)/Heat.mkv", "video"),
-        ("Heat (1995)/poster.jpg", "p"),
-        ("Alone.mkv", "a"),
-        ("Alone.nfo", "<movie><title>Alone</title></movie>"),
-        ("Two.mkv", "bb"),
-    ]);
-    let items = ["Heat", "Alone"].map(|title| ItemRef::Movie(fixture.movie(library, title).id)).to_vec();
-    assert_eq!(fixture.finish(fixture.app.start_trash(library, items)), []);
-    assert_eq!(fixture.world.trash(), ["Alone.mkv", "Alone.nfo", "Heat (1995)"]);
-    assert_eq!(
-        (fixture.files("Movies"), fixture.titles(library)),
-        (vec!["Two.mkv".to_owned()], vec!["Two".to_owned()])
-    );
-}
-
-#[test]
 fn without_a_key_nothing_is_scraped() {
-    let (fixture, library) = scanned(&[("Heat (1995)/Heat.mkv", "video")]);
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video")]);
     wait(fixture.app.set_api_key(Provider::Tmdb, String::new())).unwrap();
     let items = vec![ItemRef::Movie(fixture.movies(library)[0].id)];
     let job = fixture.app.start_scrape(library, items, ScrapeOptions::default());

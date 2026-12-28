@@ -11,7 +11,7 @@ use mm_providers::{ArtworkTarget, MovieProvider, ProviderError, ScrapeLocale};
 use super::{Order, for_movie, for_series, for_set};
 use crate::app::Core;
 use crate::items::{Scope, Target};
-use crate::jobs::{JobContext, Stop};
+use crate::jobs::{Connection, Stop};
 use crate::scrape::Source;
 use crate::series::Series;
 use crate::{Error, Result, sets};
@@ -127,7 +127,7 @@ pub fn orders(
     scope: &Scope,
     target: &Target,
     kinds: Option<&[ArtworkKind]>,
-    job: &JobContext,
+    connection: &Connection,
 ) -> std::result::Result<std::result::Result<Vec<Order>, ErrorCode>, Stop> {
     let locale = locale(scope);
     let answer = match target {
@@ -136,16 +136,18 @@ pub fn orders(
                 return Ok(Err(ErrorCode::NotFound));
             };
             let providers = core.movie_artwork_providers(&scope.settings);
-            let found = job.wait(of_movie(&providers, &movie.metadata.ids, &locale))?;
+            let found = connection.ask(|| of_movie(&providers, &movie.metadata.ids, &locale), is_offline)?;
             found.map(|candidates| for_movie(scope, &movie, &candidates, kinds, false))
         }
         Target::Set(id) => {
             let Some(set) = sets::find(&core.store, *id)? else { return Ok(Err(ErrorCode::NotFound)) };
             let Some(id) = set.ids.first() else { return Ok(Err(ErrorCode::NoMatch)) };
             let provider = core.set_provider(&scope.settings)?;
-            match job.wait(provider.movie_set(id, &locale))? {
+            let scraped =
+                connection.ask(|| async { provider.movie_set(id, &locale).await.map_err(Error::from) }, is_offline)?;
+            match scraped {
                 Ok(scraped) => Ok(for_set(core, &set, &scraped.artwork, kinds)?),
-                Err(error) => Err(error.into()),
+                Err(error) => Err(error),
             }
         }
         Target::Show(id, picked) => {
@@ -157,16 +159,16 @@ pub fn orders(
             // One request that has the images of all seasons and episodes.
             let provider = core.show_provider(&scope.settings)?;
             let ids = &series.show.metadata.ids;
-            let scraped = job.wait(async {
+            let ask = || async {
                 match Source::Shows(Arc::clone(&provider)).own_id(ids, &locale).await? {
-                    Some(id) => provider.show(&id, &locale).await.map(Some),
-                    None => Ok(None),
+                    Some(id) => Ok(provider.show(&id, &locale).await?),
+                    None => Err(Error::NoMatch),
                 }
-            })?;
+            };
+            let scraped = connection.ask(ask, is_offline)?;
             match scraped {
-                Ok(Some(scraped)) => Ok(for_series(scope, &series, &series.resolve(picked), &scraped, kinds, false)),
-                Ok(None) => Err(Error::NoMatch),
-                Err(error) => Err(error.into()),
+                Ok(scraped) => Ok(for_series(scope, &series, &series.resolve(picked), &scraped, kinds, false)),
+                Err(error) => Err(error),
             }
         }
     };
@@ -174,10 +176,12 @@ pub fn orders(
         Ok(orders) => Ok(Ok(orders)),
         Err(Error::NoMatch) => Ok(Err(ErrorCode::NoMatch)),
         // The other items would fail too.
-        Err(Error::Provider(
-            error @ (ProviderError::MissingKey | ProviderError::RejectedKey | ProviderError::Offline),
-        )) => Err(error.into()),
+        Err(Error::Provider(error @ (ProviderError::MissingKey | ProviderError::RejectedKey))) => Err(error.into()),
         Err(Error::Provider(error)) => Ok(Err(error.code())),
         Err(_) => Ok(Err(ErrorCode::Internal)),
     }
+}
+
+fn is_offline(error: &Error) -> bool {
+    matches!(error, Error::Provider(ProviderError::Offline))
 }

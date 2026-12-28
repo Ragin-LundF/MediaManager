@@ -1,6 +1,7 @@
 //! Renames files by the templates of the profile: a preview, then exactly this preview, with a journal for undo.
 
 mod check;
+mod leftovers;
 mod names;
 mod run;
 
@@ -21,6 +22,7 @@ pub(crate) use names::{WrongNames, refresh};
 use crate::items::{Scope, Target, targets};
 use crate::series::Series;
 use crate::{App, Reply, Result};
+use check::{Now, owners};
 
 impl App {
     /// Shows what a rename would do; nothing on disk changes. Items with the right names are not in it. A show includes
@@ -28,12 +30,12 @@ impl App {
     pub fn preview_rename(&self, library: LibraryId, items: Vec<ItemRef>) -> Reply<RenamePlan> {
         self.run(move |core| {
             let scope = Scope::load(&core.store, library)?;
-            plan(&core.store, &scope, &targets(&core.store, &items)?)
+            preview(&core.store, &scope, items)
         })
     }
 
-    /// Runs a preview, without the items the user took out of it. Items with a conflict, and those whose files are not as
-    /// the preview saw them, are reported and left alone.
+    /// Runs a preview, without the items the user took out of it. It looks at everything again, and reports and leaves
+    /// alone what has a conflict or is not as the preview saw it.
     pub fn start_rename(&self, library: LibraryId, plan: RenamePlan) -> JobId {
         let core = Arc::clone(&self.core);
         self.core.jobs.start(JobKind::Rename, Some(library), move |job| run::rename(&core, library, plan, job))
@@ -65,6 +67,16 @@ impl App {
 pub(crate) fn open_runs(store: &Store) -> mm_store::Result<HashSet<RenameRunId>> {
     let runs = store.rename_runs()?.into_iter().filter(|run| run.state == RenameRunState::Open);
     Ok(runs.map(|run| run.id).collect())
+}
+
+fn preview(store: &Store, scope: &Scope, items: Vec<ItemRef>) -> Result<RenamePlan> {
+    let mut plan = plan(store, scope, &targets(store, &items)?)?;
+    plan.items.par_iter_mut().try_for_each(|item| {
+        item.stamp = Now::load(store, owners(item))?.map_or(0, |now| now.stamp);
+        mm_store::Result::Ok(())
+    })?;
+    plan.asked = items;
+    Ok(plan)
 }
 
 fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> {

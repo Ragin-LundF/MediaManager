@@ -107,6 +107,7 @@ fn rename(item: i64, root_id: RootId, to: &str, conflicts: Vec<RenameConflict>) 
             RenameOperation::Move { from: PathBuf::from("old.mkv"), to: PathBuf::from(to) },
         ],
         conflicts,
+        stamp: 0,
     }
 }
 
@@ -116,8 +117,10 @@ fn the_journal_holds_what_an_undo_needs() {
     let store = &fixture.store;
     let root = saved_library(store, "Movies", LibraryKind::Movies).roots[0].id;
     let conflict = RenameConflict { path: PathBuf::from("New/b.mkv"), reason: ConflictReason::TargetExists };
-    let mut plan =
-        RenamePlan { items: vec![rename(1, root, "New/a.mkv", vec![]), rename(2, root, "New/b.mkv", vec![conflict])] };
+    let mut plan = RenamePlan {
+        items: vec![rename(1, root, "New/a.mkv", vec![]), rename(2, root, "New/b.mkv", vec![conflict])],
+        ..RenamePlan::default()
+    };
     plan.items[0].also = vec![ItemRef::Movie(MovieId(3))];
     let run = store.begin_rename(&plan, Timestamp(5)).unwrap();
 
@@ -150,7 +153,7 @@ fn a_noted_rename_moves_the_paths_and_an_undo_brings_them_back() {
     let ids = store.save_movies(&[moved, near, stale]).unwrap();
     let mut item = rename(ids[0].0, library.roots[0].id, "New", vec![]);
     item.operations = vec![RenameOperation::Move { from: "Old%".into(), to: "New".into() }];
-    let run = store.begin_rename(&RenamePlan { items: vec![item] }, Timestamp(5)).unwrap();
+    let run = store.begin_rename(&RenamePlan { items: vec![item], ..RenamePlan::default() }, Timestamp(5)).unwrap();
     let operation = store.rename_operations(run).unwrap()[0].id;
     let paths = |index: usize| {
         let movie = store.movie(ids[index]).unwrap().unwrap();

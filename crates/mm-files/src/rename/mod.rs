@@ -7,7 +7,7 @@ mod check;
 mod execute;
 mod overlay;
 mod paths;
-mod step;
+pub(crate) mod step;
 mod undo;
 
 use std::path::{Path, PathBuf};
@@ -18,12 +18,21 @@ use mm_domain::rename::JournaledOperation;
 use crate::error::FileError;
 
 pub use execute::execute_rename;
+pub(crate) use paths::path_key;
 pub use undo::undo_rename;
 
 pub type JournalError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Keeps the journal and follows the progress.
 pub trait RenameObserver {
+    /// An item is next; `first` is the first of its operations. It stays as it is when this fails.
+    ///
+    /// # Errors
+    /// Whatever speaks against the item now.
+    fn start(&mut self, _first: &JournaledOperation) -> Result<(), FileError> {
+        Ok(())
+    }
+
     /// The operation is about to run. It does not run when this fails.
     ///
     /// # Errors

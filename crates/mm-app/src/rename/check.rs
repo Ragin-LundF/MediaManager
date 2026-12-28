@@ -1,58 +1,95 @@
-//! Compares the files of a plan with what the preview saw.
+//! Compares items with what the preview saw.
 
-use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 
 use mm_domain::files::MediaFile;
-use mm_domain::ids::{ItemRef, RootId};
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ErrorCode;
 use mm_domain::rename::{ConflictReason, ItemRename};
+use mm_files::FileError;
 use mm_scan::modified_of;
 use mm_store::Store;
 
-use crate::error::io_code;
+/// Some items as the library has them now.
+pub struct Now {
+    pub files: Vec<MediaFile>,
+    /// Stands for the files, wherever they are.
+    pub stamp: u64,
+    /// Stands for all that names are made of, wherever the files are.
+    pub print: u64,
+}
 
-/// Why an item must not be renamed.
-pub fn refusal(
-    store: &Store,
-    roots: &HashMap<RootId, PathBuf>,
-    item: &ItemRename,
-) -> mm_store::Result<Option<ErrorCode>> {
-    if let Some(conflict) = item.conflicts.first() {
-        return Ok(Some(match conflict.reason {
+impl Now {
+    /// `None` when one of them is gone.
+    pub fn load<'a>(store: &Store, items: impl IntoIterator<Item = &'a ItemRef>) -> mm_store::Result<Option<Self>> {
+        let mut now = Self { files: Vec::new(), stamp: 0, print: 0 };
+        let mut print = DefaultHasher::new();
+        for item in items {
+            let Some((files, about)) = load(store, *item)? else { return Ok(None) };
+            now.files.extend(files);
+            about.hash(&mut print);
+        }
+        let mut stamp = DefaultHasher::new();
+        for file in &now.files {
+            (file.id, file.size, file.modified, file.missing).hash(&mut stamp);
+        }
+        now.stamp = stamp.finish();
+        now.stamp.hash(&mut print);
+        now.print = print.finish();
+        Ok(Some(now))
+    }
+}
+
+pub fn owners(item: &ItemRename) -> impl Iterator<Item = &ItemRef> {
+    std::iter::once(&item.item).chain(&item.also)
+}
+
+/// Why an item of a preview must not be renamed. `fresh` is what a preview of now says about it.
+pub fn refusal(item: &ItemRename, fresh: Option<&ItemRename>) -> Option<ErrorCode> {
+    let conflicts = item.conflicts.iter().chain(fresh.iter().flat_map(|fresh| &fresh.conflicts));
+    if let Some(conflict) = conflicts.map(|conflict| conflict.reason).next() {
+        return Some(match conflict {
             ConflictReason::TargetExists | ConflictReason::DuplicateTarget => ErrorCode::TargetExists,
             ConflictReason::SourceMissing => ErrorCode::NotFound,
             ConflictReason::EmptyName
             | ConflictReason::PathTooLong
             | ConflictReason::OutsideRoot
             | ConflictReason::CannotMove => ErrorCode::InvalidPath,
-        }));
+        });
     }
-    let Some(root) = roots.get(&item.root_id) else { return Ok(Some(ErrorCode::NotFound)) };
-    for owner in std::iter::once(&item.item).chain(&item.also) {
-        let Some(files) = files_of(store, *owner)? else { return Ok(Some(ErrorCode::NotFound)) };
-        for file in files.iter().filter(|file| !file.missing) {
-            match fs::metadata(root.join(&file.path)) {
-                Err(error) => return Ok(Some(io_code(&error))),
-                // The size of a disc is that of all its files.
-                Ok(now) if now.is_dir() => {}
-                Ok(now) if (now.len(), modified_of(&now)) == (file.size, file.modified) => {}
-                Ok(_) => return Ok(Some(ErrorCode::InvalidData)),
-            }
-        }
-    }
-    Ok(None)
+    (fresh != Some(item)).then_some(ErrorCode::Changed)
 }
 
-fn files_of(store: &Store, item: ItemRef) -> mm_store::Result<Option<Vec<MediaFile>>> {
+/// Whether the files are on the disk as the library knows them.
+pub fn compare_with_disk(root: &Path, files: &[MediaFile]) -> Result<(), FileError> {
+    for file in files.iter().filter(|file| !file.missing) {
+        let now = fs::metadata(root.join(&file.path))?;
+        // The size of a disc is that of all its files.
+        if !now.is_dir() && (now.len(), modified_of(&now)) != (file.size, file.modified) {
+            return Err(FileError::Changed);
+        }
+    }
+    Ok(())
+}
+
+fn load(store: &Store, item: ItemRef) -> mm_store::Result<Option<(Vec<MediaFile>, String)>> {
     Ok(match item {
-        ItemRef::Movie(id) => store.movie(id)?.map(|movie| movie.files),
-        ItemRef::Episode(id) => store.episode(id)?.map(|episode| episode.files),
+        ItemRef::Movie(id) => store.movie(id)?.map(|movie| {
+            let about = format!("{:?}", (&movie.metadata, movie.set_id, &movie.edition, &movie.source));
+            (movie.files, about)
+        }),
+        ItemRef::Episode(id) => {
+            let Some(episode) = store.episode(id)? else { return Ok(None) };
+            let show = store.show(episode.show_id)?.map(|show| (show.metadata, show.order));
+            let about = format!("{:?}", (&episode.metadata, &episode.numbers, &episode.source, show));
+            Some((episode.files, about))
+        }
         ItemRef::Show(id) => match store.show(id)? {
-            Some(show) => {
-                let seasons = store.seasons(id)?.into_iter().flat_map(|season| season.files);
-                Some(show.files.into_iter().chain(seasons).collect())
+            Some(mut show) => {
+                show.files.extend(store.seasons(id)?.into_iter().flat_map(|season| season.files));
+                Some((show.files, format!("{:?}", (&show.metadata, show.order))))
             }
             None => None,
         },

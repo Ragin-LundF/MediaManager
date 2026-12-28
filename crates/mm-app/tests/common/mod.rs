@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use mm_app::{App, AppEvent, KeychainError, Reply, Result, SecretStore};
-use mm_domain::ids::{JobId, LibraryId, RootId};
+use mm_app::{App, AppEvent, KeychainError, Reply, Result, ScrapeOptions, SecretStore};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::rows::MovieRow;
@@ -75,6 +75,22 @@ pub fn library(name: &str, kind: LibraryKind, roots: &[&Path]) -> Library {
         set_info_folder: None,
         profile: None,
     }
+}
+
+/// A library `Movies` with these files, scanned.
+pub fn movies_in(files: &[(&str, &str)]) -> (Fixture, LibraryId) {
+    let fixture = fixture().with_key();
+    for (path, content) in files {
+        fixture.write(&format!("Movies/{path}"), content);
+    }
+    let library = fixture.add_library("Movies", LibraryKind::Movies);
+    fixture.scan(library);
+    (fixture, library)
+}
+
+pub fn scrape(fixture: &Fixture, library: LibraryId, title: &str) -> Vec<(String, mm_domain::jobs::ErrorCode)> {
+    let item = ItemRef::Movie(fixture.movie(library, title).id);
+    fixture.finish(fixture.app.start_scrape(library, vec![item], ScrapeOptions::default()))
 }
 
 impl Fixture {

@@ -1,11 +1,13 @@
 //! The gate to a library folder: turns relative paths into real ones and keeps them inside.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::FileError;
+use crate::rename::{path_key, step};
 
 /// An existing root folder of a library.
 #[derive(Debug, Clone)]
@@ -56,6 +58,50 @@ impl LibraryRoot {
             }
         }
         Ok(())
+    }
+
+    /// Gives a file or folder another name, within the root and never in place of something else.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`]; the target exists, or is on another volume.
+    pub fn rename(&self, from: &Path, to: &Path) -> Result<(), FileError> {
+        step::move_entry(self, from, to)
+    }
+
+    /// Removes a folder, but only an empty one. Returns whether it is gone now.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn remove_empty_folder(&self, path: &Path) -> Result<bool, FileError> {
+        step::remove_empty(self, path)
+    }
+
+    /// The files in a folder and below that are not `own`; a folder in `own` stands for everything in it. Entries
+    /// `is_ignored` knows by their name, and whether they are a folder, do not count.
+    ///
+    /// # Errors
+    /// The path is not plain, or a folder cannot be read.
+    pub fn others_in<'a>(
+        &self,
+        folder: &Path,
+        own: impl IntoIterator<Item = &'a Path>,
+        is_ignored: impl Fn(&str, bool) -> bool,
+    ) -> Result<Vec<PathBuf>, FileError> {
+        let own: HashSet<String> = own.into_iter().map(path_key).collect();
+        let mut others = Vec::new();
+        let mut folders = vec![folder.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(self.folder(&folder)?)? {
+                let entry = entry?;
+                let path = folder.join(entry.file_name());
+                let is_folder = entry.file_type()?.is_dir();
+                if own.contains(&path_key(&path)) || is_ignored(&entry.file_name().to_string_lossy(), is_folder) {
+                    continue;
+                }
+                if is_folder { &mut folders } else { &mut others }.push(path);
+            }
+        }
+        Ok(others)
     }
 }
 

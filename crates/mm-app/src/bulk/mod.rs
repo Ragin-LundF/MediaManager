@@ -36,7 +36,7 @@ impl App {
     /// Changes many items and writes their NFO files if the profile says so.
     pub fn start_change(&self, library: LibraryId, items: Vec<ItemRef>, change: BulkChange) -> JobId {
         let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::Scrape, Some(library), move |job| run(&core, library, &items, &change, job))
+        self.core.jobs.start(JobKind::Change, Some(library), move |job| run(&core, library, &items, &change, job))
     }
 
     /// Forgets items; their files stay. A scan finds them again as long as the files are there.

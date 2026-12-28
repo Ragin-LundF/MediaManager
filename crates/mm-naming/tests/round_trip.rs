@@ -213,8 +213,16 @@ fn a_loose_dvd_moves_with_its_folder() {
 }
 
 #[test]
+fn a_loose_blu_ray_moves_with_its_folder() {
+    assert_movies(
+        &["Ran 1985/index.bdmv", "Ran 1985/STREAM/00001.m2ts"],
+        &["Ran (1985)/index.bdmv", "Ran (1985)/STREAM/00001.m2ts"],
+    );
+}
+
+#[test]
 fn a_loose_disc_among_other_movies_is_a_conflict() {
-    for files in [&["VIDEO_TS.IFO", "VTS_01_1.VOB"][..], &["Ran/index.bdmv", "Ran/STREAM/00001.m2ts"]] {
+    for files in [&["VIDEO_TS.IFO", "VTS_01_1.VOB"][..], &["index.bdmv", "STREAM/00001.m2ts"]] {
         let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
         let plan = plan(LibraryKind::Movies, &files, &RenameTemplates::default());
         assert!(!plan.items.is_empty());

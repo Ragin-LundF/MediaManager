@@ -1,0 +1,155 @@
+//! Movie sets: their movies, and their folder with NFO and artwork.
+#![allow(clippy::unwrap_used, reason = "helpers may panic too")]
+
+mod common;
+
+use common::world::{id, picture};
+use common::world::{in_set, movie};
+use common::{Fixture, library};
+use common::{movies_in, scrape, wait};
+use mm_app::ScrapeOptions;
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::library::LibraryKind;
+use mm_domain::metadata::Provider;
+use mm_domain::movies::MovieSet;
+use mm_domain::scraped::ScrapedMovieSet;
+use std::path::Path;
+
+#[test]
+fn sets_come_from_the_provider_and_can_be_changed() {
+    let (fixture, library) =
+        movies_in(&[("Alien (1979)/a.mkv", "a"), ("Aliens (1986)/b.mkv", "bb"), ("Up (2009)/c.mkv", "c")]);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    let items = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+    fixture.finish(fixture.app.start_scrape(library, items, ScrapeOptions::default()));
+
+    let sets = wait(fixture.app.movie_sets()).unwrap();
+    assert_eq!(sets.len(), 1);
+    let before = sets[0].clone();
+    let mut set = before.clone();
+    assert_eq!((set.name.as_str(), set.movies.len()), ("Alien Collection", 2));
+
+    let up = fixture.movie(library, "Up").id;
+    set.name = "Space".to_owned();
+    set.movies = vec![up, set.movies[0]];
+    let saved = wait(fixture.app.save_movie_set(before, set.clone())).unwrap();
+    assert_eq!((saved.item.movies.clone(), saved.problems), (set.movies, Vec::new()));
+    assert!(fixture.read("Movies/Up (2009)/c.nfo").contains("Space"));
+    assert!(!fixture.read("Movies/Aliens (1986)/b.nfo").contains("Collection"));
+    // The renamed set is still the one of the provider, and who left it stays out.
+    scrape(&fixture, library, "Alien");
+    scrape(&fixture, library, "Aliens");
+    let sets = wait(fixture.app.movie_sets()).unwrap();
+    assert_eq!(sets.iter().map(|set| (set.name.as_str(), set.movies.len())).collect::<Vec<_>>(), [("Space", 2)]);
+
+    wait(fixture.app.remove_movie_set(sets[0].id)).unwrap();
+    assert_eq!(fixture.movie(library, "Up").metadata.set, None);
+    assert_eq!(wait(fixture.app.movie_sets()).unwrap(), []);
+}
+
+/// Two movies in the set "Alien Collection", with a folder for the files of sets.
+fn with_info_folder(info: &str) -> (Fixture, LibraryId, MovieSet) {
+    let fixture = common::fixture().with_key();
+    fixture.write("Movies/Alien (1979)/a.mkv", "a");
+    fixture.write("Movies/Aliens (1986)/b.mkv", "bb");
+    std::fs::create_dir_all(fixture.path(info)).unwrap();
+    let mut movies = library("Movies", LibraryKind::Movies, &[&fixture.path("Movies")]);
+    movies.set_info_folder = Some(fixture.path(info));
+    let library = wait(fixture.app.save_library(movies)).unwrap();
+    fixture.scan(library);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    let items = fixture.movies(library).iter().map(|movie| ItemRef::Movie(movie.id)).collect();
+    let options = ScrapeOptions { artwork: false, ..ScrapeOptions::default() };
+    fixture.finish(fixture.app.start_scrape(library, items, options));
+    let set = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    (fixture, library, set)
+}
+
+fn scraped_set() -> ScrapedMovieSet {
+    ScrapedMovieSet {
+        name: "Alien Collection".to_owned(),
+        plot: Some("In space.".to_owned()),
+        ids: vec![id(Provider::Tmdb, "8091")],
+        artwork: vec![picture(ArtworkKind::Poster, "https://images.test/set.jpg")],
+    }
+}
+
+#[test]
+fn a_stale_page_neither_throws_out_nor_brings_back_movies() {
+    let (fixture, library) =
+        movies_in(&[("Alien (1979)/a.mkv", "a"), ("Aliens (1986)/b.mkv", "bb"), ("Up (2009)/c.mkv", "c")]);
+    fixture.world.add_movie(in_set(movie("348", "Alien", 1979), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("679", "Aliens", 1986), "8091", "Alien Collection"));
+    fixture.world.add_movie(in_set(movie("14160", "Up", 2009), "8091", "Alien Collection"));
+    scrape(&fixture, library, "Alien");
+    scrape(&fixture, library, "Aliens");
+    let page = wait(fixture.app.movie_sets()).unwrap().remove(0);
+    let [alien, aliens, up] = ["Alien", "Aliens", "Up"].map(|title| fixture.movie(library, title).id);
+    scrape(&fixture, library, "Up");
+
+    let renamed = MovieSet { name: "Space".to_owned(), ..page.clone() };
+    let saved = wait(fixture.app.save_movie_set(page.clone(), renamed)).unwrap().item;
+    assert_eq!((saved.name.as_str(), saved.movies.len()), ("Space", 3));
+    assert_eq!(fixture.movie(library, "Up").locked.fields.len(), 0);
+
+    let turned = MovieSet { movies: vec![aliens, alien], ..page.clone() };
+    let saved = wait(fixture.app.save_movie_set(page, turned)).unwrap().item;
+    assert_eq!((saved.name.as_str(), saved.movies.clone()), ("Space", vec![aliens, alien, up]));
+
+    // One leaves while a page still shows it.
+    let without = MovieSet { movies: vec![aliens, up], ..saved.clone() };
+    wait(fixture.app.save_movie_set(saved.clone(), without)).unwrap();
+    let turned = MovieSet { movies: vec![up, alien, aliens], ..saved.clone() };
+    assert_eq!(wait(fixture.app.save_movie_set(saved, turned)).unwrap().item.movies, [up, aliens]);
+}
+
+#[test]
+fn a_set_has_its_files_in_its_folder_and_takes_them_along() {
+    for info in ["Movies/Sets", "Elsewhere"] {
+        let (fixture, library, set) = with_info_folder(info);
+        fixture.world.add_set(scraped_set());
+        let scrape = fixture.app.start_scrape(library, vec![ItemRef::MovieSet(set.id)], ScrapeOptions::default());
+        assert_eq!(fixture.finish(scrape), []);
+        let files = fixture.files(&format!("{info}/Alien Collection"));
+        assert!(files.iter().any(|file| Path::new(file).extension().is_some_and(|name| name == "nfo")), "{files:?}");
+        assert!(files.contains(&"poster.jpg".to_owned()), "{files:?}");
+
+        let before = wait(fixture.app.movie_sets()).unwrap().remove(0);
+        assert_eq!(before.plot.as_deref(), Some("In space."));
+        let after = MovieSet { name: "Space".to_owned(), ..before.clone() };
+        let saved = wait(fixture.app.save_movie_set(before.clone(), after)).unwrap();
+
+        assert_eq!(saved.problems, []);
+        assert!(!fixture.path(info).join("Alien Collection").exists());
+        assert_eq!(fixture.files(&format!("{info}/Space")), files);
+        assert_eq!(saved.item.files.len(), before.files.len());
+        assert!(saved.item.files.iter().all(|file| file.path.starts_with("Sets/Space")), "{:?}", saved.item.files);
+    }
+}
+
+#[test]
+fn a_set_without_nfo_and_artwork_gets_no_folder() {
+    let (fixture, _, set) = with_info_folder("Elsewhere");
+    let mut settings = wait(fixture.app.settings()).unwrap();
+    settings.default_profile.write_nfo = false;
+    wait(fixture.app.save_settings(settings)).unwrap();
+    let after = MovieSet { plot: Some("Mine".to_owned()), ..set.clone() };
+    assert_eq!(wait(fixture.app.save_movie_set(set, after)).unwrap().problems, []);
+    assert_eq!(std::fs::read_dir(fixture.path("Elsewhere")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_renamed_set_does_not_take_the_folder_of_another_one() {
+    let (fixture, _, set) = with_info_folder("Movies/Sets");
+    let described = MovieSet { plot: Some("Mine".to_owned()), ..set.clone() };
+    let set = wait(fixture.app.save_movie_set(set, described)).unwrap().item;
+    fixture.write("Movies/Sets/Space/poster.jpg", "of someone else");
+    let after = MovieSet { name: "Space".to_owned(), ..set.clone() };
+    let problems = wait(fixture.app.save_movie_set(set, after)).unwrap().problems;
+    assert_eq!(problems[0].code, mm_domain::jobs::ErrorCode::TargetExists);
+    assert_eq!(fixture.read("Movies/Sets/Space/poster.jpg"), "of someone else");
+    assert!(fixture.path("Movies/Sets/Alien Collection").exists());
+}

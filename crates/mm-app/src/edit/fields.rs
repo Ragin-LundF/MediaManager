@@ -1,14 +1,12 @@
 //! Which lock protects which field.
 
-use std::collections::BTreeSet;
-
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::movies::MovieMetadata;
 use mm_domain::tv::{EpisodeMetadata, SeasonMetadata, ShowMetadata};
 
 pub trait Fields: Sized + Default {
-    /// Takes over what is different between `before` and `after`, and gives the locks of these fields.
-    fn take_changes(&mut self, before: &Self, after: &Self) -> BTreeSet<LockableField>;
+    /// Takes over what is different between `before` and `after`.
+    fn take_changes(&mut self, before: &Self, after: &Self);
 
     /// Forgets everything but the tags and what is locked: it is about another title.
     fn forget(&mut self, locked: &LockedFields);
@@ -17,15 +15,12 @@ pub trait Fields: Sized + Default {
 macro_rules! fields {
     ($type:ident { $($field:ident: $lock:ident),+ $(,)? }) => {
         impl Fields for $type {
-            fn take_changes(&mut self, before: &Self, after: &Self) -> BTreeSet<LockableField> {
+            fn take_changes(&mut self, before: &Self, after: &Self) {
                 // Does not compile when a field is forgotten here.
                 let Self { $($field),+ } = after;
-                let mut changed = BTreeSet::new();
                 $(if before.$field != *$field {
                     self.$field = $field.clone();
-                    changed.insert(LockableField::$lock);
                 })+
-                changed
             }
 
             fn forget(&mut self, locked: &LockedFields) {

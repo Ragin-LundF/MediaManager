@@ -8,6 +8,10 @@ pub enum JobKind {
     Probe,
     Scrape,
     Artwork,
+    /// Changes many items at once, e.g. their tags.
+    Change,
+    Nfo,
+    Trash,
     Rename,
     UndoRename,
 }
@@ -44,6 +48,10 @@ pub enum ErrorCode {
     DiskFull,
     TargetExists,
     InvalidPath,
+    /// Not what it was when the user looked at it.
+    Changed,
+    /// Files the library does not know, or those of other items, stayed where they are.
+    OthersLeft,
     /// A file or an answer that cannot be read.
     InvalidData,
     /// A program such as `ffprobe` is not installed.

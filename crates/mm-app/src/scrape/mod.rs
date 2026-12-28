@@ -27,7 +27,7 @@ pub(crate) use suggestions::Suggestions;
 use crate::app::Core;
 use crate::artwork::{self, Order};
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
-use crate::jobs::{JobContext, Stop};
+use crate::jobs::{Connection, JobContext, Stop};
 use crate::{App, AppEvent, Error, Reply};
 use identify::Match;
 
@@ -135,7 +135,7 @@ fn run(
         tracing::error!(%error, "no threads for scraping");
         Stop::failed("", ErrorCode::Internal)
     })?;
-    let scrape = Scrape { core, scope: &scope, options, job };
+    let scrape = Scrape { core, scope: &scope, options, job, connection: Connection::new(job) };
     let orders = std::sync::Mutex::new(Vec::new());
     let result = pool.install(|| {
         targets.par_iter().try_for_each(|target| {
@@ -161,6 +161,7 @@ struct Scrape<'a> {
     scope: &'a Scope,
     options: &'a ScrapeOptions,
     job: &'a JobContext,
+    connection: Connection<'a>,
 }
 
 impl Scrape<'_> {
@@ -218,7 +219,7 @@ impl Scrape<'_> {
         query: mm_providers::SearchQuery,
     ) -> std::result::Result<Option<Fetched>, Stop> {
         let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
-        match self.job.wait(source.find(ids, &query, &locale))? {
+        match self.connection.ask(|| source.find(ids, &query, &locale), is_offline)? {
             Ok(Match::Found(fetched)) => Ok(Some(fetched)),
             Ok(Match::Unclear(candidates)) => {
                 self.core.suggestions.keep(item, query, candidates);
@@ -231,9 +232,9 @@ impl Scrape<'_> {
         }
     }
 
-    /// Without a key or a connection, the other items would fail too.
+    /// Without a key, the other items would fail too.
     fn failed(&self, item: ItemRef, label: &str, error: ProviderError) -> std::result::Result<(), Stop> {
-        if matches!(error, ProviderError::MissingKey | ProviderError::RejectedKey | ProviderError::Offline) {
+        if matches!(error, ProviderError::MissingKey | ProviderError::RejectedKey) {
             return Err(Stop::failed(label, error.code()));
         }
         self.job.report(problem(item, label, error.code()));
@@ -248,7 +249,7 @@ impl Scrape<'_> {
         }
         let provider = self.core.set_provider(&self.scope.settings)?;
         let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
-        match self.job.wait(sets::find(&*provider, &set, &locale))? {
+        match self.connection.ask(|| sets::find(&*provider, &set, &locale), is_offline)? {
             Ok(Some(scraped)) => Ok(sets::apply(self.core, id, scraped, self.options)?),
             Ok(None) => {
                 self.job.report(problem(item, label, ErrorCode::NoMatch));
@@ -259,13 +260,18 @@ impl Scrape<'_> {
     }
 }
 
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "`Connection::ask` hands out references")]
+fn is_offline(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Offline)
+}
+
 enum Fetched {
     Movie(Box<ScrapedMovie>),
     Show(Box<ScrapedShow>),
 }
 
 /// The ids say it is another title than before.
-fn is_other_title(before: &[ExternalId], now: &[ExternalId]) -> bool {
+pub(crate) fn is_other_title(before: &[ExternalId], now: &[ExternalId]) -> bool {
     now.iter().any(|new| before.iter().any(|old| old.provider == new.provider && old.value != new.value))
 }
 

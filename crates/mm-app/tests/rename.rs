@@ -4,6 +4,9 @@
 mod common;
 
 use common::{Fixture, fixture, wait};
+use mm_app::ImageChoice;
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::files::FileRole;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
@@ -21,6 +24,13 @@ fn scanned(kind: LibraryKind, files: &[(&str, &str)]) -> (Fixture, LibraryId) {
     let library = fixture.add_library("Media", kind);
     fixture.scan(library);
     (fixture, library)
+}
+
+fn edit_plot(fixture: &Fixture, library: LibraryId, title: &str) {
+    let before = fixture.movie(library, title);
+    let mut after = before.clone();
+    after.metadata.plot = Some("Mine".to_owned());
+    assert_eq!(wait(fixture.app.save_movie(before, after)).unwrap().problems, []);
 }
 
 fn all_movies(fixture: &Fixture, library: LibraryId) -> Vec<ItemRef> {
@@ -90,8 +100,112 @@ fn a_file_that_changed_since_the_preview_stays() {
     let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
     fixture.write("Media/heat.1995/heat.mkv", "still copying");
     let errors = fixture.finish(fixture.app.start_rename(library, plan));
-    assert_eq!(errors, [("heat".to_owned(), ErrorCode::InvalidData)]);
+    assert_eq!(errors, [("heat".to_owned(), ErrorCode::Changed)]);
     assert_eq!(fixture.files("Media"), ["heat.1995/heat.mkv", "up (2009)/up (2009).mkv"]);
+}
+
+#[test]
+fn an_item_that_is_different_since_the_preview_stays() {
+    let files = [("up.2009.mkv", "video"), ("heat.1995.mkv", "other"), ("ran.1985.mkv", "third")];
+    let (fixture, library) = scanned(LibraryKind::Movies, &files);
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    edit_plot(&fixture, library, "up");
+    fixture.write("Media/heat.1995.mkv", "another film");
+    fixture.scan(library);
+
+    let mut errors = fixture.finish(fixture.app.start_rename(library, plan));
+
+    errors.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(errors, [("heat".to_owned(), ErrorCode::Changed), ("up".to_owned(), ErrorCode::Changed)]);
+    assert_eq!(fixture.files("Media"), ["heat.1995.mkv", "ran (1985)/ran (1985).mkv", "up.2009.mkv", "up.2009.nfo"]);
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+    assert_eq!(fixture.files("Media/up (2009)"), ["up (2009).mkv", "up (2009).nfo"]);
+}
+
+#[test]
+fn what_is_written_beside_a_rename_stays_with_its_video() {
+    let files: Vec<_> = (0..200).map(|number| format!("film{number:03}.2001.mkv")).collect();
+    let files: Vec<_> = files.iter().map(|path| (path.as_str(), "video")).collect();
+    let (fixture, library) = scanned(LibraryKind::Movies, &files);
+    let items = all_movies(&fixture, library);
+    let plan = wait(fixture.app.preview_rename(library, items.clone())).unwrap();
+    let rename = fixture.app.start_rename(library, plan);
+    let write = fixture.app.start_nfo_write(library, items, false);
+    for number in (0..200).step_by(20) {
+        edit_plot(&fixture, library, &format!("film{number:03}"));
+    }
+
+    let errors = fixture.finish(rename);
+
+    assert!(errors.iter().all(|(_, code)| *code == ErrorCode::Changed), "{errors:?}");
+    assert_eq!(fixture.app.job_errors(write), []);
+    let files = fixture.files("Media");
+    assert_eq!(files.len(), 400);
+    for pair in files.chunks(2) {
+        assert_eq!(pair[0].strip_suffix(".mkv"), pair[1].strip_suffix(".nfo"), "{pair:?}");
+    }
+}
+
+#[test]
+fn the_parts_of_a_movie_have_their_folder_again_after_an_undo() {
+    let (fixture, library) = scanned(
+        LibraryKind::Movies,
+        &[
+            ("A-H/Heat (1995) CD1/Heat CD1.avi", "one"),
+            ("A-H/Heat (1995) CD2/Heat CD2.avi", "two"),
+            ("A-H/Alien (1979)/Alien (1979).mkv", "other"),
+            ("I-Z/Ran (1985)/CD1/ran.avi", "three"),
+            ("I-Z/Ran (1985)/CD2/ran.avi", "four"),
+        ],
+    );
+    let before = fixture.files("Media");
+    let folders = || ["Heat", "Ran"].map(|title| fixture.movie(library, title).folder);
+    let old_folders = folders();
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+    let run = wait(fixture.app.rename_runs()).unwrap()[0].id;
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+    assert_eq!((fixture.files("Media"), folders()), (before, old_folders));
+
+    let heat = vec![ItemRef::Movie(fixture.movie(library, "Heat").id)];
+    assert_eq!(fixture.finish(fixture.app.start_trash(library, heat)), []);
+    assert_eq!(fixture.world.trash(), ["Heat (1995) CD1", "Heat (1995) CD2"]);
+    assert_eq!(fixture.titles(library), ["Alien", "Ran"]);
+}
+
+#[test]
+fn what_was_written_after_a_rename_comes_back_with_its_video() {
+    let (fixture, library) =
+        scanned(LibraryKind::Movies, &[("up.2009.mkv", "video"), ("heat.1995/heat.mkv", "other"), ("ran.mkv", "x")]);
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+    edit_plot(&fixture, library, "up");
+    edit_plot(&fixture, library, "heat");
+    let up = ItemRef::Movie(fixture.movie(library, "up").id);
+    let image = ImageChoice::Url("https://images.test/up.jpg".to_owned());
+    wait(fixture.app.set_artwork(up, ArtworkKind::Poster, image)).unwrap();
+    assert!(fixture.files("Media/up (2009)").contains(&"poster.jpg".to_owned()));
+
+    let run = wait(fixture.app.rename_runs()).unwrap()[0].id;
+    let errors = fixture.finish(fixture.app.undo_rename(run));
+
+    // Among other movies nobody could tell whose `poster.jpg` it is.
+    assert_eq!(errors, [("up".to_owned(), ErrorCode::OthersLeft)]);
+    assert_eq!(
+        fixture.files("Media"),
+        [
+            "heat.1995/heat.mkv",
+            "heat.1995/heat.nfo",
+            "ran.mkv",
+            "up (2009)/poster.jpg",
+            "up.2009-poster.jpg",
+            "up.2009.mkv",
+            "up.2009.nfo"
+        ]
+    );
+    let nfo = fixture.movie(library, "up").files.into_iter().find(|file| file.role == FileRole::Nfo).unwrap();
+    assert_eq!(nfo.path.to_str(), Some("up.2009.nfo"));
 }
 
 #[test]

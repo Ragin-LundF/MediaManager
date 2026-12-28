@@ -50,7 +50,10 @@ pub fn undo_rename(
         }
         let root_id = item[0].root_id;
         let mut failures = Vec::new();
-        let count = if let Some(Ok(root)) = roots.get(&root_id) {
+        let count = if let Err(error) = observer.start(&item[0]) {
+            failures.push(PathFailure::new(step::main_path(&item[0].operation), error));
+            0
+        } else if let Some(Ok(root)) = roots.get(&root_id) {
             TakeBack { root, observer, unsafe_paths: &mut unsafe_paths, run: operations }.item(&steps, &mut failures)
         } else {
             failures.push(PathFailure::new(Path::new(""), FileError::NotFound));

@@ -187,6 +187,7 @@ impl Resolver {
             root_id: self.units[indices[0]].root,
             operations,
             conflicts,
+            stamp: 0,
         });
     }
 

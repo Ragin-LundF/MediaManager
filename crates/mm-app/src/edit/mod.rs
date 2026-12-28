@@ -3,11 +3,9 @@
 
 mod fields;
 
-use std::collections::BTreeSet;
-
 use mm_domain::ids::{LibraryId, ShowId};
 use mm_domain::jobs::ItemError;
-use mm_domain::locks::{LockableField, LockedFields};
+use mm_domain::locks::LockedFields;
 use mm_domain::metadata::UserState;
 use mm_domain::movies::Movie;
 use mm_domain::tv::{Episode, Season, Show};
@@ -38,10 +36,12 @@ macro_rules! take_changes {
         $(take_changes!($current, $before, $after; $($more).+);)*
     };
 }
+pub(crate) use take_changes;
 
 impl App {
-    /// Stores the changed metadata, locks, user data, edition and source of a movie. Changed fields get locked unless
-    /// the settings say otherwise. A changed set reference moves the movie to that set.
+    /// Stores the changed metadata, locks, user data, edition and source of a movie. A changed set reference moves
+    /// the movie to that set. `after.locked` decides about locks: the caller adds those of the changed fields if the
+    /// settings say so, as only it knows which ones the user took away again.
     ///
     /// Fails with [`Error::NoTitle`] or [`Error::NotFound`].
     pub fn save_movie(&self, before: Movie, after: Movie) -> Reply<Saved<Movie>> {
@@ -50,8 +50,8 @@ impl App {
             let _changes = core.change_items();
             let mut movie = core.store.movie(before.id)?.ok_or(Error::NotFound)?;
             let scope = Scope::load(&core.store, movie.library_id)?;
-            let changed = movie.metadata.take_changes(&before.metadata, &after.metadata);
-            lock(&mut movie.locked, &before.locked, &after.locked, changed, &scope);
+            movie.metadata.take_changes(&before.metadata, &after.metadata);
+            lock(&mut movie.locked, &before.locked, &after.locked);
             take_user_changes(&mut movie.user, &before.user, &after.user);
             take_changes!(movie, before, after; edition, source);
             Sets::load(&core.store)?.link(&core.store, &mut movie)?;
@@ -66,10 +66,10 @@ impl App {
         self.run(move |core| {
             require_title(&after.metadata.title)?;
             let id = before.id;
-            let (series, problems) = edit_series(core, id, |series, scope| {
+            let (series, problems) = edit_series(core, id, |series| {
                 let show = &mut series.show;
-                let changed = show.metadata.take_changes(&before.metadata, &after.metadata);
-                lock(&mut show.locked, &before.locked, &after.locked, changed, scope);
+                show.metadata.take_changes(&before.metadata, &after.metadata);
+                lock(&mut show.locked, &before.locked, &after.locked);
                 take_changes!(show, before, after; order, user_rating, note);
                 Ok(())
             })?;
@@ -81,10 +81,10 @@ impl App {
     pub fn save_season(&self, before: Season, after: Season) -> Reply<Saved<Season>> {
         self.run(move |core| {
             let (id, show) = (before.id, before.show_id);
-            let (series, problems) = edit_series(core, show, |series, scope| {
+            let (series, problems) = edit_series(core, show, |series| {
                 let season = series.seasons.iter_mut().find(|season| season.id == id).ok_or(Error::NotFound)?;
-                let changed = season.metadata.take_changes(&before.metadata, &after.metadata);
-                lock(&mut season.locked, &before.locked, &after.locked, changed, scope);
+                season.metadata.take_changes(&before.metadata, &after.metadata);
+                lock(&mut season.locked, &before.locked, &after.locked);
                 Ok(())
             })?;
             let item = series.seasons.into_iter().find(|season| season.id == id).ok_or(Error::NotFound)?;
@@ -96,10 +96,10 @@ impl App {
     pub fn save_episode(&self, before: Episode, after: Episode) -> Reply<Saved<Episode>> {
         self.run(move |core| {
             let (id, show) = (before.id, before.show_id);
-            let (series, problems) = edit_series(core, show, |series, scope| {
+            let (series, problems) = edit_series(core, show, |series| {
                 let episode = series.episodes.iter_mut().find(|episode| episode.id == id).ok_or(Error::NotFound)?;
-                let changed = episode.metadata.take_changes(&before.metadata, &after.metadata);
-                lock(&mut episode.locked, &before.locked, &after.locked, changed, scope);
+                episode.metadata.take_changes(&before.metadata, &after.metadata);
+                lock(&mut episode.locked, &before.locked, &after.locked);
                 take_user_changes(&mut episode.user, &before.user, &after.user);
                 take_changes!(episode, before, after; numbers, source);
                 Ok(())
@@ -113,14 +113,14 @@ impl App {
 fn edit_series(
     core: &Core,
     id: ShowId,
-    edit: impl FnOnce(&mut Series, &Scope) -> Result<()>,
+    edit: impl FnOnce(&mut Series) -> Result<()>,
 ) -> Result<(Series, Vec<ItemError>)> {
     let _changes = core.change_items();
     let before = Series::load(&core.store, id)?.ok_or(Error::NotFound)?;
     let library: LibraryId = before.show.library_id;
     let scope = Scope::load(&core.store, library)?;
     let mut series = before.clone();
-    edit(&mut series, &scope)?;
+    edit(&mut series)?;
     let problems = series.save(core, &scope, Some(&before), NfoMode::Auto, &Picked::default())?;
     core.events.send(AppEvent::ItemsChanged(library));
     Ok((Series::load(&core.store, id)?.ok_or(Error::NotFound)?, problems))
@@ -134,19 +134,10 @@ fn take_user_changes(user: &mut UserState, before: &UserState, after: &UserState
     take_changes!(user, before, after; watched, play_count, last_played, rating, note);
 }
 
-/// Locks the edited fields, except those the user unlocked in the same edit.
-pub(crate) fn lock(
-    locked: &mut LockedFields,
-    before: &LockedFields,
-    after: &LockedFields,
-    changed: BTreeSet<LockableField>,
-    scope: &Scope,
-) {
+/// Takes over what the user locked and unlocked.
+pub(crate) fn lock(locked: &mut LockedFields, before: &LockedFields, after: &LockedFields) {
     if before.all != after.all {
         locked.all = after.all;
-    }
-    if scope.settings.lock_edited_fields {
-        locked.fields.extend(changed);
     }
     locked.fields.extend(after.fields.difference(&before.fields));
     locked.fields.retain(|field| after.fields.contains(field) || !before.fields.contains(field));

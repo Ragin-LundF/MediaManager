@@ -154,7 +154,7 @@ fn quitting_saves_what_was_just_changed(cx: &mut TestAppContext) {
     // No time passes, so nothing is saved yet.
     cx.dispatch_action(Quit);
     cx.run_until_parked();
-    assert!(cx.windows().is_empty());
+    assert_eq!(cx.windows().len(), 0);
     let opened = cx.foreground_executor.block_test(backend::open(data)).unwrap();
     assert_eq!(opened.settings.appearance.color_mode, ColorMode::Dark);
     assert!((opened.looks.cover_width - 211.).abs() < 0.1);

@@ -1,5 +1,6 @@
 //! Long work in the background: one queue for all kinds of jobs.
 
+mod connection;
 mod context;
 mod queue;
 
@@ -8,6 +9,7 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobProgress};
 
 use mm_providers::ProviderError;
 
+pub(crate) use connection::Connection;
 pub(crate) use context::JobContext;
 pub(crate) use queue::JobQueue;
 

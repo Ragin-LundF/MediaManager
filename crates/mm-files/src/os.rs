@@ -54,12 +54,14 @@ pub fn volume(_: &Metadata) -> u64 {
     0
 }
 
-/// Forces the content to the disk. Network volumes often only know the simple `fsync`.
+/// Hands the content to the drive. The full sync of macOS would empty the cache of the drive for each file, which costs
+/// milliseconds; NFO files and images can be made again.
+#[cfg(unix)]
 pub fn sync(file: &File) -> io::Result<()> {
-    let result = file.sync_all();
-    #[cfg(unix)]
-    if result.is_err() {
-        return Ok(rustix::fs::fsync(file)?);
-    }
-    result
+    Ok(rustix::fs::fsync(file)?)
+}
+
+#[cfg(not(unix))]
+pub fn sync(file: &File) -> io::Result<()> {
+    file.sync_all()
 }

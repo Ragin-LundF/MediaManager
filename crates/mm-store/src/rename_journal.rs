@@ -1,5 +1,7 @@
 //! The journal of renames. It is written before the first file moves, so an interrupted run can be undone.
 
+use std::path::Path;
+
 use mm_domain::ids::{RenameOperationId, RenameRunId, RootId, Timestamp};
 use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRun, RenameRunState};
 use rusqlite::{Transaction, params};
@@ -108,6 +110,13 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Gives a file that was moved outside of a rename its new path. The disk must hold it there already.
+    pub fn move_file(&self, root: RootId, from: &Path, to: &Path) -> Result<()> {
+        self.write(|tx| move_paths(tx, root, path_text(from)?, path_text(to)?))
+    }
+}
+
 /// Gives a file, or a folder with everything in it, another path in all tables.
 fn move_paths(tx: &Transaction<'_>, root: RootId, from: &str, to: &str) -> Result<()> {
     // One statement per condition: with OR, SQLite reads the whole table instead of using the index. '0' comes right
@@ -133,7 +142,7 @@ fn move_paths(tx: &Transaction<'_>, root: RootId, from: &str, to: &str) -> Resul
         Ok(tx.prepare_cached(&sql)?.execute(params![root.0, from, to])?)
     };
     update("media_files", "path", itself)?;
-    // Only a folder with files can be the one of a movie or show; they have no index on it.
+    // Only a folder with files can be the one of a movie or show.
     if update("media_files", "path", below)? > 0 {
         for table in ["movies", "shows"] {
             update(table, "folder", itself)?;

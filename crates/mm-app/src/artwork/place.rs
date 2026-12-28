@@ -61,6 +61,9 @@ pub fn change(core: &Core, item: ItemRef, kind: ArtworkKind, image: Option<&Down
             let place = SetFolder::of(store, &set)?.ok_or(Error::UnusedArtwork)??;
             let names = set_names(&place.scope, kind, extension);
             let root_id = place.root_id.unwrap_or(RootId::NEW);
+            if image.is_some() && !names.is_empty() {
+                place.root.create_folders(&place.folder)?;
+            }
             let result = swap.run((&place.root, root_id), &place.folder, &names, &mut set.files);
             if place.root_id.is_some() {
                 store.save_movie_sets(std::slice::from_ref(&set))?;
@@ -76,6 +79,13 @@ pub fn change(core: &Core, item: ItemRef, kind: ArtworkKind, image: Option<&Down
             result.map(|()| series.show.library_id)
         }
     }
+}
+
+/// Whether an image of a set is on the disk that the library cannot remember, because its folder is outside of it.
+pub fn has_unknown_image(place: &SetFolder, kind: ArtworkKind) -> bool {
+    let mut names = ["jpg", "png", "webp"].into_iter().flat_map(|extension| set_names(&place.scope, kind, extension));
+    place.root_id.is_none()
+        && names.any(|name| place.root.resolve(&place.folder.join(name)).is_ok_and(|path| path.exists()))
 }
 
 struct Swap<'a> {

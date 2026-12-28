@@ -4,9 +4,11 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use mm_domain::ids::{JobId, RenameRunId, Timestamp};
@@ -52,6 +54,8 @@ pub(crate) struct Core {
     /// Renames the app did not finish before it was started.
     pub interrupted_renames: HashSet<RenameRunId>,
     item_changes: Mutex<()>,
+    /// Calls of the UI that are not done yet.
+    calls: AtomicUsize,
 }
 
 impl Core {
@@ -119,6 +123,7 @@ impl App {
             wrong_names: WrongNames::default(),
             interrupted_renames,
             item_changes: Mutex::new(()),
+            calls: AtomicUsize::new(0),
         };
         Ok((Self { core: Arc::new(core), runtime: Some(runtime) }, receiver))
     }
@@ -127,10 +132,29 @@ impl App {
     pub(crate) fn run<T: Send + 'static>(&self, work: impl FnOnce(&Core) -> Result<T> + Send + 'static) -> Reply<T> {
         let core = Arc::clone(&self.core);
         let runtime = self.runtime.as_ref().expect("the runtime lives as long as the app");
-        Reply(
-            runtime
-                .spawn_blocking(move || catch_unwind(AssertUnwindSafe(|| work(&core))).unwrap_or(Err(Error::Internal))),
-        )
+        core.calls.fetch_add(1, Ordering::AcqRel);
+        Reply(runtime.spawn_blocking(move || {
+            let result = catch_unwind(AssertUnwindSafe(|| work(&core))).unwrap_or(Err(Error::Internal));
+            core.calls.fetch_sub(1, Ordering::AcqRel);
+            result
+        }))
+    }
+
+    /// Before the app ends: takes no more jobs, and waits until the running ones are done with their item and all calls
+    /// have ended. `false` when that takes longer than `limit`.
+    ///
+    /// **Blocks**.
+    #[must_use]
+    pub fn finish(&self, limit: Duration) -> bool {
+        let start = Instant::now();
+        self.core.jobs.close();
+        while self.core.jobs.is_running() || self.core.calls.load(Ordering::Acquire) > 0 {
+            if start.elapsed() >= limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     /// Jobs that wait, run or ended lately, oldest first.

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use mm_app::{DownloadedImage, FileError, ImageError, ImageKind, ProviderError, SearchQuery, Services};
@@ -26,7 +27,12 @@ struct State {
     movies: Vec<ScrapedMovie>,
     tmdb_shows: Vec<ScrapedShow>,
     tvmaze_shows: Vec<ScrapedShow>,
+    sets: Vec<ScrapedMovieSet>,
     downloads: Vec<String>,
+    /// Downloads with this in their link wait.
+    held: Option<&'static str>,
+    /// Requests that get no answer before there is a connection again.
+    offline: usize,
     trash: Vec<PathBuf>,
 }
 
@@ -112,6 +118,35 @@ impl World {
         change(&mut self.0.lock().unwrap().movies);
     }
 
+    pub fn add_set(&self, set: ScrapedMovieSet) {
+        self.0.lock().unwrap().sets.push(set);
+    }
+
+    /// Downloads with this in their link wait until they may go on.
+    pub fn hold_downloads(&self, held: Option<&'static str>) {
+        self.0.lock().unwrap().held = held;
+    }
+
+    pub fn wait_for_download(&self) {
+        while self.downloads().is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The next requests fail.
+    pub fn go_offline(&self, requests: usize) {
+        self.0.lock().unwrap().offline = requests;
+    }
+
+    fn connect(&self) -> Answer<()> {
+        let mut state = self.0.lock().unwrap();
+        if state.offline == 0 {
+            return Ok(());
+        }
+        state.offline -= 1;
+        Err(ProviderError::Offline)
+    }
+
     pub fn add_tmdb_show(&self, show: ScrapedShow) {
         self.0.lock().unwrap().tmdb_shows.push(show);
     }
@@ -151,6 +186,9 @@ impl Services for World {
 
     async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
         self.0.lock().unwrap().downloads.push(url.to_owned());
+        while self.0.lock().unwrap().held.is_some_and(|held| url.contains(held)) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         Ok(DownloadedImage { bytes: url.as_bytes().to_vec(), kind: ImageKind::Jpeg, width: 1, height: 1 })
     }
 
@@ -214,6 +252,7 @@ impl MovieProvider for Fake {
     }
 
     async fn search_movies(&self, query: &SearchQuery, _: &ScrapeLocale) -> Answer<Vec<SearchResult>> {
+        self.0.connect()?;
         let state = self.0.0.lock().unwrap();
         let movies = state.movies.iter().map(|movie| &movie.metadata);
         Ok(movies.filter_map(|movie| result(&movie.ids[0], &movie.title, movie.year, query)).collect())
@@ -225,6 +264,7 @@ impl MovieProvider for Fake {
     }
 
     async fn movie(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedMovie> {
+        self.0.connect()?;
         let state = self.0.0.lock().unwrap();
         state.movies.iter().find(|movie| movie.metadata.ids.contains(id)).cloned().ok_or(ProviderError::NotFound)
     }
@@ -236,12 +276,14 @@ impl MovieProvider for Fake {
 
 #[async_trait]
 impl MovieSetProvider for Fake {
-    async fn search_sets(&self, _: &SearchQuery, _: &ScrapeLocale) -> Answer<Vec<SearchResult>> {
-        Ok(Vec::new())
+    async fn search_sets(&self, query: &SearchQuery, _: &ScrapeLocale) -> Answer<Vec<SearchResult>> {
+        let state = self.0.0.lock().unwrap();
+        Ok(state.sets.iter().filter_map(|set| result(&set.ids[0], &set.name, None, query)).collect())
     }
 
-    async fn movie_set(&self, _: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedMovieSet> {
-        Err(ProviderError::NotFound)
+    async fn movie_set(&self, id: &ExternalId, _: &ScrapeLocale) -> Answer<ScrapedMovieSet> {
+        let state = self.0.0.lock().unwrap();
+        state.sets.iter().find(|set| set.ids.contains(id)).cloned().ok_or(ProviderError::NotFound)
     }
 }
 

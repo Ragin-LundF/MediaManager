@@ -130,6 +130,10 @@ impl JobQueue {
         }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.lock().jobs.iter().any(|job| job.status.progress.state == JobState::Running)
+    }
+
     /// For blocking threads that wait for the network.
     pub fn is_closed(&self) -> bool {
         self.lock().is_closed
@@ -227,25 +231,25 @@ fn is_active(job: &Job) -> bool {
     matches!(job.status.progress.state, JobState::Queued | JobState::Running)
 }
 
-/// Only one job at a time changes the files of a library, and no scan looks at them meanwhile: it would take a file on
-/// its way for a missing one. Two jobs of the same kind would do the same work twice.
+/// A scan would take a file on its way for a missing one, and a rename leaves behind what is written meanwhile: they and
+/// the trash have the files of a library for themselves. The others lock single items, so they can run side by side, but
+/// two of the same kind would do the same work twice.
 fn conflict(a: &JobStatus, b: &JobStatus) -> bool {
     let (kind_a, kind_b) = (a.progress.kind, b.progress.kind);
     let share_library = a.library.is_none() || b.library.is_none() || a.library == b.library;
     share_library
-        && match (changes_files(kind_a), changes_files(kind_b)) {
-            (true, true) => true,
-            (true, false) => kind_b == JobKind::Scan,
-            (false, true) => kind_a == JobKind::Scan,
-            (false, false) => kind_a == kind_b,
-        }
+        && (kind_a == kind_b
+            || needs_all_files(kind_a) && uses_files(kind_b)
+            || needs_all_files(kind_b) && uses_files(kind_a))
 }
 
-fn changes_files(kind: JobKind) -> bool {
-    match kind {
-        JobKind::Artwork | JobKind::Rename | JobKind::UndoRename => true,
-        JobKind::Scan | JobKind::Probe | JobKind::Scrape => false,
-    }
+fn needs_all_files(kind: JobKind) -> bool {
+    matches!(kind, JobKind::Scan | JobKind::Trash | JobKind::Rename | JobKind::UndoRename)
+}
+
+/// `ffprobe` only reads, and looks again when a file has moved.
+fn uses_files(kind: JobKind) -> bool {
+    kind != JobKind::Probe
 }
 
 pub(super) fn panic_text(panic: &(dyn Any + Send)) -> &str {
@@ -298,20 +302,26 @@ mod tests {
     }
 
     #[test]
-    fn only_one_job_changes_the_files_of_a_library() {
+    fn a_rename_has_the_files_of_its_library_for_itself() {
         let (_runtime, queue, _events) = queue();
         let (rename, end_rename) = blocked(&queue, JobKind::Rename, A);
-        let (scrape, _end_scrape) = blocked(&queue, JobKind::Scrape, A);
-        let (artwork, end_artwork) = blocked(&queue, JobKind::Artwork, A);
+        let writers = [JobKind::Scrape, JobKind::Artwork, JobKind::Change, JobKind::Nfo];
+        let writers = writers.map(|kind| blocked(&queue, kind, A));
         let (scan, _end_scan) = blocked(&queue, JobKind::Scan, A);
-        let (other, _end_other) = blocked(&queue, JobKind::Artwork, B);
+        let (probe, _end_probe) = blocked(&queue, JobKind::Probe, A);
+        let (other, _end_other) = blocked(&queue, JobKind::Scrape, B);
 
-        let states = [rename, scrape, artwork, scan, other].map(|id| state(&queue, id));
-        assert_eq!(states, [Running, Running, Queued, Queued, Running]);
+        for (writer, _) in &writers {
+            assert_eq!(state(&queue, *writer), Queued);
+        }
+        assert_eq!([rename, scan, probe, other].map(|id| state(&queue, id)), [Running, Queued, Running, Running]);
         drop(end_rename);
-        wait_for(&queue, artwork, Running);
+        // A long scrape does not hold up a small change.
+        for (writer, _) in &writers {
+            wait_for(&queue, *writer, Running);
+        }
         assert_eq!(state(&queue, scan), Queued);
-        drop(end_artwork);
+        drop(writers);
         wait_for(&queue, scan, Running);
     }
 

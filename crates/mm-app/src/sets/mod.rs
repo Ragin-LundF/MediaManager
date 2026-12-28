@@ -2,8 +2,6 @@
 
 mod files;
 
-use std::collections::BTreeSet;
-
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId};
 use mm_domain::jobs::ItemError;
 use mm_domain::locks::LockableField;
@@ -14,23 +12,33 @@ use mm_store::Store;
 pub(crate) use files::{SetFolder, write_files};
 
 use crate::app::Core;
-use crate::edit::Saved;
+use crate::edit::{Saved, lock, take_changes};
 use crate::items::Scope;
 use crate::nfo::{NfoMode, save_movie};
 use crate::{App, AppEvent, Error, Reply};
 
 impl App {
-    /// Creates a set, or stores its name, plot, locks and movies; `movies` is the order they are shown in. Movies that
-    /// come or go get their NFO written again.
+    /// Creates a set when the id of `before` is [`MovieSetId::NEW`], or stores what differs from what the page showed, like
+    /// [`Self::save_movie`]: name, plot, locks and movies; `movies` is the order they are shown in. Movies that come or go
+    /// get their NFO written again.
     ///
     /// Fails with [`Error::NoTitle`] without a name.
-    pub fn save_movie_set(&self, set: MovieSet) -> Reply<Saved<MovieSet>> {
+    pub fn save_movie_set(&self, before: MovieSet, after: MovieSet) -> Reply<Saved<MovieSet>> {
         self.run(move |core| {
-            if set.name.trim().is_empty() {
+            if after.name.trim().is_empty() {
                 return Err(Error::NoTitle);
             }
             let _changes = core.change_items();
-            let (item, problems) = store(core, set, true)?;
+            let set = if before.id == MovieSetId::NEW {
+                after
+            } else {
+                let mut set = find(&core.store, before.id)?.ok_or(Error::NotFound)?;
+                take_changes!(set, before, after; name, sort_name, plot, ids);
+                lock(&mut set.locked, &before.locked, &after.locked);
+                set.movies = merge_movies(&before.movies, &after.movies, set.movies);
+                set
+            };
+            let (item, problems) = store(core, set)?;
             Ok(Saved { item, problems })
         })
     }
@@ -41,7 +49,7 @@ impl App {
             let _changes = core.change_items();
             let mut set = find(&core.store, id)?.ok_or(Error::NotFound)?;
             set.movies.clear();
-            let (_, problems) = store(core, set, true)?;
+            let (_, problems) = store(core, set)?;
             core.store.remove_items(&[ItemRef::MovieSet(id)])?;
             Ok(problems)
         })
@@ -52,11 +60,20 @@ pub(crate) fn find(store: &Store, id: MovieSetId) -> mm_store::Result<Option<Mov
     Ok(store.movie_sets()?.into_iter().find(|set| set.id == id))
 }
 
-/// Stores a set and tells its movies about it. The caller holds `Core::change_items`. `is_edit`: by the user, so
-/// changed fields get locked if the settings say so.
-pub(crate) fn store(core: &Core, mut set: MovieSet, is_edit: bool) -> mm_store::Result<(MovieSet, Vec<ItemError>)> {
+/// The new order, without the movies that left the set meanwhile, and with those that joined it at the end.
+fn merge_movies(before: &[MovieId], after: &[MovieId], now: Vec<MovieId>) -> Vec<MovieId> {
+    if before == after {
+        return now;
+    }
+    let has_left = |movie: &MovieId| before.contains(movie) && !now.contains(movie);
+    let has_joined = |movie: &&MovieId| !before.contains(movie) && !after.contains(movie);
+    let stay = after.iter().filter(|movie| !has_left(movie));
+    stay.chain(now.iter().filter(has_joined)).copied().collect()
+}
+
+/// Stores a set and tells its movies about it. The caller holds `Core::change_items`.
+pub(crate) fn store(core: &Core, mut set: MovieSet) -> mm_store::Result<(MovieSet, Vec<ItemError>)> {
     let store = &core.store;
-    let locks = is_edit && store.settings()?.lock_edited_fields;
     let before = if set.id == MovieSetId::NEW { None } else { find(store, set.id)? };
     let old_movies = before.as_ref().map_or_default(|set| set.movies.clone());
     let has_new_text =
@@ -64,17 +81,6 @@ pub(crate) fn store(core: &Core, mut set: MovieSet, is_edit: bool) -> mm_store::
     if let Some(before) = &before {
         // Nobody edits files, and the ones the caller knows may be outdated.
         set.files.clone_from(&before.files);
-        let mut changed = BTreeSet::new();
-        for (is_changed, field) in [
-            (before.name != set.name, LockableField::Title),
-            (before.sort_name != set.sort_name, LockableField::SortTitle),
-            (before.plot != set.plot, LockableField::Plot),
-        ] {
-            if is_changed && locks {
-                changed.insert(field);
-            }
-        }
-        set.locked.fields.extend(changed);
     }
     let id = store.save_movie_sets(std::slice::from_ref(&set))?[0];
     set.id = id;
@@ -91,6 +97,9 @@ pub(crate) fn store(core: &Core, mut set: MovieSet, is_edit: bool) -> mm_store::
             let scope = scope_of(store, &mut libraries, movie.library_id)?;
             problems.extend(tell(core, &scope, movie, is_member.then_some(&set), is_moved)?);
         }
+    }
+    if let Some(before) = &before {
+        problems.extend(files::follow_name(core, before, &set)?);
     }
     problems.extend(write_files(core, id, NfoMode::Auto)?);
     for scope in libraries {

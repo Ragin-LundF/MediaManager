@@ -55,7 +55,7 @@ impl App {
     pub fn start_nfo_write(&self, library: LibraryId, items: Vec<ItemRef>, replace_damaged: bool) -> JobId {
         let core = Arc::clone(&self.core);
         let mode = NfoMode::Always { replace_damaged };
-        self.core.jobs.start(JobKind::Scrape, Some(library), move |job| run(&core, library, &items, mode, job))
+        self.core.jobs.start(JobKind::Nfo, Some(library), move |job| run(&core, library, &items, mode, job))
     }
 }
 

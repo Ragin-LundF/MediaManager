@@ -21,6 +21,7 @@ use mm_domain::files::KnownFile;
 use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::library::{LibraryKind, LibraryRoot};
 
+pub use names::{is_ignored, is_ignored_folder};
 pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
 pub use walk::modified_of;
 

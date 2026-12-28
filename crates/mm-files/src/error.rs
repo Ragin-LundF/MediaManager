@@ -15,6 +15,8 @@ pub enum FileError {
     NotFound,
     #[error("the target already exists")]
     TargetExists,
+    #[error("it is not as it was before")]
+    Changed,
     /// A move there would be a copy, which can be cut off halfway.
     #[error("the target is on another volume")]
     OtherVolume,
@@ -39,6 +41,7 @@ impl FileError {
             Self::InvalidPath | Self::OutsideRoot | Self::OtherVolume => ErrorCode::InvalidPath,
             Self::NotFound => ErrorCode::NotFound,
             Self::TargetExists => ErrorCode::TargetExists,
+            Self::Changed => ErrorCode::Changed,
             Self::DependsOnFailed | Self::Unclear | Self::Journal(_) | Self::Trash(_) => ErrorCode::Internal,
             Self::Io(error) => io_code(error),
         }

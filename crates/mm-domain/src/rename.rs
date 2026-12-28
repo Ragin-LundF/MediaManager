@@ -54,6 +54,8 @@ pub struct ItemRename {
     /// In the order they must run; with conflicts just the wanted moves, to show them.
     pub operations: Vec<RenameOperation>,
     pub conflicts: Vec<RenameConflict>,
+    /// Stands for the files as the preview saw them; 0 without a preview.
+    pub stamp: u64,
 }
 
 /// Items that already have the right names are left out. The items must run in this order: an episode counts on the
@@ -61,6 +63,8 @@ pub struct ItemRename {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RenamePlan {
     pub items: Vec<ItemRename>,
+    /// What the preview was made for. The rename plans the same again and refuses what turns out different.
+    pub asked: Vec<ItemRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
