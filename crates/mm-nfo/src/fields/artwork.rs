@@ -26,8 +26,9 @@ const ASPECTS: [(&str, ArtworkKind); 9] = [
 
 pub const OWN: &[&str] = &["thumb", "fanart"];
 
-/// The base address is repeated for every link, so both are limited.
-const MAX_BASE_BYTES: usize = 2048;
+/// The base address is repeated for every link, in every root element. This length keeps the result of the largest
+/// allowed file below 100 MB; real addresses have about 40 bytes.
+const MAX_BASE_BYTES: usize = 256;
 const MAX_FANART_LINKS: usize = 1000;
 
 /// `plain` is the kind of a `<thumb>` that does not name one.
