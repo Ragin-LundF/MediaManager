@@ -1,0 +1,112 @@
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, RootId, Timestamp};
+use mm_domain::movies::Movie;
+use rusqlite::{OptionalExtension, Row, Transaction, named_params, params};
+
+use crate::sql::{Json, json, path, path_text, user_state};
+use crate::{Result, Store, files, items};
+
+impl Store {
+    pub fn movie(&self, id: MovieId) -> Result<Option<Movie>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached("SELECT * FROM movies WHERE id = ?1")?;
+            let Some(mut movie) = statement.query_row([id.0], movie_without_files).optional()? else {
+                return Ok(None);
+            };
+            let mut files = files::load(tx, "f.movie_id", "media_files f WHERE f.movie_id = ?1", [id.0])?;
+            movie.files = files.remove(&id.0).unwrap_or_default();
+            Ok(Some(movie))
+        })
+    }
+
+    /// Stores movies with their files and returns their ids in the same order.
+    pub fn save_movies(&self, movies: &[Movie]) -> Result<Vec<MovieId>> {
+        self.write(|tx| movies.iter().map(|movie| save_movie(tx, movie)).collect())
+    }
+
+    /// Marks movies whose automatic match was not certain, or clears the mark.
+    pub fn set_movies_need_review(&self, movies: &[MovieId], needs_review: bool) -> Result<()> {
+        self.write(|tx| {
+            let mut statement = tx.prepare_cached("UPDATE movies SET needs_review = ?1 WHERE id = ?2")?;
+            for movie in movies {
+                statement.execute(params![needs_review, movie.0])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Per movie its titles, cast and directors in lower case, one per line.
+    pub fn movie_search_texts(&self) -> Result<Vec<(MovieId, String)>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached("SELECT id, search_text FROM movies")?;
+            let texts = statement.query_map([], |row| Ok((MovieId(row.get(0)?), row.get(1)?)))?;
+            Ok(texts.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+}
+
+fn movie_without_files(row: &Row<'_>) -> rusqlite::Result<Movie> {
+    Ok(Movie {
+        id: MovieId(row.get("id")?),
+        library_id: LibraryId(row.get("library_id")?),
+        root_id: RootId(row.get("root_id")?),
+        folder: path(row, "folder")?,
+        layout: json(row, "layout")?,
+        metadata: json(row, "metadata")?,
+        locked: json(row, "locked")?,
+        user: user_state(row)?,
+        edition: json(row, "edition")?,
+        source: json(row, "source")?,
+        set_id: row.get::<_, Option<i64>>("set_id")?.map(MovieSetId),
+        added: Timestamp(row.get("added")?),
+        original_filename: row.get("original_filename")?,
+        files: Vec::new(),
+    })
+}
+
+fn save_movie(tx: &Transaction<'_>, movie: &Movie) -> Result<MovieId> {
+    let metadata = &movie.metadata;
+    let id = tx
+        .prepare_cached(
+            "INSERT INTO movies (id, library_id, root_id, set_id, folder, layout, edition, source, added,
+                                 original_filename, watched, play_count, last_played, user_rating, note, search_text,
+                                 locked, metadata)
+             VALUES (:id, :library, :root, :set, :folder, :layout, :edition, :source, :added,
+                     :original_filename, :watched, :play_count, :last_played, :user_rating, :note, :search_text,
+                     :locked, :metadata)
+             ON CONFLICT (id) DO UPDATE SET
+                 library_id = excluded.library_id, root_id = excluded.root_id,
+                 set_position = CASE WHEN set_id IS excluded.set_id THEN set_position END, set_id = excluded.set_id,
+                 folder = excluded.folder, layout = excluded.layout, edition = excluded.edition,
+                 source = excluded.source, added = excluded.added, original_filename = excluded.original_filename,
+                 watched = excluded.watched, play_count = excluded.play_count, last_played = excluded.last_played,
+                 user_rating = excluded.user_rating, note = excluded.note, search_text = excluded.search_text,
+                 locked = excluded.locked, metadata = excluded.metadata
+             RETURNING id",
+        )?
+        .query_row(
+            named_params! {
+                ":id": items::upsert_id(tx, "movies", movie.id.0, ItemRef::Movie(movie.id))?,
+                ":library": movie.library_id.0,
+                ":root": movie.root_id.0,
+                ":set": movie.set_id.map(|id| id.0),
+                ":folder": path_text(&movie.folder)?,
+                ":layout": Json(movie.layout),
+                ":edition": movie.edition.as_ref().map(Json),
+                ":source": movie.source.map(Json),
+                ":added": movie.added.0,
+                ":original_filename": movie.original_filename,
+                ":watched": movie.user.watched,
+                ":play_count": movie.user.play_count,
+                ":last_played": movie.user.last_played.map(|time| time.0),
+                ":user_rating": movie.user.rating,
+                ":note": movie.user.note,
+                ":search_text":
+                    items::search_text(&metadata.title, metadata.original_title.as_deref(), &metadata.cast, &metadata.crew),
+                ":locked": Json(&movie.locked),
+                ":metadata": Json(metadata),
+            },
+            |row| row.get(0).map(MovieId),
+        )?;
+    files::save(tx, ItemRef::Movie(id), &movie.files)?;
+    Ok(id)
+}

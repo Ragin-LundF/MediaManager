@@ -1,0 +1,174 @@
+use std::collections::{HashMap, HashSet};
+
+use mm_domain::ids::{EpisodeId, LibraryId, ShowId, Timestamp};
+use mm_domain::rows::{AttentionFlag, EpisodeRow, ShowRow};
+use mm_domain::tv::{EpisodeNumbers, EpisodeOrder};
+use rusqlite::{OptionalExtension, Row, Transaction};
+
+use super::files::{FileSummary, summarize};
+use super::flags;
+use crate::files::VIDEO;
+use crate::sql::json;
+use crate::{Result, Store};
+
+impl Store {
+    /// The shows of one library, or of all, in no particular order.
+    pub fn show_rows(&self, library: Option<LibraryId>) -> Result<Vec<ShowRow>> {
+        self.read(|tx| {
+            let library = library.map(|id| id.0);
+            let source = "shows s JOIN media_files f ON f.show_id = s.id WHERE (?1 IS NULL OR s.library_id = ?1)";
+            let mut files = summarize(tx, "s.id", source, [library])?;
+            let mut episodes = count_episodes(tx, library)?;
+            let mut statement = tx.prepare_cached(
+                "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
+                        s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, r.offline
+                 FROM shows s JOIN library_roots r ON r.id = s.root_id
+                 WHERE ?1 IS NULL OR s.library_id = ?1",
+            )?;
+            let shows = statement.query_map([library], |row| {
+                let id = row.get("id")?;
+                show_row(row, &files.remove(&id).unwrap_or_default(), &episodes.remove(&id).unwrap_or_default())
+            })?;
+            Ok(shows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// The episodes of a show by number; those without a number come last.
+    pub fn episode_rows(&self, show: ShowId) -> Result<Vec<EpisodeRow>> {
+        self.read(|tx| {
+            let Some((order, offline)) = tx
+                .prepare_cached(
+                    "SELECT s.episode_order, r.offline FROM shows s JOIN library_roots r ON r.id = s.root_id
+                     WHERE s.id = ?1",
+                )?
+                .query_row([show.0], |row| Ok((json(row, "episode_order")?, row.get("offline")?)))
+                .optional()?
+            else {
+                return Ok(Vec::new());
+            };
+            let source = "episodes e JOIN episode_files l ON l.episode_id = e.id
+                          JOIN media_files f ON f.id = l.file_id WHERE e.show_id = ?1";
+            let mut files = summarize(tx, "e.id", source, [show.0])?;
+            let mut statement = tx.prepare_cached(
+                "SELECT id, numbers, title, json_quote(first_aired) AS first_aired, watched, identified,
+                        EXISTS (SELECT 1 FROM episode_files WHERE episode_id = episodes.id) AS has_files
+                 FROM episodes WHERE show_id = ?1",
+            )?;
+            let mut episodes = statement
+                .query_map([show.0], |row| {
+                    let files = files.remove(&row.get("id")?).unwrap_or_default();
+                    episode_row(row, show, order, offline, files)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            episodes.sort_by_key(|episode| (episode.number.is_none(), episode.number, episode.id));
+            Ok(episodes)
+        })
+    }
+}
+
+#[derive(Default)]
+struct EpisodeCounts {
+    seasons: HashSet<u32>,
+    with_video: u32,
+    watched: u32,
+    missing: u32,
+    without_number: bool,
+}
+
+fn count_episodes(tx: &Transaction<'_>, library: Option<i64>) -> Result<HashMap<i64, EpisodeCounts>> {
+    let with_video: HashSet<i64> = tx
+        .prepare_cached(
+            "SELECT l.episode_id FROM media_files f JOIN episode_files l ON l.file_id = f.id
+             WHERE f.role = ?1 AND f.missing = 0",
+        )?
+        .query_map([VIDEO], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = tx.prepare_cached(
+        "SELECT e.show_id, s.episode_order, e.id, e.numbers, e.watched, e.first_aired <= date('now') AS aired
+         FROM shows s JOIN episodes e ON e.show_id = s.id
+         WHERE ?1 IS NULL OR s.library_id = ?1",
+    )?;
+    let mut rows = statement.query([library])?;
+    let mut counts: HashMap<i64, EpisodeCounts> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let number = json::<EpisodeNumbers>(row, "numbers")?.in_order(json(row, "episode_order")?);
+        let season = number.map(|number| number.season);
+        let show = counts.entry(row.get("show_id")?).or_default();
+        if with_video.contains(&row.get("id")?) {
+            show.with_video += 1;
+            show.watched += u32::from(row.get::<_, bool>("watched")?);
+            show.without_number |= season.is_none();
+            show.seasons.extend(season.filter(|season| *season > 0));
+        } else if season != Some(0) && row.get::<_, Option<bool>>("aired")? == Some(true) {
+            show.missing += 1;
+        }
+    }
+    Ok(counts)
+}
+
+fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rusqlite::Result<ShowRow> {
+    let attention = flags([
+        (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
+        (AttentionFlag::NeedsReview, row.get("needs_review")?),
+        (AttentionFlag::MissingNfo, !files.has_nfo),
+        (AttentionFlag::MissingPoster, files.poster.is_none()),
+        (AttentionFlag::MissingFanart, !files.has_fanart),
+        (AttentionFlag::MissingEpisodes, episodes.missing > 0),
+        (AttentionFlag::MissingNumber, episodes.without_number),
+        (AttentionFlag::MissingVideo, episodes.with_video == 0 || row.get("offline")?),
+    ]);
+    Ok(ShowRow {
+        id: ShowId(row.get("id")?),
+        library_id: LibraryId(row.get("library_id")?),
+        title: row.get("title")?,
+        original_title: row.get("original_title")?,
+        sort_title: row.get("sort_title")?,
+        year: row.get("year")?,
+        poster: files.poster,
+        genres: json(row, "genres")?,
+        tags: json(row, "tags")?,
+        certification: row.get("certification")?,
+        rating: row.get("rating")?,
+        status: json(row, "status")?,
+        season_count: u32::try_from(episodes.seasons.len()).unwrap_or(u32::MAX),
+        episode_count: episodes.with_video,
+        watched_count: episodes.watched,
+        missing_count: episodes.missing,
+        added: Timestamp(row.get("added")?),
+        attention,
+    })
+}
+
+/// An episode the library never had gets no flags of its own; it counts for its show.
+fn episode_row(
+    row: &Row<'_>,
+    show: ShowId,
+    order: EpisodeOrder,
+    offline: bool,
+    files: FileSummary,
+) -> rusqlite::Result<EpisodeRow> {
+    let number = json::<EpisodeNumbers>(row, "numbers")?.in_order(order);
+    let attention = if row.get("has_files")? {
+        flags([
+            (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
+            (AttentionFlag::MissingNfo, !files.has_nfo),
+            (AttentionFlag::MissingNumber, number.is_none()),
+            (AttentionFlag::MissingVideo, !files.has_video || offline),
+        ])
+    } else {
+        Vec::new()
+    };
+    Ok(EpisodeRow {
+        id: EpisodeId(row.get("id")?),
+        show_id: show,
+        number,
+        title: row.get("title")?,
+        first_aired: json(row, "first_aired")?,
+        thumb: files.thumb,
+        resolution: files.resolution,
+        hdr: files.hdr,
+        has_video: files.has_video,
+        watched: row.get("watched")?,
+        attention,
+    })
+}

@@ -1,1 +1,26 @@
-//! SQLite repositories and migrations.
+//! `SQLite` repositories and migrations.
+//!
+//! [`Store`] is the only entry point. Every call blocks, so callers run it on worker threads. Saving an item whose id
+//! is `NEW` inserts it and returns the assigned id; saving one that was deleted meanwhile fails with
+//! [`Error::ItemNotFound`]. Each `save_*` call is one transaction: all items are stored or none.
+//! Any call can fail with [`Error::Sqlite`]; only other errors are worth a note.
+
+#![expect(clippy::missing_errors_doc, reason = "the common errors are described once, above")]
+
+mod episodes;
+mod error;
+mod files;
+mod items;
+mod libraries;
+mod migrations;
+mod movie_sets;
+mod movies;
+mod rename_journal;
+mod rows;
+mod settings;
+mod shows;
+mod sql;
+mod store;
+
+pub use error::{Error, Result};
+pub use store::Store;

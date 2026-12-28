@@ -15,7 +15,19 @@ macro_rules! ids {
     )+};
 }
 
-ids!(LibraryId, RootId, MovieId, MovieSetId, ShowId, SeasonId, EpisodeId, MediaFileId, JobId, RenameRunId, RenameOperationId);
+ids!(
+    LibraryId,
+    RootId,
+    MovieId,
+    MovieSetId,
+    ShowId,
+    SeasonId,
+    EpisodeId,
+    MediaFileId,
+    JobId,
+    RenameRunId,
+    RenameOperationId
+);
 
 /// A point in time as whole seconds since 1970 (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
