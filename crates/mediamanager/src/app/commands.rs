@@ -2,7 +2,7 @@
 //! that cannot work now, and call [`run`]. What comes of it arrives through `LibraryData` or as a toast.
 
 use gpui_kit::{App, Window};
-use mm_app::BulkChange;
+use mm_app::{BulkChange, ScrapeOptions};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId};
 
@@ -17,6 +17,8 @@ pub enum Command {
     /// Reads the folders of a library again.
     Scan(LibraryId),
     WriteNfo(LibraryId, Vec<ItemRef>),
+    /// Matches what is clear and gets the metadata. The rest waits for the user.
+    Match(LibraryId, Vec<ItemRef>, ScrapeOptions),
     /// Downloads the best artwork: one kind, or all that the library lacks.
     GetArtwork(LibraryId, Vec<ItemRef>, Option<ArtworkKind>),
     Change(LibraryId, Vec<ItemRef>, BulkChange),
@@ -57,6 +59,9 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
         }
         Command::WriteNfo(library, items) => {
             app.start_nfo_write(library, items, false);
+        }
+        Command::Match(library, items, options) => {
+            app.start_scrape(library, items, options);
         }
         Command::GetArtwork(library, items, kind) => {
             app.start_artwork(library, items, kind.map(|kind| vec![kind]));

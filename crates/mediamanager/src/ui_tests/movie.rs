@@ -39,12 +39,18 @@ pub fn real_library<'a>(
     names: &[&str],
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workspace>, LibraryId, &'a mut VisualTestContext) {
+    let (workspace, cx) = start_real(&folder.join("data"), cx);
+    let id = add_library(folder, names, cx);
+    (workspace, id, cx)
+}
+
+/// Adds the library to the app that runs, and waits for its titles.
+pub fn add_library(folder: &Path, names: &[&str], cx: &mut VisualTestContext) -> LibraryId {
     let films = folder.join("Films");
     for name in names {
         fs::create_dir_all(films.join(name)).unwrap();
         fs::write(films.join(name).join(format!("{name}.mkv")), b"not a video").unwrap();
     }
-    let (workspace, cx) = start_real(&folder.join("data"), cx);
     let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
     let library = Library {
         id: LibraryId::NEW,
@@ -61,7 +67,7 @@ pub fn real_library<'a>(
     app.start_scan(id);
     let count = names.len();
     wait(cx, "the movies are there", move |_, cx| titles(id, cx).len() == count);
-    (workspace, id, cx)
+    id
 }
 
 pub fn titles(library: LibraryId, cx: &App) -> Vec<Title> {

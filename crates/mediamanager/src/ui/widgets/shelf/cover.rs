@@ -6,6 +6,8 @@ use gpui_kit::{
     Styled as _, Window, div, img, px, relative,
 };
 
+use mm_domain::rows::ImageRef;
+
 use super::gap_text;
 use crate::app::title::{Gap, Title};
 use crate::ui::images;
@@ -30,7 +32,35 @@ pub fn poster_or_sleeve(title: &Title, library: Hsla, width: Pixels, window: &Wi
         return case.child(unknown_sleeve(&title.file_name, library, width, &theme));
     }
     match title.poster() {
-        None => case.child(blank_sleeve(title, width, &theme)),
+        None => case.child(
+            blank_sleeve(title.name(), title.year(), width, &theme).child(sleeve_foot("image", gap_text(Gap::Poster))),
+        ),
+        Some(image) => case.children(
+            images::cover(image, width, window, cx).map(|picture| img(picture).size_full().rounded(theme.radius_case)),
+        ),
+    }
+}
+
+/// The front of something that is not in the library: its poster, or its name on a blank sleeve.
+pub fn poster_or_name(
+    poster: Option<ImageRef>,
+    name: &str,
+    year: Option<u16>,
+    width: Pixels,
+    window: &Window,
+    cx: &mut App,
+) -> Div {
+    let theme = theme(cx);
+    let case = div()
+        .relative()
+        .flex_none()
+        .w(width)
+        .h(width * 1.5)
+        .rounded(theme.radius_case)
+        .overflow_hidden()
+        .bg(theme.colors.sleeve);
+    match poster {
+        None => case.child(blank_sleeve(name, year, width, &theme)),
         Some(image) => case.children(
             images::cover(image, width, window, cx).map(|picture| img(picture).size_full().rounded(theme.radius_case)),
         ),
@@ -60,7 +90,7 @@ fn unknown_sleeve(file_name: &SharedString, library: Hsla, width: Pixels, theme:
 }
 
 /// The sleeve of a known title without a poster.
-fn blank_sleeve(title: &Title, width: Pixels, theme: &Theme) -> Div {
+fn blank_sleeve(name: &str, year: Option<u16>, width: Pixels, theme: &Theme) -> Div {
     sleeve(width, theme)
         .child(
             div()
@@ -69,11 +99,10 @@ fn blank_sleeve(title: &Title, width: Pixels, theme: &Theme) -> Div {
                 .font_weight(theme.title_weight)
                 .text_size(width * 0.15 * theme.title_scale)
                 .line_height(relative(1.08))
-                .child(theme.title_case(title.name())),
+                .child(theme.title_case(name)),
         )
         .child(div().my(width * 0.06).w(relative(0.32)).h(px(3.)).flex_none().bg(theme.colors.on_sleeve))
-        .children(title.year().map(|year| year.to_string()))
-        .child(sleeve_foot("image", gap_text(Gap::Poster)))
+        .children(year.map(|year| year.to_string()))
 }
 
 fn sleeve(width: Pixels, theme: &Theme) -> Div {
@@ -182,6 +211,7 @@ pub fn cover(
 /// Room for something that is not there: dashed outline, icon and text.
 pub fn hole(width: Pixels, height: Pixels, name: &str, text: impl Into<SharedString>, cx: &App) -> Div {
     let theme = theme(cx);
+    let text = Some(text.into()).filter(|text| !text.is_empty());
     div()
         .flex()
         .flex_col()
@@ -198,5 +228,5 @@ pub fn hole(width: Pixels, height: Pixels, name: &str, text: impl Into<SharedStr
         .text_color(theme.colors.gap)
         .text_size(theme.text.small)
         .child(icon(name, px(16.)))
-        .child(text.into())
+        .children(text)
 }

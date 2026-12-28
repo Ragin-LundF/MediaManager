@@ -1,3 +1,66 @@
 use crate::app::i18n::Text;
 
-pub const TEXTS: &[Text] = &[("artwork.title", "Artwork", "Bilder")];
+pub const TEXTS: &[Text] = &[
+    ("artwork.kind", "Kind of image", "Art des Bildes"),
+    ("artwork.more", "More", "Weitere"),
+    ("artwork.banner", "Banner", "Banner"),
+    ("artwork.landscape", "Landscape", "Querformat"),
+    ("artwork.thumb", "Thumbnail", "Vorschaubild"),
+    ("artwork.clearart", "Clear art", "Clearart"),
+    ("artwork.disc", "Disc", "Disc"),
+    ("artwork.characterart", "Characters", "Figuren"),
+    ("artwork.keyart", "Key art", "Keyart"),
+    ("artwork.squareart", "Square", "Quadratisch"),
+    ("artwork.season", "{name}, season {n}", "{name}, Staffel {n}"),
+    ("artwork.no_text", "No text", "Ohne Text"),
+    ("artwork.waiting", "Looking for images", "Bilder werden gesucht"),
+    ("artwork.nothing", "No image found", "Kein Bild gefunden"),
+    (
+        "artwork.nothing_text",
+        "The sources have no image of this kind for this title. You can use your own: drop it here, or take “Own image”.",
+        "Die Quellen haben kein Bild dieser Art für diesen Titel. Du kannst ein eigenes nehmen: Zieh es hierher oder nimm „Eigenes Bild“.",
+    ),
+    ("artwork.no_match", "First: which title is this?", "Zuerst: Welcher Titel ist das?"),
+    (
+        "artwork.no_match_text",
+        "Images can be found once the title is known. An own image always works: drop it here.",
+        "Bilder lassen sich finden, sobald der Titel bekannt ist. Ein eigenes Bild geht immer: Zieh es hierher.",
+    ),
+    ("artwork.match", "Find the title", "Titel suchen"),
+    // The choice
+    ("artwork.on_shelf", "On your shelf", "In deinem Regal"),
+    ("artwork.choice", "Your choice", "Deine Auswahl"),
+    ("artwork.source", "Source", "Quelle"),
+    ("artwork.size", "Size", "Größe"),
+    ("artwork.language", "Language", "Sprache"),
+    ("artwork.now", "Now", "Jetzt"),
+    ("artwork.count", "{n} images to choose from", "{n} Bilder zur Auswahl"),
+    ("artwork.preview", "Preview", "Vorschau"),
+    ("artwork.space", "Space", "Leertaste"),
+    ("artwork.use_poster", "Use this poster", "Dieses Poster nehmen"),
+    ("artwork.use", "Use this image", "Dieses Bild nehmen"),
+    ("artwork.saving", "Saving", "Wird gespeichert"),
+    ("artwork.saved", "{kind} saved", "{kind} gespeichert"),
+    ("artwork.not_saved", "That did not work: {cause}", "Das hat nicht geklappt: {cause}"),
+    // Removing
+    ("artwork.remove", "Remove", "Entfernen"),
+    ("artwork.remove_title", "Remove this image? ({kind})", "Dieses Bild entfernen? ({kind})"),
+    ("artwork.remove_text", "The file moves to the trash.", "Die Datei kommt in den Papierkorb."),
+    ("artwork.removed", "{kind} removed", "{kind} entfernt"),
+    // An own image
+    ("artwork.own", "Own image", "Eigenes Bild"),
+    (
+        "artwork.own_text",
+        "Paste a link to an image or choose a file. You can also drop a file anywhere on the page.",
+        "Füge einen Link zu einem Bild ein oder wähle eine Datei. Du kannst eine Datei auch irgendwo auf die Seite ziehen.",
+    ),
+    ("artwork.take", "Take it", "Übernehmen"),
+    ("artwork.choose_file", "Choose a file …", "Datei auswählen …"),
+    ("artwork.choose", "Choose", "Auswählen"),
+    (
+        "artwork.no_link",
+        "That is no link. It must start with https://",
+        "Das ist kein Link. Er muss mit https:// beginnen.",
+    ),
+    ("artwork.no_image", "Only JPEG, PNG and WebP images work here", "Hier gehen nur Bilder als JPEG, PNG oder WebP"),
+];

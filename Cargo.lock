@@ -4471,12 +4471,15 @@ name = "mediamanager"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "gpui-kit",
  "gpui_platform_apple",
  "image",
  "mm-app",
  "mm-domain",
+ "mm-files",
  "mm-naming",
+ "mm-providers",
  "resvg",
  "serde",
  "serde_json",

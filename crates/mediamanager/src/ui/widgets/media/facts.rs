@@ -62,10 +62,11 @@ fn link(id: ElementId, text: SharedString, on_click: OnClick, cx: &App) -> AnyEl
         .text_size(theme.text.body)
         .text_color(theme.colors.accent_ink)
         .underline()
+        .max_w_full()
         .rounded(px(2.))
         .map(|button| button.hover(|style| style.text_color(theme.colors.text)))
         .focus_visible(|style| style.bg(theme.colors.selected))
-        .child(text)
+        .child(div().min_w_0().text_left().child(text))
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
 }

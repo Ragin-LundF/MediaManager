@@ -1,0 +1,142 @@
+//! A metadata source without a network: it knows a movie for every name.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use async_trait::async_trait;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use mm_app::{DownloadedImage, FileError, ImageError, ImageKind, KeychainError, ProviderError, SearchQuery};
+use mm_app::{SecretStore, Services};
+use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
+use mm_domain::ids::LibraryId;
+use mm_domain::metadata::{ExternalId, Provider};
+use mm_domain::movies::MovieMetadata;
+use mm_domain::scraped::{MatchReason, ScrapedMovie, SearchResult};
+use mm_files::{Existing, LibraryRoot};
+use mm_providers::{MovieProvider, MovieSetProvider, ScrapeLocale, ShowProvider};
+
+use super::harness::start_on;
+use super::movie::add_library;
+use crate::app::backend;
+use crate::ui::shell::Workspace;
+
+#[derive(Clone, Default)]
+pub struct World {
+    /// Searching works, but nothing can be fetched.
+    pub is_broken: Arc<AtomicBool>,
+}
+
+/// A library of movies that nobody has matched yet, and the source for them.
+pub fn matching_library<'a>(
+    folder: &Path,
+    names: &[&str],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, LibraryId, World, &'a mut VisualTestContext) {
+    cx.executor().allow_parking();
+    let world = World::default();
+    let opening = backend::open_with(folder.join("data"), Box::new(Key), Box::new(world.clone()));
+    let mut opened = cx.foreground_executor.block_test(opening).unwrap();
+    opened.settings.scan.ffprobe_path = Some(folder.join("no-ffprobe"));
+    let (workspace, cx) = start_on(opened, cx);
+    let library = add_library(folder, names, cx);
+    (workspace, library, world, cx)
+}
+
+struct Key;
+
+impl SecretStore for Key {
+    fn get(&self, _: &str) -> Result<Option<String>, KeychainError> {
+        Ok(Some("key".to_owned()))
+    }
+
+    fn set(&self, _: &str, _: &str) -> Result<(), KeychainError> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<(), KeychainError> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Services for World {
+    fn movies(&self, provider: &Provider, _: Option<&str>) -> Option<Arc<dyn MovieProvider>> {
+        (*provider == Provider::Tmdb).then(|| Arc::new(self.clone()) as _)
+    }
+
+    fn movie_sets(&self, _: &Provider, _: Option<&str>) -> Option<Arc<dyn MovieSetProvider>> {
+        None
+    }
+
+    fn shows(&self, _: &Provider, _: Option<&str>) -> Option<Arc<dyn ShowProvider>> {
+        None
+    }
+
+    async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
+        Ok(DownloadedImage { bytes: url.as_bytes().to_vec(), kind: ImageKind::Jpeg, width: 1, height: 1 })
+    }
+
+    fn write(&self, root: &LibraryRoot, path: &Path, content: &[u8]) -> Result<(), FileError> {
+        root.write(path, content, Existing::Replace)
+    }
+
+    /// Nothing may reach the trash of whoever runs the tests.
+    fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
+        Ok(std::fs::remove_file(root.resolve(path)?)?)
+    }
+}
+
+/// The id is the name, so that a test can see which one was taken.
+fn id(name: &str) -> ExternalId {
+    ExternalId { provider: Provider::Tmdb, value: name.to_owned() }
+}
+
+#[async_trait]
+impl MovieProvider for World {
+    fn provider(&self) -> Provider {
+        Provider::Tmdb
+    }
+
+    async fn search_movies(&self, query: &SearchQuery, _: &ScrapeLocale) -> Result<Vec<SearchResult>, ProviderError> {
+        let result = |title: String, score, reasons| SearchResult {
+            id: id(&title),
+            title,
+            original_title: None,
+            year: query.year,
+            overview: None,
+            poster_url: None,
+            score,
+            reasons,
+        };
+        let same = result(query.title.clone(), 1., vec![MatchReason::SameTitle, MatchReason::YearFits]);
+        let other = result(format!("{} Again", query.title), 0.5, vec![MatchReason::SimilarTitle]);
+        Ok(vec![same, other])
+    }
+
+    async fn lookup_movie(&self, _: &ExternalId, _: &ScrapeLocale) -> Result<SearchResult, ProviderError> {
+        Err(ProviderError::NotFound)
+    }
+
+    async fn movie(&self, id: &ExternalId, locale: &ScrapeLocale) -> Result<ScrapedMovie, ProviderError> {
+        if self.is_broken.load(Ordering::Relaxed) {
+            return Err(ProviderError::Offline);
+        }
+        let metadata = MovieMetadata { title: id.value.clone(), ids: vec![id.clone()], ..MovieMetadata::default() };
+        Ok(ScrapedMovie { metadata, artwork: self.movie_artwork(id, locale).await? })
+    }
+
+    async fn movie_artwork(&self, _: &ExternalId, _: &ScrapeLocale) -> Result<Vec<ArtworkCandidate>, ProviderError> {
+        let poster = |number: u32| ArtworkCandidate {
+            kind: ArtworkKind::Poster,
+            provider: Provider::Tmdb,
+            url: format!("https://images.test/{number}.jpg"),
+            preview_url: None,
+            width: None,
+            height: None,
+            language: None,
+            votes: 0,
+        };
+        Ok(vec![poster(0), poster(1)])
+    }
+}

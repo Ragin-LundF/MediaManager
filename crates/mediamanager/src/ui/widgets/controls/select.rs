@@ -8,10 +8,12 @@ use gpui_kit::{App, IntoElement, SharedString, Styled as _, px};
 use super::Segment;
 use crate::ui::theme::theme;
 
-/// One of many choices that exclude each other: a button with the current one that opens a menu.
+/// One of many choices that exclude each other: a button with the current one that opens a menu. Without a current one
+/// it shows `label`.
 pub fn select(id: &'static str, label: &'static str, choices: Vec<Segment>, cx: &App) -> impl IntoElement + use<> {
     let theme = theme(cx);
-    let current = choices.iter().find(|choice| choice.selected).map_or_default(|choice| choice.label.clone());
+    let current =
+        choices.iter().find(|choice| choice.selected).map_or_else(|| label.into(), |choice| choice.label.clone());
     let accessible: SharedString = format!("{label}: {current}").into();
     let choices = Rc::new(choices);
     Button::new(id)

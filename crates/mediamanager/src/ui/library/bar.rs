@@ -3,15 +3,13 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Action, AnyElement, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement as _, Window, div,
-};
+use gpui_kit::{AnyElement, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement as _, Window, div};
 use mm_app::BulkChange;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 
 use super::LibraryView;
-use crate::app::actions::{Back, Go, Primary};
+use crate::app::actions::{Back, Go};
 use crate::app::commands::{self, Command};
 use crate::app::i18n::{self, number, t, tr};
 use crate::app::route::Route;
@@ -84,7 +82,7 @@ impl LibraryView {
         let hint = self.obstacle(&self.fix(gap), cx);
         Some(div().child(counter(
             &tr(sentence, &[("n", &count)]),
-            vec![primary(tr(button, &[("n", &count)]), hint)],
+            vec![primary(tr(button, &[("n", &count)]), hint, cx)],
             cx,
         )))
     }
@@ -113,7 +111,7 @@ impl LibraryView {
                 .on_click(cx.listener(move |view, _, window, cx| view.run_bulk(bulk, window, cx)))
                 .into_any_element()
         }));
-        buttons.push(primary(t("library.match").to_owned(), self.bulk_obstacle(Bulk::Match, cx)));
+        buttons.push(primary(t("library.match").to_owned(), self.bulk_obstacle(Bulk::Match, cx), cx));
         counter(&text, buttons, cx)
     }
 
@@ -122,6 +120,15 @@ impl LibraryView {
     }
 
     pub(super) fn primary(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // On a button, Enter belongs to the button.
+        if self.focus.is_focused(window) || self.titles_focus.is_focused(window) {
+            self.act(window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn act(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selection.is_empty() {
             self.run_bulk(Bulk::Match, window, cx);
         } else if let Some(gap) = self.filter.gap.filter(|_| !self.arranged.shown.is_empty()) {
@@ -201,13 +208,13 @@ fn missing_line(title: &Title) -> String {
     format!("{}{year}: {missing}", title.name())
 }
 
-fn primary(label: String, hint: Option<&'static str>) -> AnyElement {
+fn primary(label: String, hint: Option<&'static str>, cx: &mut Context<LibraryView>) -> AnyElement {
     PushButton::new("primary", label)
         .primary()
         .large()
         .key("⏎")
         .hint(hint)
-        .on_click(|_, window, cx| window.dispatch_action(Primary.boxed_clone(), cx))
+        .on_click(cx.listener(|view, _, window, cx| view.act(window, cx)))
         .into_any_element()
 }
 

@@ -1,6 +1,8 @@
 //! The page around a [`Form`]: loads the item, saves it, and asks before changes get lost. The features of movies and
 //! TV say which fields there are and how they are saved.
 
+pub mod fields;
+
 use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -37,7 +39,7 @@ pub struct Saved {
 type Problems = Vec<(FieldId, &'static str)>;
 type OnSave =
     Rc<dyn Fn(Vec<(FieldId, Value)>, Option<LockedFields>, &mut Window, &mut App) -> Result<Saving, Problems>>;
-type Picture = Rc<dyn Fn(f32, &mut Window, &mut App) -> AnyElement>;
+pub type Picture = Rc<dyn Fn(f32, &mut Window, &mut App) -> AnyElement>;
 
 pub struct Setup {
     pub library: LibraryId,

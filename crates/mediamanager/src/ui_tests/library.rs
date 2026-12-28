@@ -160,3 +160,17 @@ fn a_library_says_what_is_wrong(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("empty").is_some(), "{state}");
     }
 }
+
+#[gpui_kit::test]
+fn enter_belongs_to_the_focused_button_before_the_page(cx: &mut TestAppContext) {
+    let (_, cx) = start("lib/series?gap=ep", cx);
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|item| item.text());
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    assert_eq!(copied(cx), None, "the button was meant, not the action for the gap");
+
+    let (_, cx) = start("lib/series?gap=ep", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(copied(cx).is_some());
+}

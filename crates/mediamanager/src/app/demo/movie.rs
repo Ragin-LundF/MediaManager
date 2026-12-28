@@ -31,7 +31,7 @@ const SETS: [(&str, &[usize]); 6] = [
     ("To Sort", &[]),
 ];
 
-const PLOTS: [[&str; 2]; 2] = [
+pub(super) const PLOTS: [[&str; 2]; 2] = [
     [
         "When the last sea chart of the northern salt flats goes missing, a retired surveyor has nine days to redraw a \
          coastline nobody else remembers. Every line she puts on paper changes who owns the land beneath it.",
@@ -46,6 +46,11 @@ const PLOTS: [[&str; 2]; 2] = [
 pub fn backdrop_owner(image: ImageRef) -> Option<ImageRef> {
     let id = image.file_id.0 - BACKDROPS;
     (id > 0 && id < BACKDROPS).then_some(ImageRef { file_id: MediaFileId(id), modified: image.modified })
+}
+
+/// The id of the backdrop of this title.
+pub fn backdrop_of(title: i64) -> i64 {
+    BACKDROPS + title
 }
 
 pub fn sets() -> Vec<MovieSet> {

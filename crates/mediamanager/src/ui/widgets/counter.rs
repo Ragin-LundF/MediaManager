@@ -9,6 +9,11 @@ use crate::ui::theme::theme;
 
 /// A sentence on the left, buttons on the right; the last one is the primary one.
 pub fn counter(text: &str, buttons: Vec<AnyElement>, cx: &App) -> impl IntoElement + use<> {
+    counter_with(counter_text(text).into_any_element(), buttons, cx)
+}
+
+/// [`counter`] with something else than a sentence on the left.
+pub fn counter_with(left: AnyElement, buttons: Vec<AnyElement>, cx: &App) -> impl IntoElement + use<> {
     let theme = theme(cx);
     div()
         .id("counter")
@@ -24,7 +29,7 @@ pub fn counter(text: &str, buttons: Vec<AnyElement>, cx: &App) -> impl IntoEleme
         .border_t_1()
         .border_color(theme.colors.line)
         .bg(theme.colors.surface_raised)
-        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(counter_text(text)))
+        .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(left))
         .children(buttons)
 }
 

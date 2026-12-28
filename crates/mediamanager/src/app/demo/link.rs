@@ -19,7 +19,8 @@ pub struct Link {
     pub appearance: AppearanceSettings,
     pub layout: Layout,
     pub sort: Field,
-    /// `loading`, `empty`, `error` or `offline`, for the movies.
+    /// `loading`, `empty`, `error` or `offline`, for the movies; `none`, `key`, `offline` or `limit` for matching and
+    /// artwork.
     pub state: Option<String>,
     pub cover_width: Option<f32>,
     pub window: Option<(f32, f32)>,
@@ -117,6 +118,11 @@ fn route(path: &str, show: Show) -> Route {
             let items = (0..8).map(|index| ItemRef::Movie(MovieId(titles::item_id(library, index))));
             Route::EditMany(library, items.collect())
         }
+        // `artwork/set-2` for a set, `artwork/movies-9/fanart` for another kind.
+        "artwork" if argument.starts_with("set-") => {
+            Route::Artwork(ItemRef::MovieSet(MovieSetId(index_of(argument))), ArtworkKind::Poster)
+        }
+        "artwork" if argument.ends_with("/fanart") => Route::Artwork(item, ArtworkKind::Fanart),
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
         "rename" => Route::Rename(library, None),
         "history" => Route::RenameHistory,

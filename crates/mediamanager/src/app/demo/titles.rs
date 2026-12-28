@@ -115,6 +115,9 @@ const FIRST_NAMES: &str =
 const LAST_NAMES: &str = "Vestergaard,Okonjo,Lindqvist,Brandt,Achterberg,Moreau,Calloway,Szabo,Ferreira,Hartmann,Quill,\
     Nakata,Rourke,Weidemann";
 
+/// "Owl School" among the kids series.
+const LONG_SHOW: usize = 9;
+
 /// The newest title was added on 2026-12-28.
 const NEWEST: i64 = 1_798_416_000;
 
@@ -135,7 +138,7 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                 title: fact.title.clone(),
                 original_title: None,
                 sort_title: None,
-                year: identified.then_some(fact.year),
+                year: Some(fact.year),
                 poster: fact.poster(id),
                 genres: fact.genres(),
                 tags: fact.tags(),
@@ -167,19 +170,25 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
         .collect()
 }
 
+/// One long-running show stands among the short ones.
+pub fn episodes_per_season(library: LibraryId, index: usize) -> u32 {
+    if (library, index) == (super::KIDS, LONG_SHOW) { 1200 } else { 10 }
+}
+
 pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle> {
     facts(count, first, true)
         .into_iter()
         .map(|fact| {
             let id = item_id(library, fact.index);
             let identified = fact.gap != Some(Gap::Match);
+            let episode_count = fact.seasons * episodes_per_season(library, fact.index) - fact.missing_episodes;
             let row = ShowRow {
                 id: ShowId(id),
                 library_id: library,
                 title: fact.title.clone(),
                 original_title: None,
                 sort_title: None,
-                year: identified.then_some(fact.year),
+                year: Some(fact.year),
                 poster: fact.poster(id),
                 genres: fact.genres(),
                 tags: fact.tags(),
@@ -187,8 +196,8 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 rating: identified.then_some(fact.rating),
                 status: Some(if fact.index % 4 == 0 { ShowStatus::Continuing } else { ShowStatus::Ended }),
                 season_count: fact.seasons,
-                episode_count: fact.seasons * 10 - fact.missing_episodes,
-                watched_count: (fact.seasons * 10 - fact.missing_episodes) * u32::from(fact.index % 5 == 0),
+                episode_count,
+                watched_count: episode_count * u32::from(fact.index % 5 == 0),
                 missing_count: fact.missing_episodes,
                 folder_name: format!("{} ({})", fact.title, fact.year),
                 name_differs: false,

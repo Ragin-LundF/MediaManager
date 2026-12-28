@@ -7,7 +7,7 @@ use gpui_kit::{App, Entity, Pixels, Size, TestAppContext, VisualTestContext, Win
 
 use mm_domain::settings::UiLanguage;
 
-use crate::app::backend;
+use crate::app::backend::{self, Opened};
 use crate::app::demo::link::Link;
 use crate::app::route::Route;
 use crate::ui::shell::{Workspace, window};
@@ -22,7 +22,12 @@ pub fn start<'a>(link: &str, cx: &'a mut TestAppContext) -> (Entity<Workspace>, 
 /// Opens the main window on the real library in `folder`, a temporary one.
 pub fn start_real<'a>(folder: &Path, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
-    let mut opened = cx.foreground_executor.block_test(backend::open(folder.to_owned())).expect("open the library");
+    let opened = cx.foreground_executor.block_test(backend::open(folder.to_owned())).expect("open the library");
+    start_on(opened, cx)
+}
+
+/// Opens the main window on a library that is open already.
+pub fn start_on(mut opened: Opened, cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     // Not the language of the system.
     opened.settings.appearance.language = UiLanguage::English;
     let (workspace, cx) = open(

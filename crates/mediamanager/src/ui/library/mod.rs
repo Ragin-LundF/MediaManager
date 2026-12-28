@@ -7,7 +7,7 @@ mod letters;
 mod menu;
 mod navigation;
 mod rows;
-mod selection;
+pub mod selection;
 mod states;
 mod strip;
 mod table;

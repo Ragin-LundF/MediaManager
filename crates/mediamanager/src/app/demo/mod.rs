@@ -5,17 +5,20 @@
 mod art;
 pub mod link;
 pub mod movie;
+pub mod scrape;
 mod titles;
+pub mod tv;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::App;
-use mm_domain::ids::{JobId, LibraryId, RootId};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
 use mm_domain::jobs::{JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
+use super::backend::online;
 use super::library_data::{ImageBytes, Job, LibraryData, LoadImage, Shelf, Trouble};
 use titles::DemoTitle;
 
@@ -40,18 +43,28 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     for (library, shelf) in shelves {
         let mut rows = Vec::with_capacity(shelf.len());
         for DemoTitle { title, art: poster } in shelf {
-            if let Some(image) = title.poster() {
-                art.insert(image, poster);
-            }
+            // Items have the ids of their posters.
+            let id = match title.item() {
+                ItemRef::Movie(id) => id.0,
+                ItemRef::Show(id) => id.0,
+                _ => continue,
+            };
+            art.insert(id, poster);
             rows.push(title);
         }
         titles.push((library, rows));
     }
     let load: LoadImage = Arc::new(move |image, _| {
-        if let Some(backdrop) = movie::backdrop_owner(image) {
-            return art.get(&backdrop).map(|poster| ImageBytes::Svg(poster.backdrop_svg()));
+        if let Some(source) = online::source_of(image) {
+            return scrape::picture(&source, &art);
         }
-        art.get(&image).map(|poster| ImageBytes::Svg(poster.svg()))
+        if let Some(backdrop) = movie::backdrop_owner(image) {
+            return art.get(&backdrop.file_id.0).map(|poster| ImageBytes::Svg(poster.backdrop_svg()));
+        }
+        if let Some((show, number)) = tv::still_owner(image) {
+            return art.get(&show).map(|poster| ImageBytes::Svg(tv::still(poster, number).backdrop_svg()));
+        }
+        art.get(&image.file_id.0).map(|poster| ImageBytes::Svg(poster.svg()))
     });
     let mut data = LibraryData::new(load);
     data.set_libraries(libraries(german));
@@ -71,6 +84,7 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     }
     data.set_jobs(jobs());
     cx.set_global(data);
+    cx.set_global(scrape::State(state.map(str::to_owned)));
 }
 
 #[cfg(test)]

@@ -3,10 +3,14 @@
 //!
 //! Work in the background starts in `app/commands.rs`; [`details`] loads and saves single items.
 
+mod artwork;
 mod details;
 mod errors;
 mod loading;
+mod matching;
+pub mod online;
 mod saving;
+mod tv;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,13 +24,19 @@ use mm_domain::settings::Settings;
 
 use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
+pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_artwork};
 pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set};
 pub use errors::{code_text, error_text};
 use loading::Libraries;
 pub use loading::reload_libraries;
+pub use matching::{FileFacts, apply_match, dismiss_review, file_facts, search, suggestions};
+use online::Source;
+pub use tv::{episode, episodes, joined_episodes, save_episode, save_season, save_show, show, show_of_season};
 
 /// Another folder for the data of the app, for trying things out without touching the real library.
 const FOLDER_VARIABLE: &str = "MEDIAMANAGER_DATA";
+
+const LARGEST_OWN_IMAGE: u64 = 64 * 1024 * 1024;
 
 pub struct Backend {
     app: Arc<mm_app::App>,
@@ -67,7 +77,22 @@ pub fn data_folder() -> PathBuf {
 
 /// Opens the library in `folder`. Reads and writes files, so run it on a worker.
 pub async fn open(folder: PathBuf) -> mm_app::Result<Opened> {
-    let (app, events) = mm_app::App::open(&folder)?;
+    let app = mm_app::App::open(&folder)?;
+    prepare(app, folder).await
+}
+
+/// [`open`] with invented providers and keys.
+#[cfg(test)]
+pub async fn open_with(
+    folder: PathBuf,
+    secrets: Box<dyn mm_app::SecretStore>,
+    services: Box<dyn mm_app::Services>,
+) -> mm_app::Result<Opened> {
+    let app = mm_app::App::open_with(&folder, secrets, services)?;
+    prepare(app, folder).await
+}
+
+async fn prepare((app, events): (mm_app::App, Receiver<AppEvent>), folder: PathBuf) -> mm_app::Result<Opened> {
     let settings = app.settings().await?;
     let libraries = loading::libraries(&app).await?;
     let looks = saving::read_looks(&folder);
@@ -108,9 +133,20 @@ fn image_loader(app: &Arc<mm_app::App>) -> LoadImage {
             321..=640 => ThumbnailWidth::W640,
             _ => ThumbnailWidth::W1280,
         };
+        match online::source_of(image) {
+            Some(Source::Url(url)) => return read(&app.preview_image(&url, width)?).map(ImageBytes::Encoded),
+            Some(Source::File(path)) => return read_own(&path).map(ImageBytes::Encoded),
+            None => {}
+        }
         let file = app.thumbnail(image, width).inspect_err(|error| tracing::warn!(%error, "no thumbnail")).ok()??;
         read(&file).map(ImageBytes::Encoded)
     })
+}
+
+/// A file the user chose. The preview needs no huge ones.
+fn read_own(file: &Path) -> Option<Vec<u8>> {
+    let size = std::fs::metadata(file).ok()?.len();
+    (size <= LARGEST_OWN_IMAGE).then(|| read(file)).flatten()
 }
 
 fn read(file: &Path) -> Option<Vec<u8>> {

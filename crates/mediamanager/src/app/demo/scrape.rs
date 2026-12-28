@@ -1,0 +1,167 @@
+//! Invented answers of the metadata providers: candidates for a file, and images for a title.
+
+use std::collections::HashMap;
+
+use gpui_kit::{App, Global};
+use mm_app::{Error, ProviderError, Result, SearchQuery};
+use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
+use mm_domain::ids::{ItemRef, ShowId};
+use mm_domain::metadata::{ExternalId, Provider};
+use mm_domain::scraped::{MatchReason, SearchResult};
+
+use super::art::{self, PALETTES, PosterArt, SCENE_COUNT};
+use super::{movie, tv};
+use crate::app::backend::online::Source;
+use crate::app::i18n;
+use crate::app::library_data::{ImageBytes, LibraryData};
+use crate::app::title::Title;
+
+/// What goes wrong: `none`, `key`, `offline` or `limit`, see [`super::link::Link::state`].
+pub struct State(pub Option<String>);
+
+impl Global for State {}
+
+impl State {
+    fn problem(cx: &App) -> Result<()> {
+        let problem = match cx.global::<Self>().0.as_deref() {
+            Some("key") => ProviderError::MissingKey,
+            Some("offline") => ProviderError::Offline,
+            Some("limit") => ProviderError::RateLimited,
+            _ => return Ok(()),
+        };
+        Err(Error::Provider(problem))
+    }
+
+    fn is(state: &str, cx: &App) -> bool {
+        cx.global::<Self>().0.as_deref() == Some(state)
+    }
+}
+
+pub fn suggestions(item: ItemRef, cx: &App) -> Result<Vec<SearchResult>> {
+    State::problem(cx)?;
+    let (_, title) = LibraryData::global(cx).find(item).ok_or(Error::NotFound)?;
+    if State::is("none", cx) {
+        return Ok(Vec::new());
+    }
+    Ok(results(id_of(item), title.name(), title.year().unwrap_or(1984)))
+}
+
+pub fn search(query: &SearchQuery, cx: &App) -> Result<Vec<SearchResult>> {
+    State::problem(cx)?;
+    if query.title.to_lowercase().contains("zzz") {
+        return Ok(Vec::new());
+    }
+    let id = i64::from(query.title.bytes().map(u32::from).sum::<u32>()) + super::MOVIES.0 * 100_000;
+    Ok(results(id, &query.title, query.year.unwrap_or(1984)))
+}
+
+fn results(id: i64, title: &str, year: u16) -> Vec<SearchResult> {
+    use MatchReason::{RuntimeDiffers, RuntimeFits, SameTitle, SimilarTitle, YearDiffers, YearFits};
+    let last_word = title.split(' ').next_back().unwrap_or(title);
+    let plots = movie::PLOTS;
+    let language = usize::from(i18n::is_german());
+    let all = [
+        (title.to_owned(), year, vec![SameTitle, YearFits, RuntimeFits], 0.98),
+        (title.to_owned(), year - 21, vec![SameTitle, YearDiffers, RuntimeDiffers], 0.7),
+        (format!("{last_word} Rising"), year + 2, vec![SimilarTitle, YearDiffers], 0.5),
+        (format!("The Other {last_word}"), year, vec![SimilarTitle, YearFits], 0.4),
+        (format!("{last_word} & Co"), year + 9, vec![SimilarTitle, YearDiffers], 0.3),
+    ];
+    let count = 3 + usize::try_from(id % 3).unwrap_or_default();
+    let results =
+        all.into_iter().take(count).enumerate().map(|(variant, (title, year, reasons, score))| SearchResult {
+            id: ExternalId { provider: Provider::Tmdb, value: format!("{id}{variant}") },
+            original_title: None,
+            year: Some(year),
+            overview: Some(plots[variant % 2][language].to_owned()),
+            poster_url: Some(format!("demo:poster/{id}/{variant}/{title}")),
+            title,
+            score,
+            reasons,
+        });
+    results.collect()
+}
+
+const SIZES: [(u32, u32); 3] = [(2000, 3000), (1400, 2100), (1000, 1500)];
+
+pub fn artwork(item: ItemRef, cx: &App) -> Result<Vec<ArtworkCandidate>> {
+    State::problem(cx)?;
+    let owner = match item {
+        ItemRef::Season(id) => ItemRef::Show(ShowId(id.0 / tv::SEASONS)),
+        ItemRef::Episode(id) => ItemRef::Show(ShowId(id.0 / tv::EPISODES)),
+        item => item,
+    };
+    let known = LibraryData::global(cx).find(owner).map(|(_, title)| title);
+    if known.is_some_and(|title| title.has(crate::app::title::Gap::Match)) {
+        return Err(Error::NoMatch);
+    }
+    if State::is("none", cx) {
+        return Ok(Vec::new());
+    }
+    // A set shows the art of its first movie.
+    let id = match item {
+        ItemRef::MovieSet(set) => {
+            let set = movie::sets().into_iter().find(|known| known.id == set);
+            set.and_then(|set| set.movies.first().map(|movie| movie.0)).ok_or(Error::NoMatch)?
+        }
+        _ => id_of(owner),
+    };
+    let name = known.map_or_default(Title::name);
+    let image = |kind, path: &str, variant: usize, (width, height), language: Option<&str>| ArtworkCandidate {
+        kind,
+        provider: Provider::Tmdb,
+        url: format!("demo:{path}/{id}/{variant}/{name}"),
+        preview_url: None,
+        width: Some(width),
+        height: Some(height),
+        language: language.map(str::to_owned),
+        votes: 0,
+    };
+    let language = |variant| match variant {
+        0..5 => Some("de"),
+        5..10 => Some("en"),
+        _ => None,
+    };
+    let posters = (0..14).map(|at| image(ArtworkKind::Poster, "poster", at, SIZES[at % 3], language(at)));
+    let wide = |kind| {
+        (0..9).map(move |at| image(kind, "backdrop", at, if at % 3 == 1 { (1920, 1080) } else { (3840, 2160) }, None))
+    };
+    Ok(match item {
+        ItemRef::Season(_) => posters.collect(),
+        ItemRef::Episode(_) => wide(ArtworkKind::Thumb).collect(),
+        _ => posters.chain(wide(ArtworkKind::Fanart)).collect(),
+    })
+}
+
+/// Paints a picture that [`suggestions`] or [`artwork`] offered, or loads a file of the user.
+pub fn picture(source: &Source, arts: &HashMap<i64, PosterArt>) -> Option<ImageBytes> {
+    let url = match source {
+        Source::Url(url) => url,
+        Source::File(path) => return std::fs::read(path).ok().map(ImageBytes::Encoded),
+    };
+    let mut parts = url.strip_prefix("demo:")?.splitn(4, '/');
+    let (kind, id, variant, title) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let mut art = arts.get(&id.parse().ok()?)?.clone();
+    let variant: usize = variant.parse().ok()?;
+    if variant > 0 {
+        art.seed += u32::try_from(variant).ok()? * 31;
+        art.palette = (art.palette + variant * 3) % PALETTES.len();
+        art.scene = (art.scene + variant * 5) % SCENE_COUNT;
+        art.font = (art.font + variant) % art::FONTS.len();
+        art.title_on_top = variant.is_multiple_of(2);
+    }
+    if !title.is_empty() {
+        title.clone_into(&mut art.title);
+    }
+    Some(ImageBytes::Svg(if kind == "backdrop" { art.backdrop_svg() } else { art.svg() }))
+}
+
+fn id_of(item: ItemRef) -> i64 {
+    match item {
+        ItemRef::Movie(id) => id.0,
+        ItemRef::MovieSet(id) => id.0,
+        ItemRef::Show(id) => id.0,
+        ItemRef::Season(id) => id.0,
+        ItemRef::Episode(id) => id.0,
+    }
+}

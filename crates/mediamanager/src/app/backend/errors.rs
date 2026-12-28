@@ -34,6 +34,8 @@ pub fn code_text(code: ErrorCode) -> &'static str {
         ErrorCode::PermissionDenied => t("error.permission"),
         ErrorCode::DiskFull => t("error.disk_full"),
         ErrorCode::TargetExists => t("error.target_exists"),
+        ErrorCode::Changed => t("error.changed"),
+        ErrorCode::OthersLeft => t("error.others_left"),
         ErrorCode::InvalidPath => t("error.invalid_path"),
         ErrorCode::InvalidData => t("error.invalid_data"),
         ErrorCode::ToolMissing => t("error.tool_missing"),

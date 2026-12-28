@@ -26,7 +26,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
+mm-files.workspace = true
+mm-providers.workspace = true
 tempfile.workspace = true
 
 # The text system for pictures without a screen (`ui_tests/pictures.rs`); the same version as in gpui-kit.

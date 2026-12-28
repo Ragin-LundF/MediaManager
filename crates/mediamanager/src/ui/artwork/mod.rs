@@ -1,12 +1,57 @@
-//! Choosing images for a title.
+//! Choosing images for a movie, set, show, season or episode.
 
-use gpui_kit::{App, Window};
+mod aside;
+mod grid;
+mod own_image;
+mod page;
+mod preview;
+mod rows;
+
+use gpui_kit::{App, AppContext as _, Window};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 
-use crate::ui::shell::{Page, placeholder};
+use crate::ui::shell::Page;
 
-/// B17 replaces this placeholder.
-pub fn page(_: ItemRef, _: ArtworkKind, _: &mut Window, cx: &mut App) -> Page {
-    placeholder("artwork.title", cx)
+pub fn page(item: ItemRef, kind: ArtworkKind, window: &mut Window, cx: &mut App) -> Page {
+    let view = cx.new(|cx| page::ArtworkPage::new(item, kind, window, cx));
+    Page::new(&view, cx)
+}
+
+/// The text key of a kind of image.
+fn kind_name(kind: ArtworkKind) -> &'static str {
+    match kind {
+        ArtworkKind::Poster => "movie.poster",
+        ArtworkKind::Fanart | ArtworkKind::Extrafanart => "movie.backdrop",
+        ArtworkKind::Clearlogo => "movie.logo",
+        ArtworkKind::Banner => "artwork.banner",
+        ArtworkKind::Landscape => "artwork.landscape",
+        ArtworkKind::Thumb => "artwork.thumb",
+        ArtworkKind::Clearart => "artwork.clearart",
+        ArtworkKind::Disc => "artwork.disc",
+        ArtworkKind::Characterart => "artwork.characterart",
+        ArtworkKind::Keyart => "artwork.keyart",
+        ArtworkKind::Squareart => "artwork.squareart",
+    }
+}
+
+/// Height of an image of this kind for a width of 1.
+fn proportion(kind: ArtworkKind) -> f32 {
+    match kind {
+        ArtworkKind::Poster | ArtworkKind::Keyart => 1.5,
+        ArtworkKind::Disc | ArtworkKind::Squareart => 1.,
+        ArtworkKind::Characterart => 1.2,
+        ArtworkKind::Clearlogo => 0.4,
+        ArtworkKind::Banner => 0.185,
+        ArtworkKind::Fanart
+        | ArtworkKind::Extrafanart
+        | ArtworkKind::Landscape
+        | ArtworkKind::Thumb
+        | ArtworkKind::Clearart => 0.5625,
+    }
+}
+
+/// Parts of it are see-through, or it must not be cut.
+fn is_cut_out(kind: ArtworkKind) -> bool {
+    matches!(kind, ArtworkKind::Clearlogo | ArtworkKind::Clearart | ArtworkKind::Disc | ArtworkKind::Characterart)
 }

@@ -229,7 +229,10 @@ fn build_page(
             let library = library_of(route, cx).map(|library| library_view(library, libraries, cx));
             movie::page(*id, library, window, cx)
         }
-        Route::Show(id) => tv::page(*id, window, cx),
+        Route::Show(id) => {
+            let library = library_of(route, cx).map(|library| library_view(library, libraries, cx));
+            tv::page(*id, library, window, cx)
+        }
         Route::Sets(library) => sets::page(*library, window, cx),
         Route::Set(library, set) => sets::set_page(*library, *set, window, cx),
         Route::EditSet(library, set) => sets::edit_page(*library, *set, window, cx),

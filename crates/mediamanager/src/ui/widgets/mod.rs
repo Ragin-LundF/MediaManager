@@ -13,7 +13,7 @@ pub mod shelf;
 mod table;
 mod turned;
 
-pub use counter::{counter, counter_text};
+pub use counter::{counter, counter_text, counter_with};
 pub use crumb::{crumb, crumb_with};
 pub use empty::empty;
 pub use leader::leader;
