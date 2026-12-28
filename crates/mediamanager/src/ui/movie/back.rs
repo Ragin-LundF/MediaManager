@@ -12,12 +12,14 @@ use mm_domain::movies::Movie;
 
 use super::page::{MoviePage, Shown, go};
 use crate::app::actions::{EditTitle, MatchAgain, Play, ShowArtwork};
+use crate::app::commands;
 use crate::app::edit_values::{names, provider_name};
 use crate::app::i18n::{decimal, t, tr};
 use crate::app::route::Route;
 use crate::app::title::Gap;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, icon, segments};
+use crate::ui::widgets::copyable;
 use crate::ui::widgets::media::{Fact, Nfo, facts, tech_box, version_names, versions};
 
 /// Actors named on the case; all are in the form.
@@ -36,14 +38,17 @@ impl MoviePage {
         let theme = theme(cx);
         let heading = div()
             .debug_selector(|| "movie-title".into())
-            .flex_none()
             .font_family(theme.font_title.clone())
             .font_weight(theme.title_weight)
             .text_size(if is_wide { theme.text.h1 } else { theme.text.h2 } * theme.title_scale)
             .line_height(relative(1.1))
             .line_clamp(2)
             .child(theme.title_case(shown.title.name()));
-        let column = div().flex().flex_col().size_full().min_h_0().child(heading);
+        let column = div().flex().flex_col().size_full().min_h_0().child(copyable(
+            "copy-title",
+            heading,
+            shown.title.name().to_owned(),
+        ));
         let Some(movie) = self.movie() else { return column };
         let artwork = self.artwork(&movie.files, is_wide, window, cx).into_any_element();
         column
@@ -84,11 +89,13 @@ impl MoviePage {
     }
 
     fn buttons(&self, shown: &Shown, is_wide: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let blocked = commands::read_only(cx);
         let button = |id, text: &'static str, icon, key, action: &dyn Action| {
             let action = action.boxed_clone();
             PushButton::new(id, t(text))
                 .with_icon(icon)
                 .when(is_wide, |button| button.key(key))
+                .hint(blocked)
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
         div()
@@ -105,6 +112,7 @@ impl MoviePage {
                 button("play", "movie.play", "play", "P", &Play).quiet()
             } else {
                 PushButton::icon("play", "play", t("movie.play"))
+                    .hint(blocked)
                     .on_click(|_, window, cx| window.dispatch_action(Play.boxed_clone(), cx))
             })
             .child(self.more(shown, cx))

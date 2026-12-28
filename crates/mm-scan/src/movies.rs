@@ -209,7 +209,7 @@ fn main_videos(folder: &Folder) -> Vec<&File> {
 }
 
 /// Folders with extras, trailers or samples.
-fn is_companion(folder: &Folder) -> bool {
+pub fn is_companion(folder: &Folder) -> bool {
     classify(&format!("{}/x.mkv", folder.name), LIBRARY) != FileRole::Video
 }
 

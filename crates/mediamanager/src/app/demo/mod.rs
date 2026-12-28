@@ -12,17 +12,20 @@ mod titles;
 pub mod tv;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::App;
+use mm_app::{ChangedFile, ChangedFiles, EndedJob, FileChangeKind, Record, Recorded};
 use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, ShowId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
-use super::backend::online;
+use super::backend::{has_ended, online};
+use super::i18n::t;
 use super::library_data::{ImageBytes, Job, LibraryData, LoadImage, Shelf, Trouble};
 use super::library_look::Looks;
+use super::logbook::Logbook;
 use titles::DemoTitle;
 
 pub const MOVIES: LibraryId = LibraryId(1);
@@ -91,7 +94,33 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     Looks::note_scan(MOVIES, Timestamp(now), cx);
     Looks::note_scan(DOCUMENTARIES, Timestamp(now - 3 * 86_400), cx);
+    fill_log(now, cx);
     cx.set_global(scrape::State(state.map(str::to_owned)));
+}
+
+/// The jobs that have ended, a file and a message.
+fn fill_log(now: i64, cx: &mut App) {
+    let file = |kind, path: &str| ChangedFile { path: Path::new("/Volumes/Archive/Movies").join(path), kind };
+    let moved = |from: &str, to: &str| file(FileChangeKind::Moved(Path::new("/Volumes/Archive/Movies").join(from)), to);
+    let ended = jobs().into_iter().filter(has_ended).zip(1..).map(|(status, minutes)| {
+        let mut files = ChangedFiles::default();
+        if status.progress.kind == JobKind::Rename {
+            files.list = vec![
+                moved("night.ferry.1961.mkv", "Night Ferry (1961)/Night Ferry (1961).mkv"),
+                moved("night.ferry.1961.nfo", "Night Ferry (1961)/Night Ferry (1961).nfo"),
+                file(FileChangeKind::Trashed, "night.ferry.sample.mkv"),
+            ];
+            files.more = 79;
+        }
+        let errors = job_errors(status.progress.id);
+        let time = Timestamp(now - 60 * (10 - minutes));
+        Record { time, what: Recorded::Job(EndedJob { status, errors, files }) }
+    });
+    let mut records: Vec<Record> = ended.collect();
+    let saved = file(FileChangeKind::Replaced, "Salt Road (1998)/Salt Road (1998).nfo");
+    records.push(Record { time: Timestamp(now - 45), what: Recorded::File(saved) });
+    Logbook::add_records(records, cx);
+    Logbook::note(t("backup.done").to_owned(), false, cx);
 }
 
 fn unassigned() -> Vec<PathBuf> {
@@ -102,6 +131,11 @@ fn unassigned() -> Vec<PathBuf> {
 #[cfg(test)]
 pub fn movies() -> Vec<super::title::Title> {
     titles::movies(MOVIES, MOVIE_COUNT, titles::MOVIES).into_iter().map(|movie| movie.title).collect()
+}
+
+#[cfg(test)]
+pub fn show() -> super::title::Title {
+    titles::shows(SERIES, 1, &["Tidewatch"]).remove(0).title
 }
 
 fn libraries(german: bool) -> Vec<Library> {

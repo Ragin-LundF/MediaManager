@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/010_rename_profiles_and_swapped_files.sql"),
     include_str!("schema/011_missing_files_of_renames.sql"),
     include_str!("schema/012_episode_orders.sql"),
+    include_str!("schema/013_kinds_of_folders.sql"),
 ];
 
 pub fn run(connection: &mut Connection) -> Result<()> {

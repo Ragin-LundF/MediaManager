@@ -1,7 +1,8 @@
 use std::path::Path;
 
-use mm_domain::ids::{LibraryId, MovieId, MovieSetId, Timestamp};
-use mm_domain::rows::{AttentionFlag, MovieRow};
+use mm_domain::ids::{LibraryId, MovieId, MovieSetId, RootId, Timestamp};
+use mm_domain::movies::MovieLayout;
+use mm_domain::rows::{AttentionFlag, Home, MovieRow};
 use rusqlite::Row;
 
 use super::files::{FileSummary, summarize};
@@ -22,7 +23,7 @@ impl Store {
             let mut statement = tx.prepare_cached(
                 "SELECT m.id, m.library_id, m.set_id, m.title, m.original_title, m.sort_title, m.year, m.genres, m.tags,
                         m.certification, m.rating, m.runtime_minutes, m.edition, m.source, m.watched, m.added,
-                        m.identified, m.needs_review, m.hidden, m.folder, r.offline
+                        m.identified, m.needs_review, m.hidden, m.root_id, m.folder, m.layout, r.offline
                  FROM movies m JOIN library_roots r ON r.id = m.root_id
                  WHERE ?1 IS NULL OR m.library_id = ?1",
             )?;
@@ -37,6 +38,11 @@ impl Store {
 
 fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
     let hidden = row.get("hidden")?;
+    let home = Home {
+        root: RootId(row.get("root_id")?),
+        folder: path(row, "folder")?,
+        is_shared: json::<MovieLayout>(row, "layout")? == MovieLayout::SharedFolder,
+    };
     let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
@@ -68,7 +74,8 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         hdr: files.hdr,
         video_codec: files.video_codec,
         audio_languages: files.audio_languages,
-        file_name: file_name(files.video_path.as_deref(), &path(row, "folder")?),
+        file_name: file_name(files.video_path.as_deref(), &home.folder),
+        home,
         name_differs: false,
         size: files.video_size,
         watched: row.get("watched")?,

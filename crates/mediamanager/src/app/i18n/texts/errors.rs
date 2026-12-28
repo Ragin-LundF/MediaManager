@@ -68,6 +68,11 @@ pub const TEXTS: &[Text] = &[
         "Umbenannt, aber eine unerwünschte Datei konnte nicht in den Papierkorb. Sie ist noch da.",
     ),
     (
+        "error.trash_failed",
+        "This drive has no Trash that can be used, so the old file stayed. On a NAS, switch on the recycle bin of the shared folder, or allow deleting for good in Settings, System.",
+        "Dieses Laufwerk hat keinen nutzbaren Papierkorb, deshalb ist die alte Datei geblieben. Schalte auf einem NAS den Papierkorb des freigegebenen Ordners ein, oder erlaube in Einstellungen, System das endgültige Löschen.",
+    ),
+    (
         "error.in_trash",
         "The rename put this in the Trash, and it is still there. Put it back yourself if you need it.",
         "Das hat die Umbenennung in den Papierkorb gelegt, und dort liegt es noch. Hole es selbst zurück, wenn du es brauchst.",

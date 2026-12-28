@@ -77,6 +77,8 @@ pub enum Trouble {
 
 pub struct LibraryData {
     libraries: Vec<Library>,
+    /// Also of libraries that are gone, whose jobs may still end.
+    names: HashMap<LibraryId, String>,
     shelves: HashMap<LibraryId, Shelf>,
     troubles: HashMap<LibraryId, Trouble>,
     jobs: Vec<Job>,
@@ -87,7 +89,14 @@ impl Global for LibraryData {}
 
 impl LibraryData {
     pub fn new(load_image: LoadImage) -> Self {
-        Self { libraries: Vec::new(), shelves: HashMap::new(), troubles: HashMap::new(), jobs: Vec::new(), load_image }
+        Self {
+            libraries: Vec::new(),
+            names: HashMap::new(),
+            shelves: HashMap::new(),
+            troubles: HashMap::new(),
+            jobs: Vec::new(),
+            load_image,
+        }
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -101,7 +110,13 @@ impl LibraryData {
 
     pub fn set_libraries(&mut self, libraries: Vec<Library>) {
         self.shelves.retain(|id, _| libraries.iter().any(|library| library.id == *id));
+        self.names.extend(libraries.iter().map(|library| (library.id, library.name.clone())));
         self.libraries = libraries;
+    }
+
+    /// Empty for one that was never there.
+    pub fn name_of(&self, library: LibraryId) -> &str {
+        self.names.get(&library).map_or("", String::as_str)
     }
 
     pub fn set_shelf(&mut self, library: LibraryId, titles: Shelf) {

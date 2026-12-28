@@ -1,8 +1,11 @@
 //! The groups of the settings and what the search finds in them.
 
+use gpui_kit::App;
+
 use super::general::SHORTCUTS;
 use super::libraries::DETAILS;
 use super::rules::{KINDS, kind_text};
+use crate::app::commands::read_only;
 use crate::app::i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,6 +35,11 @@ impl Group {
         Self::Shortcuts,
         Self::System,
     ];
+
+    /// What can be set now. In an offline library only what nobody keeps.
+    pub fn all(cx: &App) -> &'static [Self] {
+        if read_only(cx).is_some() { &[Self::Appearance, Self::Shortcuts] } else { &Self::ALL }
+    }
 
     pub fn icon(self) -> &'static str {
         match self {
@@ -140,6 +148,7 @@ impl Group {
             Self::Shortcuts => SHORTCUTS.map(|(key, _)| (key, "settings.words_shortcut")).into(),
             Self::System => vec![
                 ("settings.ask_before_writing", "settings.words_ask"),
+                ("settings.delete_without_trash", "settings.words_delete"),
                 plain("settings.scan_at_start"),
                 plain("settings.watch_folders"),
                 plain("settings.scan_interval"),
@@ -147,6 +156,8 @@ impl Group {
                 plain("settings.bad_words"),
                 ("settings.ffprobe", "settings.words_ffprobe"),
                 ("settings.ytdlp", "settings.words_trailer"),
+                ("settings.offline_folder", "settings.words_offline"),
+                ("settings.offline_open", "settings.words_offline"),
                 ("settings.backup", "settings.words_backup"),
                 ("settings.restore", "settings.words_backup"),
                 plain("settings.deleted_files"),

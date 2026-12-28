@@ -13,7 +13,7 @@ mod rules;
 mod sources;
 mod view;
 
-pub use general::{language_choice, mode_choice, theme_gallery};
+pub use general::{language_choice, mode_choice, open_offline_buttons, theme_gallery};
 pub use groups::Group;
 #[cfg(test)]
 pub use groups::Hit;

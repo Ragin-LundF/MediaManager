@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Task, Window};
 use mm_app::names::actor_image;
-use mm_app::{BulkChange, Files, ItemWork, Patience, Reply, Retry, ScrapeOptions, check_command};
+use mm_app::{BulkChange, Files, ItemWork, KindChange, Patience, Reply, Retry, ScrapeOptions, check_command};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::commands::UserCommand;
 use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, MediaFileId, MovieId, RenameRunId};
@@ -21,10 +21,14 @@ use super::settings_model::SettingsModel;
 use super::title::{Gap, Title};
 use crate::ui::confirm::{Asked, Question, ask, ask_plainly};
 use crate::ui::user_commands;
-use crate::ui::widgets::{toast, toast_anywhere, toast_with_undo};
+use crate::ui::widgets::{confirm, problem_anywhere, toast_problem, toast_with_undo};
 
 /// How long nothing changes before media servers look at the changed folders.
 const SERVER_PAUSE: Duration = Duration::from_secs(5);
+
+/// How long nothing changes before the offline library gets it, and the shortest time between two updates.
+const OFFLINE_QUIET: Duration = Duration::from_mins(2);
+const OFFLINE_PAUSE: Duration = Duration::from_mins(10);
 
 /// The items of a command belong to its library.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +64,8 @@ pub enum Command {
     Split(LibraryId, MovieId, MediaFileId),
     /// Makes the videos of the others versions of the first movie.
     Merge(LibraryId, MovieId, Vec<MovieId>),
+    /// Makes series of movies or movies of series, see [`change_kind`].
+    ChangeKind(LibraryId, Vec<ItemRef>),
     /// Runs a program of the user, who allows it first if it is new or has changed.
     RunProgram(LibraryId, Vec<ItemRef>, UserCommand),
 }
@@ -76,18 +82,26 @@ pub enum WithFiles {
 pub fn obstacle(command: &Command, library: LibraryId, cx: &App) -> Option<&'static str> {
     match command {
         // Finds out whether the drive is back.
-        Command::Scan(_) | Command::Remove(_) | Command::Hide(..) => {
-            Backend::app(cx).is_none().then(|| t("command.demo"))
-        }
+        Command::Scan(_) | Command::Remove(_) | Command::Hide(..) => locked(cx),
         Command::RunProgram(_, _, command) if check_command(command).is_err() => Some(t("command.unfinished")),
         _ => no_changes(library, cx),
     }
 }
 
+/// Why this app changes nothing and asks nobody else to: it is the demo or an offline library.
+pub fn locked(cx: &App) -> Option<&'static str> {
+    if Backend::app(cx).is_none() { Some(t("command.demo")) } else { read_only(cx) }
+}
+
+/// The same for an offline library only. The demo shows the pages for changes, too.
+pub fn read_only(cx: &App) -> Option<&'static str> {
+    Backend::app(cx)?.offline_since().map(|_| t("command.read_only"))
+}
+
 /// Why nothing of `library` can be changed now.
 pub fn no_changes(library: LibraryId, cx: &App) -> Option<&'static str> {
-    if Backend::app(cx).is_none() {
-        return Some(t("command.demo"));
+    if let Some(reason) = locked(cx) {
+        return Some(reason);
     }
     let trouble = LibraryData::global(cx).trouble(library);
     let is_offline = matches!(trouble, Some(Trouble::DriveMissing { is_whole_library: true, .. }));
@@ -96,6 +110,9 @@ pub fn no_changes(library: LibraryId, cx: &App) -> Option<&'static str> {
 
 /// Starts `command`, after a question if it changes files. Progress shows in the activity, problems as a toast.
 pub fn run(command: Command, window: &mut Window, cx: &mut App) {
+    if let Some(reason) = read_only(cx) {
+        return toast_problem(reason, window, cx);
+    }
     let question = match &command {
         Command::WriteNfo(_, items) => {
             Question::new(about(items, ["confirm.nfo", "confirm.nfo_one", "confirm.nfo_many"], cx))
@@ -157,7 +174,7 @@ pub fn after<T: 'static>(
             let Some(result) = asked.await else { return };
             let _ = cx.update(|window, cx| match result {
                 Ok(done) => then(done, window, cx),
-                Err(error) => toast(error_text(&error), window, cx),
+                Err(error) => toast_problem(error_text(&error), window, cx),
             });
         })
         .detach();
@@ -171,6 +188,8 @@ pub fn start_after(question: Question, command: Command, window: &Window, cx: &A
     // The trash is asked about even by those who do not want questions.
     let question =
         if work == ItemWork::Trash { question.button(t("movie.trash")).always().dangerous() } else { question };
+    let loses_files = work == ItemWork::Trash && cx.global::<SettingsModel>().0.delete_without_trash;
+    let question = if loses_files { question.warn(t("confirm.may_delete")) } else { question };
     let question = question.of(items.len());
     ask(
         question,
@@ -223,7 +242,7 @@ pub fn match_writes(library: LibraryId, options: &ScrapeOptions, cx: &App) -> Op
     let settings = &cx.global::<SettingsModel>().0;
     let profile = library.effective_profile(&settings.default_profile);
     let has_servers = !profile.servers.is_empty();
-    let has_sets = library.kind == LibraryKind::Movies && library.set_info_folder.is_some();
+    let has_sets = library.kind.has_movies() && library.set_info_folder.is_some();
     let has_images = has_servers && options.artwork && !profile.artwork.is_empty();
     let kinds = [
         (has_servers && profile.write_nfo, "confirm.kind_nfo"),
@@ -255,7 +274,7 @@ fn retry(job: JobId, window: &mut Window, cx: &mut App) {
     let Some(app) = Backend::app(cx) else { return };
     let question = match app.retry_of(job) {
         None => {
-            toast(t("error.not_found"), window, cx);
+            toast_problem(t("error.not_found"), window, cx);
             return;
         }
         Some(Retry::Harmless) => None,
@@ -308,7 +327,7 @@ fn subtitles_question(count: usize) -> Question {
 
 fn start(command: Command, window: &mut Window, cx: &mut App) {
     let Some(app) = Backend::app(cx) else {
-        toast(t("command.demo"), window, cx);
+        toast_problem(t("command.demo"), window, cx);
         return;
     };
     match command {
@@ -352,6 +371,7 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
         Command::Merge(library, movie, others) => {
             app.start_merge(library, movie, others);
         }
+        Command::ChangeKind(library, items) => change_kind(library, items, |_, _| {}, window, cx),
         Command::RunProgram(library, items, command) => {
             app.start_command(library, items, command);
         }
@@ -369,11 +389,53 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The other kind that `items` can be made: when all are movies or all are series, in a library that has both.
+pub fn other_kind(library: LibraryId, items: &[ItemRef], cx: &App) -> Option<LibraryKind> {
+    let is_mixed = LibraryData::global(cx).library(library).is_some_and(|library| library.kind == LibraryKind::Mixed);
+    match items.first().filter(|_| is_mixed)? {
+        ItemRef::Movie(_) if items.iter().all(|item| matches!(item, ItemRef::Movie(_))) => Some(LibraryKind::Tv),
+        ItemRef::Show(_) if items.iter().all(|item| matches!(item, ItemRef::Show(_))) => Some(LibraryKind::Movies),
+        _ => None,
+    }
+}
+
+/// Makes series of movies or movies of series, after a question that says for which folders. `then`: once it has started.
+pub fn change_kind(
+    library: LibraryId,
+    items: Vec<ItemRef>,
+    then: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) {
+    let (Some(app), Some(kind)) = (Backend::app(cx), other_kind(library, &items, cx)) else { return };
+    let preview = app.preview_kind_change(library, items.clone());
+    let question = move |change: KindChange, window: &mut Window, cx: &mut App| {
+        let (one, many, button) = match kind {
+            LibraryKind::Movies => ("kind.movie_one", "kind.movie_many", "kind.movie_do"),
+            _ => ("kind.series_one", "kind.series_many", "kind.series_do"),
+        };
+        let folders: Vec<String> = change.folders.iter().map(|folder| folder.display().to_string()).collect();
+        let title = match &folders[..] {
+            [] => return toast_problem(t("kind.no_folder"), window, cx),
+            [folder] => tr(one, &[("folder", folder)]),
+            folders => tr(many, &[("folders", &folders.join(", "))]),
+        };
+        let text = if change.titles == 1 { "kind.text_one" } else { "kind.text" };
+        let text = tr(text, &[("n", &number(change.titles))]);
+        let on_confirm = move |window: &mut Window, cx: &mut App| {
+            app.start_kind_change(library, items.clone());
+            then(window, cx);
+        };
+        confirm(title, text, t(button), true, on_confirm, window, cx);
+    };
+    after(cx.background_spawn(async move { Some(preview.await) }), question, window, cx);
+}
+
 /// For work whose result shows by itself.
 fn tell_failure(work: Reply<()>, cx: &App) {
     cx.spawn(async move |cx| {
         if let Err(error) = work.await {
-            cx.update(|cx| toast_anywhere(error_text(&error), cx));
+            cx.update(|cx| problem_anywhere(error_text(&error), cx));
         }
     })
     .detach();
@@ -386,7 +448,7 @@ pub fn update_ratings(library: LibraryId, window: &mut Window, cx: &mut App) {
         shelf.iter().flat_map(|shelf| shelf.titles.iter()).filter(|title| !title.is_hidden() && !title.has(Gap::Match));
     let command = Command::UpdateRatings(library, known.map(Title::item).collect());
     match obstacle(&command, library, cx) {
-        Some(reason) => toast(reason, window, cx),
+        Some(reason) => toast_problem(reason, window, cx),
         None => run(command, window, cx),
     }
 }
@@ -425,6 +487,13 @@ pub fn refresh_servers(cx: &App) {
     }
 }
 
+/// From now on the offline library of the settings follows the library.
+pub fn keep_offline_library(cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        app.keep_offline_library(OFFLINE_QUIET, OFFLINE_PAUSE);
+    }
+}
+
 /// Leaves an interrupted rename as it is.
 pub fn keep_rename(run: RenameRunId, cx: &App) {
     if let Some(app) = Backend::app(cx) {
@@ -435,7 +504,7 @@ pub fn keep_rename(run: RenameRunId, cx: &App) {
                 Ok(missing) => tr("rename.kept_missing", &[("names", &missing.join("; "))]),
                 Err(error) => error_text(&error),
             };
-            cx.update(|cx| toast_anywhere(text, cx));
+            cx.update(|cx| problem_anywhere(text, cx));
         })
         .detach();
     }

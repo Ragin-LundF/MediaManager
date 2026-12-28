@@ -1,8 +1,10 @@
 //! Slim rows for lists. They hold only what grids show, search, filter or sort by.
 
+use std::path::PathBuf;
+
 use time::Date;
 
-use crate::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId, Timestamp};
+use crate::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, ShowId, Timestamp};
 use crate::metadata::ExternalId;
 use crate::release::{Edition, MediaSource, Resolution};
 use crate::streams::HdrFormat;
@@ -33,6 +35,16 @@ pub struct ImageRef {
     pub modified: Timestamp,
 }
 
+/// Where a title lies on disk, as of the last scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    pub root: RootId,
+    /// Relative to the root; empty for a video directly in it.
+    pub folder: PathBuf,
+    /// The scan took it for a folder of several movies.
+    pub is_shared: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MovieRow {
     pub id: MovieId,
@@ -56,6 +68,7 @@ pub struct MovieRow {
     pub video_codec: Option<String>,
     /// Of all versions, without duplicates.
     pub audio_languages: Vec<String>,
+    pub home: Home,
     /// Name of the first video; for a disc the name of its folder.
     pub file_name: String,
     /// The rename template would give it another name.
@@ -91,6 +104,9 @@ pub struct ShowRow {
     pub watched_count: u32,
     /// Aired episodes without a video, not counting the specials.
     pub missing_count: u32,
+    /// Of all episodes, each once, smallest first.
+    pub resolutions: Vec<Resolution>,
+    pub home: Home,
     pub folder_name: String,
     /// The rename templates would give the show or one of its episodes another name.
     pub name_differs: bool,

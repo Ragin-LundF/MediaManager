@@ -20,6 +20,7 @@ use super::providers::start_with_source;
 use super::sets::wait_for_answer;
 use crate::app::backend::Backend;
 use crate::app::demo::link::Link;
+use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::ui::shell::Workspace;
 use crate::ui::tv::{open_numbers, open_order};
@@ -72,6 +73,38 @@ fn escape_goes_back_step_by_step(cx: &mut TestAppContext) {
     assert_eq!(route(&workspace, cx), show);
     cx.simulate_keystrokes("escape");
     assert!(matches!(route(&workspace, cx), Route::Library { .. }));
+}
+
+#[gpui_kit::test]
+fn the_name_of_what_is_shown_can_be_copied(cx: &mut TestAppContext) {
+    let copy = |button: &'static str, cx: &mut VisualTestContext| {
+        click(button, cx);
+        cx.read_from_clipboard().and_then(|item| item.text()).unwrap()
+    };
+    let (workspace, show, cx) = open_show(cx);
+    let Route::Show(id) = show else { panic!("{show:?}") };
+    let name = |item: ItemRef, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| LibraryData::global(cx).find(item).unwrap().1.name().to_owned())
+    };
+    let expected = name(ItemRef::Show(id), cx);
+    assert_eq!(copy("PushButton copy-title", cx), expected);
+    click("season-0", cx);
+    let season = copy("PushButton copy-side-title", cx);
+    click("block-0", cx);
+    let episode = copy("PushButton copy-side-title", cx);
+    assert!(season != expected && episode != season, "{season}, {episode}");
+    assert_eq!(route(&workspace, cx), show, "copying leaves the page as it is");
+
+    // The case of a movie opens with an animation, which moves the button.
+    cx.update(|_, cx| gpui_kit::base::set_reduce_motion_preference(gpui_kit::base::ReduceMotionPreference::Reduce, cx));
+    let movie = Link::parse("movie/movies-9").route;
+    go(&workspace, movie.clone(), cx);
+    let Route::Movie(id) = movie else { panic!("{movie:?}") };
+    let expected = name(ItemRef::Movie(id), cx);
+    assert_eq!(copy("PushButton copy-title", cx), expected);
+
+    go(&workspace, Link::parse("set/movies-2").route, cx);
+    assert_ne!(copy("PushButton copy-title", cx), expected);
 }
 
 #[gpui_kit::test]

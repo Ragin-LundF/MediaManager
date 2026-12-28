@@ -1,10 +1,11 @@
-//! A library: its titles as posters, spines or table, filtered by what they lack.
+//! A library: its titles as posters, spines, table or by folder, filtered by what they lack.
 
 mod bar;
 mod columns;
 mod export;
 mod facts;
 mod filters;
+mod folders;
 mod letters;
 mod menu;
 mod navigation;
@@ -31,14 +32,15 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use mm_domain::ids::LibraryId;
-use mm_domain::library::Library;
+use mm_domain::library::{Library, LibraryRoot};
 
 use crate::app::actions::{
-    Back, ExportList, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, MoveDown, MoveLeft, MoveRight, MoveUp, Open,
-    OpenFilter, Primary, SaveView, SelectAll, ToggleSelected,
+    Back, ExportList, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, FolderUp, MoveDown, MoveLeft, MoveRight, MoveUp,
+    Open, OpenFilter, Primary, SaveView, SelectAll, ToggleSelected,
 };
 use crate::app::arrange::{Arranged, Filter, arrange};
 use crate::app::field::Field;
+use crate::app::folders::{Place, search_start};
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::route::Show;
@@ -65,6 +67,15 @@ pub struct LibraryView {
     /// `false` until the titles are sorted for the first time.
     is_arranged: bool,
     order: Order,
+    /// The titles are wanted by folder. `arranged` follows a moment later.
+    by_folder: bool,
+    /// The open folder, kept while another layout or page is shown.
+    open: Place,
+    roots: Vec<LibraryRoot>,
+    /// The folder that was left upwards; the cursor goes there.
+    left: Option<Place>,
+    /// Scroll to the cursor once the rows are laid out.
+    reveals_cursor: bool,
     /// Sorts and filters on a worker. A newer one replaces it.
     arranging: Option<Task<()>>,
     /// Show the first title once the titles are arranged.
@@ -72,7 +83,7 @@ pub struct LibraryView {
     /// Instead of the titles.
     wants_unassigned: bool,
     selection: Selection,
-    /// Position in the shown titles that the arrow keys start from.
+    /// Position on the page that the arrow keys start from. Folders come before the titles.
     cursor: usize,
     rows: Option<Rc<Rows>>,
     scroll: VirtualListScrollHandle,
@@ -80,6 +91,8 @@ pub struct LibraryView {
     table_scroll: ScrollHandle,
     /// The header that was clicked for its menu.
     menu_column: Option<Field>,
+    /// The folder that was clicked for its menu.
+    menu_folder: Option<Place>,
     size_slider: Entity<SliderState>,
     /// The page has the focus until the arrow keys move to the titles.
     focus: FocusHandle,
@@ -115,6 +128,11 @@ impl LibraryView {
             arranged: Arranged::default(),
             is_arranged: false,
             order: Looks::of(library, cx).order,
+            by_folder: Looks::of(library, cx).layout == Layout::Folders,
+            open: Place::default(),
+            roots: Vec::new(),
+            left: None,
+            reveals_cursor: false,
             arranging: None,
             starts_at_top: false,
             wants_unassigned: false,
@@ -124,6 +142,7 @@ impl LibraryView {
             scroll: VirtualListScrollHandle::new(),
             table_scroll: ScrollHandle::new(),
             menu_column: None,
+            menu_folder: None,
             size_slider,
             focus: cx.focus_handle(),
             titles_focus: cx.focus_handle(),
@@ -134,16 +153,27 @@ impl LibraryView {
         view
     }
 
-    /// How many titles are shown and how many of them are selected.
+    /// How many titles are listed and how many of them are selected.
     #[cfg(test)]
     pub fn counts(&self) -> (usize, usize) {
         (self.arranged.shown.len(), self.selection.len())
+    }
+
+    /// Folders, titles listed one by one and all fitting ones, and the open folder.
+    #[cfg(test)]
+    pub fn level(&self) -> (usize, usize, usize, Place) {
+        let arranged = &self.arranged;
+        (self.folders().len(), arranged.shown.len(), arranged.fitting().len(), self.open.clone())
     }
 
     /// Replaces what the library is filtered by, and its order if `show` has one.
     pub fn show(&mut self, show: Show, cx: &mut Context<Self>) {
         if let Some(order) = show.order {
             Looks::change(self.library, cx, |look| look.order = order);
+        }
+        let is_search = !show.text.is_empty() && show.gap.is_none() && show.criteria.is_empty();
+        if self.by_folder && is_search && self.filter.text != show.text {
+            self.open = search_start(&self.titles, &show.text, &self.open).0;
         }
         self.set_filter(Filter { gap: show.gap, text: show.text, criteria: show.criteria }, cx);
     }
@@ -163,16 +193,22 @@ impl LibraryView {
         self.wants_unassigned &= !self.unassigned(cx).is_empty();
         let current = LibraryData::global(cx).shelf(self.library).map(|shelf| &shelf.titles);
         // Other libraries and jobs report here as well.
-        if current.is_some_and(|titles| !self.is_arranged || !Arc::ptr_eq(titles, &self.titles)) {
+        let has_new_titles = current.is_some_and(|titles| !self.is_arranged || !Arc::ptr_eq(titles, &self.titles));
+        let roots = LibraryData::global(cx).library(self.library).map(|library| &library.roots);
+        if has_new_titles || self.by_folder && roots.is_some_and(|roots| *roots != self.roots) {
             self.arrange(cx);
         }
         cx.notify();
     }
 
     fn look_changed(&mut self, cx: &mut Context<Self>) {
-        let order = Looks::of(self.library, cx).order;
-        if self.order != order {
-            self.order = order;
+        let look = Looks::of(self.library, cx);
+        let (order, by_folder) = (look.order, look.layout == Layout::Folders);
+        if self.order != order || self.by_folder != by_folder {
+            if by_folder && !self.by_folder && !self.selection.is_empty() {
+                self.open_selection();
+            }
+            (self.order, self.by_folder) = (order, by_folder);
             self.starts_at_top = true;
             self.arrange(cx);
         }
@@ -184,9 +220,20 @@ impl LibraryView {
         let Some(titles) = LibraryData::global(cx).shelf(self.library).map(|shelf| Arc::clone(&shelf.titles)) else {
             return;
         };
+        let roots = LibraryData::global(cx).library(self.library).map(|library| library.roots.clone());
+        self.roots = roots.unwrap_or_default();
         let (filter, order) = (self.filter.clone(), self.order);
+        let place = self.by_folder.then(|| (self.roots.clone(), self.open.clone()));
         self.arranging = Some(cx.spawn(async move |view, cx| {
-            let arranged = cx.background_spawn(async move { (arrange(&titles, &filter, order), titles) }).await;
+            let arranged = cx.background_spawn(async move {
+                let arranged = arrange(&titles, &filter, order);
+                let arranged = match place {
+                    Some((roots, open)) => arranged.in_folder(&titles, &filter, &roots, &open),
+                    None => arranged,
+                };
+                (arranged, titles)
+            });
+            let arranged = arranged.await;
             // The view is gone when its library was removed.
             let _ = view.update(cx, |view, cx| view.arranged(arranged, cx));
         }));
@@ -200,32 +247,63 @@ impl LibraryView {
             self.cursor = 0;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        self.cursor = self.cursor.min(self.arranged.shown.len().saturating_sub(1));
+        if let Some(level) = &self.arranged.level {
+            self.open = level.open.clone();
+            if let Some(left) = self.left.take() {
+                self.cursor = level.folders.iter().position(|folder| folder.place == left).unwrap_or(0);
+                self.reveals_cursor = true;
+            }
+        }
+        self.cursor = self.cursor.min(self.place_count().saturating_sub(1));
         let mut selection = std::mem::take(&mut self.selection);
-        selection.keep(self.shown_titles().map(Title::item));
+        selection.keep(self.fitting_titles().map(Title::item));
         self.selection = selection;
         cx.notify();
     }
 
+    /// The title at a position on the page, `None` for a folder.
     fn title(&self, position: usize) -> Option<&Title> {
-        self.arranged.shown.get(position).map(|index| &self.titles[*index])
+        let listed = position.checked_sub(self.folders().len())?;
+        self.arranged.shown.get(listed).map(|index| &self.titles[*index])
+    }
+
+    /// Folders and titles on the page.
+    fn place_count(&self) -> usize {
+        self.folders().len() + self.arranged.shown.len()
     }
 
     fn shown_titles(&self) -> impl ExactSizeIterator<Item = &Title> {
         self.arranged.shown.iter().map(|index| &self.titles[*index])
     }
 
+    /// Also those in the folders on the page.
+    fn fitting_titles(&self) -> impl ExactSizeIterator<Item = &Title> {
+        self.arranged.fitting().iter().map(|index| &self.titles[*index])
+    }
+
+    /// What is on the page. A change to or from the folders waits until the titles are arranged for it.
+    fn layout(&self, cx: &App) -> Layout {
+        match Looks::of(self.library, cx).layout {
+            _ if self.arranged.level.is_some() => Layout::Folders,
+            Layout::Folders => Layout::Posters,
+            layout => layout,
+        }
+    }
+
     /// Lays the rows out anew after a change of width, look or titles, and keeps the top title in place.
     fn lay_out(&mut self, window: &Window, cx: &App) -> Rc<Rows> {
-        let (layout, cover_width) = (Looks::of(self.library, cx).layout, cx.global::<Looks>().cover_width);
+        let (layout, cover_width) = (self.layout(cx), cx.global::<Looks>().cover_width);
         let width = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE - RIGHT;
         if let Some(rows) = self.rows.as_ref().filter(|rows| rows.fit(layout, width, cover_width)) {
             return Rc::clone(rows);
         }
-        let rows = Rc::new(Rows::new(self.shown_titles(), layout, width, cover_width));
+        let rows = Rc::new(Rows::new(self.shown_titles(), self.arranged.level.as_ref(), layout, width, cover_width));
         let top = self.rows.as_ref().and_then(|old| old.title_at(-self.scroll.base_handle().offset().y));
         if let Some(top) = top.filter(|top| *top > 0) {
             self.scroll.scroll_to_item(rows.row_of(top), ScrollStrategy::Top);
+        }
+        if std::mem::take(&mut self.reveals_cursor) {
+            self.scroll.scroll_to_item(rows.row_of(self.cursor), ScrollStrategy::Center);
         }
         self.rows = Some(Rc::clone(&rows));
         rows
@@ -235,7 +313,7 @@ impl LibraryView {
         if self.lists_unassigned(cx) {
             return self.unassigned_list(library, cx);
         }
-        if self.arranged.shown.is_empty() || LibraryData::global(cx).shelf(self.library).is_none() {
+        if self.place_count() == 0 || LibraryData::global(cx).shelf(self.library).is_none() {
             return self.nothing(library, cx);
         }
         let rows = self.lay_out(window, cx);
@@ -248,7 +326,10 @@ impl LibraryView {
             move |view, range, window, cx| {
                 range
                     .map(|row| match layout {
-                        Layout::Posters => view.poster_row(&rows, row, color, window, cx),
+                        Layout::Folders if rows.ranges[row].start < view.folders().len() => {
+                            view.folder_row(&rows, row, cx)
+                        }
+                        Layout::Posters | Layout::Folders => view.poster_row(&rows, row, color, window, cx),
                         Layout::Shelf => view.shelf_row(&rows, row, color, window, cx),
                         Layout::Table => view.table_row(row, &columns, cx),
                     })
@@ -288,7 +369,7 @@ impl LibraryView {
             .min_h_0()
             .key_context("Titles")
             .track_focus(&self.titles_focus)
-            .capture_any_mouse_down(cx.listener(|view, _, _, _| view.menu_column = None))
+            .capture_any_mouse_down(cx.listener(|view, _, _, _| (view.menu_column, view.menu_folder) = (None, None)))
             .child(body)
             .child(
                 div()
@@ -315,7 +396,7 @@ impl Render for LibraryView {
             return div().size_full();
         };
         self.shows_cursor = self.titles_focus.is_focused(window);
-        let is_table = Looks::of(self.library, cx).layout == Layout::Table;
+        let is_table = self.layout(cx) == Layout::Table;
         let lists_unassigned = self.lists_unassigned(cx);
         div()
             .track_focus(&self.focus)
@@ -336,6 +417,7 @@ impl Render for LibraryView {
                     .on_action(cx.listener(|view, _: &ExtendRight, window, cx| view.step(1, 0, true, window, cx)))
                     .on_action(cx.listener(|view, _: &ExtendUp, window, cx| view.step(0, -1, true, window, cx)))
                     .on_action(cx.listener(|view, _: &ExtendDown, window, cx| view.step(0, 1, true, window, cx)))
+                    .on_action(cx.listener(|view, _: &FolderUp, window, cx| view.folder_up(window, cx)))
                     .on_action(cx.listener(|view, _: &Open, window, cx| view.open(window, cx)))
                     .on_action(cx.listener(|view, _: &ToggleSelected, _, cx| view.toggle(view.cursor, cx)))
                     .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
@@ -347,6 +429,7 @@ impl Render for LibraryView {
             .children(self.notice(cx))
             .child(self.strip(&library, window, cx))
             .children(if lists_unassigned { None } else { self.chosen_filters(cx) })
+            .children(if lists_unassigned { None } else { self.path_line(&library, cx) })
             .when(is_table && !lists_unassigned && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))
             .child(self.content(&library, window, cx))
             .children(if lists_unassigned { None } else { self.bar(window, cx) })

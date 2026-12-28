@@ -10,12 +10,12 @@ use gpui_kit::{
 use mm_domain::files::{FileRole, MediaFile};
 
 use super::words::resolution_text;
-use crate::app::backend::Backend;
+use crate::app::commands;
 use crate::app::i18n::{self, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::icon;
-use crate::ui::widgets::toast;
+use crate::ui::widgets::toast_problem;
 
 /// Where a file is, as long as its library knows the folder.
 pub fn file_path(file: &MediaFile, cx: &App) -> Option<PathBuf> {
@@ -25,13 +25,16 @@ pub fn file_path(file: &MediaFile, cx: &App) -> Option<PathBuf> {
 
 /// Shows a file in the Finder, or plays it with the default player. A link to something else is only shown.
 pub fn open_file(file: &MediaFile, plays: bool, window: &mut Window, cx: &mut App) {
-    let Some(path) = file_path(file, cx).filter(|_| Backend::app(cx).is_some()) else {
-        toast(t("command.demo"), window, cx);
-        return;
+    // The paths of an offline library can be from somebody else.
+    if let Some(reason) = commands::locked(cx) {
+        return toast_problem(reason, window, cx);
+    }
+    let Some(path) = file_path(file, cx) else {
+        return toast_problem(t("error.not_found"), window, cx);
     };
     // One look at the disk after a click: the system would stay silent about a file that is gone.
     if !path.exists() {
-        toast(t("error.not_found"), window, cx);
+        toast_problem(t("error.not_found"), window, cx);
     } else if let Some(target) = playable(&path).filter(|_| plays) {
         cx.open_with_system(&target);
     } else {

@@ -12,6 +12,7 @@ use super::acts::{Act, Target};
 use super::code;
 use super::page::{ShowPage, Shown, go};
 use crate::app::actions::Back;
+use crate::app::commands;
 use crate::app::edit_values::date_text;
 use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
@@ -132,7 +133,8 @@ impl ShowPage {
         };
         let hint = match lack {
             Lack::Nfo | Lack::EpisodeNfo(_) => Act::Nfo.obstacle(&self.whole(shown), cx),
-            _ => None,
+            Lack::Episodes(_) => None,
+            _ => commands::read_only(cx),
         };
         let buttons = vec![self.primary_button(t(button), hint, cx)];
         Some(counter(&tr(text, &[("n", &count)]), buttons, cx).into_any_element())

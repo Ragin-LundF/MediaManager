@@ -11,7 +11,9 @@ use mm_domain::ids::{LibraryId, RootId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
 use super::folders::{choose_folder, guess_kind};
+use super::kind_text;
 use super::looks::COLORS;
+use crate::app::add_library::first_icon;
 use crate::app::backend::{self, Backend, error_text};
 use crate::app::i18n::{self, t, tr};
 use crate::app::library_data::LibraryData;
@@ -91,7 +93,7 @@ impl NewLibrary {
             name,
             kind: draft.kind,
             color: color.unwrap_or(&COLORS[known.len() % COLORS.len()]).0.to_owned(),
-            icon: if draft.kind == LibraryKind::Movies { "film" } else { "tv" }.to_owned(),
+            icon: first_icon(draft.kind).to_owned(),
             roots: vec![LibraryRoot { id: RootId::NEW, path: draft.folder.clone() }],
             metadata_language: draft.language.to_owned(),
             set_info_folder: None,
@@ -136,7 +138,8 @@ impl NewLibrary {
                 });
             })
         };
-        let kinds = vec![kind(t("settings.movies"), LibraryKind::Movies), kind(t("settings.series"), LibraryKind::Tv)];
+        let kinds = [LibraryKind::Movies, LibraryKind::Tv, LibraryKind::Mixed];
+        let kinds = kinds.map(|of| kind(kind_text(of), of)).into();
         let languages = {
             let view = view.clone();
             language_choices(draft.language, move |code, cx| {

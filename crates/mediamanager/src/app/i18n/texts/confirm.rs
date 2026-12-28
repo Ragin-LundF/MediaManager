@@ -21,6 +21,7 @@ pub const TEXTS: &[Text] = &[
     ("confirm.replaced", "Replaced", "Ersetzt"),
     ("confirm.moved", "Moved", "Verschoben"),
     ("confirm.trashed", "To Trash", "In Papierkorb"),
+    ("confirm.deleted", "Deleted", "Gelöscht"),
     ("confirm.left", "Stays", "Bleibt"),
     ("confirm.old_to_trash", "Replaced files go to the Trash.", "Ersetzte Dateien kommen in den Papierkorb."),
     ("confirm.old_to_trash_one", "The replaced file goes to the Trash.", "Die ersetzte Datei kommt in den Papierkorb."),
@@ -46,10 +47,44 @@ pub const TEXTS: &[Text] = &[
     ("confirm.nfo", "Write the NFO file of “{name}”?", "NFO-Datei von „{name}“ schreiben?"),
     ("confirm.nfo_one", "Write the NFO file?", "NFO-Datei schreiben?"),
     ("confirm.nfo_many", "Write NFO files for {n} titles?", "NFO-Dateien für {n} Titel schreiben?"),
+    (
+        "confirm.may_delete",
+        "On a network drive without a recycle bin, the files are deleted for good. You allowed that in the settings.",
+        "Auf einem Netzlaufwerk ohne Papierkorb werden die Dateien endgültig gelöscht. Das hast du in den Einstellungen erlaubt.",
+    ),
     ("confirm.trash_many", "Move {n} titles to the Trash?", "{n} Titel in den Papierkorb legen?"),
     ("confirm.match", "Match with “{name}”?", "Als „{name}“ zuordnen?"),
     ("confirm.undo_match", "Take back the match of “{name}”?", "Zuordnung von „{name}“ rückgängig machen?"),
     ("confirm.assign", "Assign this file to the episode?", "Diese Datei der Folge zuordnen?"),
+    // Movie or series
+    ("kind.series", "This is a series…", "Das ist eine Serie …"),
+    ("kind.movie", "This is a movie…", "Das ist ein Film …"),
+    ("kind.series_one", "Is “{folder}” a series?", "Ist „{folder}“ eine Serie?"),
+    ("kind.series_many", "Are these series? {folders}", "Sind das Serien? {folders}"),
+    ("kind.series_do", "Make it a series", "Zur Serie machen"),
+    ("kind.movie_one", "Does “{folder}” hold movies?", "Liegen in „{folder}“ Filme?"),
+    ("kind.movie_many", "Are these folders of movies? {folders}", "Liegen hier Filme? {folders}"),
+    ("kind.movie_do", "Make it movies", "Zu Filmen machen"),
+    (
+        "kind.text",
+        "The library forgets the {n} titles in there and reads the videos again. Edits, matches and marks of these \
+         titles in the app get lost. No file changes.",
+        "Die Bibliothek vergisst die {n} Titel darin und liest die Videos neu ein. Änderungen, Zuordnungen und \
+         Markierungen dieser Titel in der App gehen verloren. Keine Datei ändert sich.",
+    ),
+    (
+        "kind.text_one",
+        "The library forgets the title in there and reads the videos again. Edits, matches and marks of this title in \
+         the app get lost. No file changes.",
+        "Die Bibliothek vergisst den Titel darin und liest die Videos neu ein. Änderungen, Zuordnungen und \
+         Markierungen dieses Titels in der App gehen verloren. Keine Datei ändert sich.",
+    ),
+    (
+        "kind.no_folder",
+        "This video lies right in the library folder. Move it into a folder named after the series and scan again.",
+        "Dieses Video liegt direkt im Bibliotheksordner. Verschiebe es in einen Ordner mit dem Namen der Serie und \
+         lies neu ein.",
+    ),
     ("confirm.image", "Use this image? ({kind})", "Dieses Bild verwenden? ({kind})"),
     ("confirm.images_one", "Get images for this title?", "Bilder für diesen Titel laden?"),
     ("confirm.images", "Get images for {n} titles?", "Bilder für {n} Titel laden?"),

@@ -6,7 +6,6 @@ use std::rc::Rc;
 use gpui_kit::{App, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px};
 use mm_app::{BulkChange, WordList};
 use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::library::LibraryKind;
 use mm_domain::movies::MovieSet;
 
 use super::edit::known;
@@ -66,7 +65,7 @@ fn setup(
     let titles: Vec<Title> = data
         .shelf(library)
         .map_or_default(|shelf| shelf.titles.iter().filter(|title| chosen.contains(&title.item())).cloned().collect());
-    let is_movies = data.library(library).is_some_and(|library| library.kind == LibraryKind::Movies);
+    let is_movies = titles.iter().all(|title| matches!(title.row, TitleRow::Movie(_)));
     let known = known(library, sets, cx);
     let count = titles.len();
     let (common_tags, some_tags) = split(tally(&titles, Title::tags), count);

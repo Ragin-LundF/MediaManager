@@ -1,6 +1,7 @@
 //! What the arguments of a call ask for. Pure.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
@@ -25,6 +26,8 @@ pub enum Call {
     Help,
     Version,
     Work(Request),
+    /// Opens a window with the offline library in this folder.
+    Offline(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,6 +37,7 @@ pub enum Wrong {
     /// Neither a name nor `--all`, or both.
     NoLibrary,
     NameMissing,
+    FolderMissing,
     ScanWritesNothing,
     OnlyRenameTrashes,
 }
@@ -43,7 +47,14 @@ const OF_SYSTEM: [&str; 3] = ["-psn_", "-Apple", "-NS"];
 
 /// `None` when nothing is asked for, or something of the system: then the window opens.
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Option<Result<Call, Wrong>> {
-    let mut arguments = arguments.into_iter().map(|argument| argument.to_string_lossy().into_owned()).peekable();
+    let mut arguments = arguments.into_iter().peekable();
+    if arguments.next_if(|first| first == "--offline").is_some() {
+        let folder = arguments.next().filter(|folder| !folder.is_empty());
+        let rest = arguments.next().map(|rest| Wrong::Unknown(rest.to_string_lossy().into_owned()));
+        let folder = folder.ok_or(Wrong::FolderMissing);
+        return Some(rest.map_or(folder.map(|folder| Call::Offline(folder.into())), Err));
+    }
+    let mut arguments = arguments.map(|argument| argument.to_string_lossy().into_owned()).peekable();
     let first = arguments.peek()?;
     (!OF_SYSTEM.iter().any(|start| first.starts_with(start))).then(|| call(arguments))
 }
@@ -122,7 +133,18 @@ mod tests {
         ] {
             assert_eq!(parsed(line), Some(Err(wrong)), "{line}");
         }
+        assert_eq!(parsed("--offline"), Some(Err(Wrong::FolderMissing)));
+        assert_eq!(parsed("--offline /a b"), Some(Err(Wrong::Unknown("b".to_owned()))));
         assert_eq!(parsed("rename --all --write --help"), Some(Ok(Call::Help)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_of_an_offline_library_can_have_any_name() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let folder = OsString::from_vec(b"/Volumes/Stick \xff".to_vec());
+        let call = parse(["--offline".into(), folder.clone()]);
+        assert_eq!(call, Some(Ok(Call::Offline(folder.into()))));
     }
 
     #[test]

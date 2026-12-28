@@ -129,7 +129,7 @@ fn an_unclear_match_waits_for_the_user() {
     let candidates = wait(fixture.app.suggestions(item)).unwrap();
     assert_eq!(candidates.iter().map(|found| found.year).collect::<Vec<_>>(), [Some(1995), Some(1986)]);
     let query = SearchQuery { title: "tmdb-111".to_owned(), ..SearchQuery::default() };
-    assert_eq!(wait(fixture.app.search(library, query)).unwrap()[0].year, Some(1986));
+    assert_eq!(wait(fixture.app.search(item, query)).unwrap()[0].year, Some(1986));
 
     // The wrong one first: nothing of it stays after the correction.
     wait(fixture.app.apply_match(item, candidates[1].id.clone(), ScrapeOptions::default(), Files::Write)).unwrap();

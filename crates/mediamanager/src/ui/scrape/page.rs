@@ -8,7 +8,6 @@ use gpui_kit::{
 };
 use mm_app::{Files, ScrapeOptions};
 use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::library::LibraryKind;
 use mm_domain::rows::AttentionFlag;
 use mm_domain::scraped::SearchResult;
 
@@ -28,7 +27,7 @@ use crate::app::title::{Gap, Title};
 use crate::ui::confirm::{Question, choose};
 use crate::ui::settings;
 use crate::ui::widgets::media::open_file;
-use crate::ui::widgets::toast;
+use crate::ui::widgets::toast_problem;
 
 pub struct MatchPage {
     pub(super) library: LibraryId,
@@ -153,8 +152,13 @@ impl MatchPage {
         self.wanted.as_ref().is_some_and(|wanted| wanted.len() == 1)
     }
 
-    pub(super) fn is_tv(&self, cx: &App) -> bool {
-        LibraryData::global(cx).library(self.library).is_some_and(|library| library.kind == LibraryKind::Tv)
+    /// Whether the current file is one.
+    pub(super) fn is_show(&self) -> bool {
+        self.queue.current().is_some_and(|index| self.queue.entry(index).title.item().is_of_show())
+    }
+
+    pub(super) fn has_movies(&self) -> bool {
+        self.queue.entries().any(|(_, entry)| !entry.title.item().is_of_show())
     }
 
     /// Why nothing can be saved now. The demo only pretends.
@@ -182,7 +186,7 @@ impl MatchPage {
     pub(super) fn take(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(result) = self.results().get(place).cloned() else { return };
         if let Some(reason) = self.obstacle(cx) {
-            toast(reason, window, cx);
+            toast_problem(reason, window, cx);
             return;
         }
         let Some(index) = self.queue.current() else { return };
@@ -204,7 +208,7 @@ impl MatchPage {
             let _ = page.update_in(cx, |page, window, cx| {
                 page.is_asking = false;
                 match answer {
-                    Some(Err(error)) => toast(error_text(&error), window, cx),
+                    Some(Err(error)) => toast_problem(error_text(&error), window, cx),
                     Some(Ok(files)) if page.queue.current() == Some(index) => {
                         page.taken(index, place, result, files, window, cx);
                     }
@@ -272,7 +276,7 @@ impl MatchPage {
                 page.is_asking = false;
                 match answer {
                     Some(Ok(files)) if page.queue.last_decided() == Some(index) => page.undo_now(files, window, cx),
-                    Some(Err(error)) => toast(error_text(&error), window, cx),
+                    Some(Err(error)) => toast_problem(error_text(&error), window, cx),
                     _ => {}
                 }
             });
@@ -330,7 +334,7 @@ impl MatchPage {
         let video = self.queue.current().and_then(|index| self.facts.get(&index)?.video.as_ref());
         match video {
             Some(video) => open_file(video, true, window, cx),
-            None => toast(t("movie.no_video"), window, cx),
+            None => toast_problem(t("movie.no_video"), window, cx),
         }
     }
 

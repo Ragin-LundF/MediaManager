@@ -33,7 +33,7 @@ impl MoviePage {
     pub(super) fn gap_bar(&self, shown: &Shown, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let gap = shown.title.first_gap()?;
         let hint = match self.fix(gap, shown)? {
-            Fix::Open(_) => None,
+            Fix::Open(_) => commands::read_only(cx),
             Fix::Run(command) => commands::obstacle(&command, shown.library, cx),
         };
         let (text, button) = match gap {

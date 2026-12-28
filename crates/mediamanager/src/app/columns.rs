@@ -21,7 +21,13 @@ impl Columns {
     const MAX: f32 = 1200.;
 
     pub fn first(kind: LibraryKind) -> Self {
-        Self::of(Field::columns(kind).iter().copied().filter(|field| field.is_shown_at_first()).collect())
+        let mut first =
+            Self::of(Field::columns(kind).iter().copied().filter(|field| field.is_shown_at_first()).collect());
+        if kind == LibraryKind::Mixed {
+            // Room for the gaps of both.
+            first.resize(Field::Gaps, 132.);
+        }
+        first
     }
 
     pub fn of(shown: Vec<Field>) -> Self {

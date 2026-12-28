@@ -1,10 +1,15 @@
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use mm_domain::ids::JobId;
+use mm_domain::jobs::{JobKind, JobProgress, JobState};
+use mm_domain::library::LibraryKind;
 
 use super::harness::start;
 use crate::app::demo::{MOVIES, SERIES};
 use crate::app::field::Field;
+use crate::app::library_data::{Job, LibraryData, Shelf};
 use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::route::Route;
+use crate::ui::jobs::percent;
 use crate::ui::shell::Workspace;
 
 #[gpui_kit::test]
@@ -29,7 +34,7 @@ fn posters_and_names_on_the_rail_load_in_the_background(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn v_goes_through_the_layouts(cx: &mut TestAppContext) {
     let (_, cx) = start("lib/series", cx);
-    for expected in [Layout::Shelf, Layout::Table, Layout::Posters] {
+    for expected in [Layout::Shelf, Layout::Table, Layout::Folders, Layout::Posters] {
         cx.simulate_keystrokes("v");
         assert_eq!(cx.update(|_, cx| Looks::of(SERIES, cx).layout), expected);
         assert!(cx.debug_bounds("titles").is_some());
@@ -190,4 +195,50 @@ fn videos_without_a_title_have_a_list_of_their_own(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("unassigned").is_none() && cx.debug_bounds("titles").is_some());
+}
+
+#[gpui_kit::test]
+fn an_empty_library_shows_how_far_its_first_scan_is(cx: &mut TestAppContext) {
+    let (_, cx) = start("lib/movies", cx);
+    let mut show = |state, total| {
+        let done = 30;
+        cx.update(|_, cx| {
+            LibraryData::update(cx, |data| {
+                let id = data.libraries()[0].id;
+                let kind = JobKind::Scan;
+                let progress = JobProgress { id: JobId(1), kind, state, done, total, current: None, error_count: 0 };
+                let job = Job { progress, library: Some(id), is_quiet: false };
+                assert_eq!(percent(&job), total.map(|_| 25), "an unknown amount is not 100 %");
+                data.set_shelf(id, Shelf::new(Vec::new()));
+                data.set_jobs(vec![job]);
+            });
+        });
+        cx.run_until_parked();
+        (cx.debug_bounds("reading").is_some(), cx.debug_bounds("PushButton empty-scan").is_some())
+    };
+    assert_eq!(show(JobState::Queued, None), (true, false));
+    assert_eq!(show(JobState::Running, None), (true, false));
+    assert_eq!(show(JobState::Running, Some(120)), (true, false));
+    assert_eq!(show(JobState::Done, Some(120)), (false, true));
+}
+
+#[gpui_kit::test]
+fn a_mixed_library_shows_and_filters_both_kinds(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("lib/movies?layout=table", cx);
+    cx.update(|_, cx| {
+        LibraryData::update(cx, |data| {
+            let mut libraries = data.libraries().to_vec();
+            libraries[0].kind = LibraryKind::Mixed;
+            data.set_libraries(libraries);
+            let of = |id| data.shelf(id).unwrap().titles.iter().take(3).cloned().collect::<Vec<_>>();
+            data.set_shelf(MOVIES, Shelf::new([of(MOVIES), of(SERIES)].concat()));
+        });
+    });
+    assert_eq!(counts(&workspace, cx).0, 6);
+    for column in ["sort-Runtime", "sort-Seasons", "sort-Size"] {
+        assert!(cx.debug_bounds(column).is_some(), "{column}");
+    }
+    cx.simulate_keystrokes("f");
+    click("value-Show", Modifiers::none(), cx);
+    assert_eq!(counts(&workspace, cx).0, 3);
 }

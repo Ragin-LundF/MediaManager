@@ -13,6 +13,20 @@ use crate::settings::Settings;
 pub enum LibraryKind {
     Movies,
     Tv,
+    /// Movies and series. Each title knows by itself which it is.
+    Mixed,
+}
+
+impl LibraryKind {
+    #[must_use]
+    pub fn has_movies(self) -> bool {
+        self != Self::Tv
+    }
+
+    #[must_use]
+    pub fn has_shows(self) -> bool {
+        self != Self::Movies
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

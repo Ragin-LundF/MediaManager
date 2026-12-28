@@ -33,6 +33,9 @@ pub enum FileError {
     Journal(#[source] JournalError),
     #[error("could not be moved to the trash: {0}")]
     Trash(String),
+    /// Neither a trash nor the recycle bin of a NAS: a file can only stay or be deleted for good.
+    #[error("the drive has no trash: {0}")]
+    NoTrash(String),
     #[error(transparent)]
     Io(io::Error),
 }
@@ -47,7 +50,8 @@ impl FileError {
             Self::TargetExists => ErrorCode::TargetExists,
             Self::Changed => ErrorCode::Changed,
             Self::Unclear => ErrorCode::Unclear,
-            Self::DependsOnFailed | Self::Journal(_) | Self::Trash(_) => ErrorCode::Internal,
+            Self::Trash(_) | Self::NoTrash(_) => ErrorCode::TrashFailed,
+            Self::DependsOnFailed | Self::Journal(_) => ErrorCode::Internal,
             Self::Io(error) => io_code(error),
         }
     }

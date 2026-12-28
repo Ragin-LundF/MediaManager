@@ -184,7 +184,8 @@ pub fn existing(files: &[&str]) -> ExistingFiles {
 }
 
 pub fn plan_for(movies: &[Movie], templates: &RenameTemplates, others: &[&str]) -> RenamePlan {
-    let movies: Vec<_> = movies.iter().map(|movie| MovieToRename { movie, set: None }).collect();
+    let movies: Vec<_> =
+        movies.iter().map(|movie| MovieToRename { movie, set: None, stays_beside_others: false }).collect();
     plan_movies(&movies, templates, existing(others)).unwrap()
 }
 

@@ -22,6 +22,8 @@ pub enum Error {
     /// Not a database of this app, or a damaged one.
     #[error("the file is no backup of this app, or it is damaged")]
     UnusableBackup,
+    #[error("this library can only be read")]
+    ReadOnly,
     /// Somebody else still works with the database.
     #[error("the database is in use")]
     InUse,

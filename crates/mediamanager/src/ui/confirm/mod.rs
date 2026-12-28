@@ -17,7 +17,7 @@ use mm_app::{Error, Files, Result, WritePreview};
 use crate::app::demo;
 use crate::app::i18n::{number, t, tr};
 use crate::app::settings_model::SettingsModel;
-pub use parts::kind_name;
+pub use parts::{bar, kind_color, kind_name};
 use view::{Confirm, Phase};
 
 /// A preview that is ready within this time comes without a sign of waiting.
@@ -52,6 +52,12 @@ impl Question {
 
     pub fn about(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    /// Adds a paragraph to the text.
+    pub fn warn(mut self, text: &str) -> Self {
+        self.text = Some(self.text.map_or_else(|| text.to_owned(), |before| format!("{before}\n\n{text}")).into());
         self
     }
 

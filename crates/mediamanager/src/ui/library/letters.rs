@@ -16,11 +16,13 @@ impl LibraryView {
         if self.arranged.letters.len() < 2 {
             return None;
         }
+        let folders = self.folders().len();
         let theme = theme(cx);
         let letters: Vec<_> = std::iter::once('#')
             .chain('A'..='Z')
             .map(|letter| {
-                let position = self.arranged.letters.iter().find(|(known, _)| *known == letter).map(|(_, at)| *at);
+                let position =
+                    self.arranged.letters.iter().find(|(known, _)| *known == letter).map(|(_, at)| *at + folders);
                 let button = Button::new(SharedString::from(format!("letter-{letter}")))
                     .accessibility_label(tr("library.letter", &[("letter", &letter)]))
                     // The keyboard has the arrow keys and the search.

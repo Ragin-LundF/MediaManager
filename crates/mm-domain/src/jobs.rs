@@ -24,6 +24,8 @@ pub enum JobKind {
     ServerRefresh,
     /// Runs a program of the user.
     Command,
+    /// Brings the offline library up to date.
+    Offline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,6 +70,8 @@ pub enum ErrorCode {
     Unclear,
     /// The title has its new names, but an unwanted file could not go to the Trash.
     NotTrashed,
+    /// The drive has no Trash that takes a file, so the file stayed and nothing replaced it.
+    TrashFailed,
     /// An undone rename had moved these files to the Trash, and only the user can put them back.
     InTrash,
     /// A file of a rename is at none of its names, so nothing can be done with it.
@@ -104,7 +108,7 @@ pub enum ErrorCode {
     NoMatch,
     /// A program of the user reported a failure.
     CommandFailed,
-    /// A program of the user took too long and was ended.
+    /// A program took too long and was ended, e.g. because a network drive does not answer.
     TimedOut,
     /// A program would take the name of a title for an option.
     LooksLikeOption,

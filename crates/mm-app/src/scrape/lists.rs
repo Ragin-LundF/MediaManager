@@ -78,9 +78,9 @@ impl Scrape<'_> {
             return Ok(());
         }
         let Ok(provider) = self.core.set_provider() else { return Ok(()) };
-        let locale = self.sources.locale();
+        let locale = ScrapeLocale::new(&self.scope.library.metadata_language, &self.scope.settings.scrape);
         let result = wanted.par_iter().try_for_each(|wanted| {
-            let answer = self.job.wait(provider.set_movies(&wanted.1, locale)).map_err(Some)?;
+            let answer = self.job.wait(provider.set_movies(&wanted.1, &locale)).map_err(Some)?;
             let goes_on = keep(&self.core.store, wanted, answer);
             self.job.items_changed(self.scope.library.id);
             if goes_on { Ok(()) } else { Err(None) }

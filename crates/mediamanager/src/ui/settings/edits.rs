@@ -18,7 +18,7 @@ type Edit = Rc<dyn Fn(&mut Library)>;
 struct Waiting {
     library: LibraryId,
     edit: Edit,
-    /// Folders changed, so the library has to be read again.
+    /// Folders or the kind changed, so the library has to be read again.
     scan: bool,
 }
 
@@ -60,7 +60,7 @@ pub fn change_library(id: LibraryId, edit: impl Fn(&mut Library) + 'static, cx: 
     change(Waiting { library: id, edit: Rc::new(edit), scan: false }, cx);
 }
 
-/// Changes the folders of a library and reads them again.
+/// Changes the folders or the kind of a library and reads it again.
 pub fn change_folders(id: LibraryId, edit: impl Fn(&mut Library) + 'static, cx: &mut App) {
     change(Waiting { library: id, edit: Rc::new(edit), scan: true }, cx);
 }

@@ -171,7 +171,7 @@ fn undo_button(run: &RenameRun, is_busy: bool, cx: &App) -> Option<PushButton> {
         PushButton::new(("undo-run", u64::try_from(id.0).unwrap_or_default()), t("common.undo"))
             .with_icon("undo-2")
             .disabled(is_busy)
-            .hint(Backend::app(cx).is_none().then(|| t("command.demo")))
+            .hint(commands::locked(cx))
             .on_click(move |_, window, cx| {
                 confirm(
                     t("rename.undo_title"),

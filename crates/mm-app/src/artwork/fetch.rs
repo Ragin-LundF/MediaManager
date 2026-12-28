@@ -11,7 +11,7 @@ use super::{Order, for_movie, for_series, for_set};
 use crate::app::Core;
 use crate::items::{Scope, Target};
 use crate::jobs::{Connection, Stop};
-use crate::scrape::{Fetched, Sources, Wanted};
+use crate::scrape::{Fetched, JobSources, Sources, Wanted};
 use crate::series::Series;
 use crate::{Error, Result, sets};
 
@@ -22,13 +22,13 @@ pub fn candidates(core: &Core, item: ItemRef) -> Result<Vec<ArtworkCandidate>> {
         ItemRef::Movie(id) => {
             let movie = store.movie(id)?.ok_or(Error::NotFound)?;
             let scope = Scope::load(store, movie.library_id)?;
-            runtime.block_on(Sources::new(core, &scope).images(&movie.metadata.ids, ArtworkTarget::Show))
+            runtime.block_on(Sources::new(core, &scope, item).images(&movie.metadata.ids, ArtworkTarget::Show))
         }
         ItemRef::MovieSet(id) => {
             let set = sets::find(store, id)?.ok_or(Error::NotFound)?;
             let movie = set.movies.first().map(|movie| store.movie(*movie)).transpose()?.flatten();
             let scope = Scope::load(store, movie.ok_or(Error::NotFound)?.library_id)?;
-            let sources = Sources::new(core, &scope);
+            let sources = Sources::new(core, &scope, item);
             Ok(runtime.block_on(of_set(core, &sources, &set))?.artwork)
         }
         ItemRef::Show(_) | ItemRef::Season(_) | ItemRef::Episode(_) => {
@@ -36,7 +36,7 @@ pub fn candidates(core: &Core, item: ItemRef) -> Result<Vec<ArtworkCandidate>> {
             let series = Series::load(store, show)?.ok_or(Error::NotFound)?;
             let scope = Scope::load(store, series.show.library_id)?;
             let target = target(&series, item)?;
-            runtime.block_on(Sources::new(core, &scope).images(&series.show.metadata.ids, target))
+            runtime.block_on(Sources::new(core, &scope, item).images(&series.show.metadata.ids, target))
         }
     }
 }
@@ -73,11 +73,12 @@ async fn of_set(core: &Core, sources: &Sources, set: &MovieSet) -> Result<Scrape
 pub fn orders(
     core: &Core,
     scope: &Scope,
-    sources: &Sources,
+    all_sources: &JobSources,
     target: &Target,
     kinds: Option<&[ArtworkKind]>,
     connection: &Connection,
 ) -> std::result::Result<std::result::Result<Vec<Order>, ErrorCode>, Stop> {
+    let sources = all_sources.of(target.item());
     let answer = match target {
         Target::Movie(id) => {
             let Some(movie) = core.store.movie(*id)?.filter(|movie| movie.library_id == scope.library.id) else {
@@ -115,7 +116,9 @@ pub fn orders(
         Ok(orders) => Ok(Ok(orders)),
         Err(Error::NoMatch) => Ok(Err(ErrorCode::NoMatch)),
         // The other items would fail too.
-        Err(Error::Provider(error)) if error.code() == ErrorCode::Unauthorized && !sources.has_several() => {
+        Err(Error::Provider(error))
+            if error.code() == ErrorCode::Unauthorized && !sources.has_several() && !all_sources.has_other_main() =>
+        {
             Err(error.into())
         }
         Err(Error::Provider(error)) => Ok(Err(error.code())),

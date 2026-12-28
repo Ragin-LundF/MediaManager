@@ -14,8 +14,9 @@ use super::facts::{cell_text, field_text};
 use crate::app::columns::Columns;
 use crate::app::field::Field;
 use crate::app::i18n::t;
+use crate::app::library_data::LibraryData;
 use crate::app::library_look::Looks;
-use crate::app::title::{Gap, Title, TitleRow};
+use crate::app::title::{Gap, Title};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::shelf::{gap_icon, gap_text};
@@ -62,6 +63,7 @@ pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
     match kind {
         LibraryKind::Movies => Gap::MOVIES,
         LibraryKind::Tv => Gap::SHOWS,
+        LibraryKind::Mixed => &Gap::ALL,
     }
 }
 
@@ -114,7 +116,9 @@ impl LibraryView {
         let theme = theme(cx);
         let selected = self.selection.contains(title.item());
         let name = if title.has(Gap::Match) { title.file_name.clone() } else { title.name().to_owned().into() };
-        let cells: Vec<_> = columns.shown.iter().map(|field| data_cell(title, *field, columns, cx)).collect();
+        let library = LibraryData::global(cx).library(self.library);
+        let gaps = library.map_or(&Gap::ALL[..], |library| gaps_of(library.kind));
+        let cells: Vec<_> = columns.shown.iter().map(|field| data_cell(title, *field, gaps, columns, cx)).collect();
         let tick = Button::new(("tick", position))
             .focusable(false)
             .accessibility_label(t("library.select"))
@@ -155,19 +159,14 @@ impl LibraryView {
     }
 }
 
-fn data_cell(title: &Title, field: Field, columns: &Columns, cx: &gpui_kit::App) -> Div {
+fn data_cell(title: &Title, field: Field, gaps: &[Gap], columns: &Columns, cx: &gpui_kit::App) -> Div {
     let theme = theme(cx);
     let cell = cell(column(field, columns)).when(is_right(field), Styled::justify_end);
     match field {
         Field::Gaps => {
-            let kind = match title.row {
-                TitleRow::Movie(_) => LibraryKind::Movies,
-                TitleRow::Show(_) => LibraryKind::Tv,
-            };
-            let missing: Vec<&str> =
-                gaps_of(kind).iter().filter(|gap| title.has(**gap)).map(|gap| gap_text(*gap)).collect();
+            let missing: Vec<&str> = gaps.iter().filter(|gap| title.has(**gap)).map(|gap| gap_text(*gap)).collect();
             let label = if missing.is_empty() { t("library.complete").to_owned() } else { missing.join(", ") };
-            let slots = gaps_of(kind).iter().map(|gap| gap_slot(title.has(*gap), theme.colors.gap, theme.colors.warn));
+            let slots = gaps.iter().map(|gap| gap_slot(title.has(*gap), theme.colors.gap, theme.colors.warn));
             cell.child(div().id("gaps").role(Role::Group).aria_label(label).flex().gap(px(4.)).children(slots))
         }
         Field::Watched if title.is_watched() => cell.child(icon("check", px(13.)).text_color(theme.colors.ok)),

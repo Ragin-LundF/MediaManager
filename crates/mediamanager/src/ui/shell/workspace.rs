@@ -6,25 +6,31 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
 };
 use mm_domain::ids::{ItemRef, LibraryId};
 
 use super::{Page, palette, rail, title_bar};
 use crate::app::actions::{
     AddLibrary, Back, CloseWindow, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, Quit, ScanLibrary,
-    ShowDuplicates, ShowHistory, ShowMatch, ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers,
-    ToggleActivity, UpdateRatings,
+    ShowDuplicates, ShowFolders, ShowHistory, ShowLog, ShowMatch, ShowPosters, ShowRename, ShowSets, ShowShelf,
+    ShowTable, SmallerCovers, ToggleActivity, UpdateRatings,
 };
 use crate::app::add_library;
 use crate::app::arrange::Filter;
+use crate::app::backend::Backend;
 use crate::app::commands::{self, Command};
+use crate::app::folders::Place;
+use crate::app::i18n::{moment, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::{Layout, LibraryLook, Looks};
 use crate::app::route::Route;
 use crate::ui::library::LibraryView;
 use crate::ui::theme::theme;
-use crate::ui::{artwork, firstrun, movie, rename, scrape, sets, tv, versions};
+use crate::ui::widgets::controls::icon;
+use crate::ui::widgets::toast_problem;
+use crate::ui::{artwork, firstrun, log, movie, rename, scrape, sets, tv, versions};
 
 /// Points that one key press changes the covers by.
 const COVER_STEP: f32 = 16.;
@@ -81,6 +87,11 @@ impl Workspace {
         &self.route
     }
 
+    /// The folder that the library has open, also while another page is on screen.
+    pub(super) fn open_folder<'a>(&self, library: LibraryId, cx: &'a App) -> Option<&'a Place> {
+        self.libraries.get(&library)?.read(cx).open_folder()
+    }
+
     /// The library on screen, unless another page is.
     pub(super) fn library_page(&self) -> Option<&Entity<LibraryView>> {
         match &self.route {
@@ -95,6 +106,9 @@ impl Workspace {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reason) = commands::read_only(cx).filter(|_| route.is_for_changes()) {
+            return toast_problem(reason, window, cx);
+        }
         let next = route.clone();
         let go_on = move |workspace: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             workspace.show(next.clone(), window, cx);
@@ -214,7 +228,7 @@ fn library_of(route: &Route, cx: &App) -> Option<LibraryId> {
         Route::Movie(id) => ItemRef::Movie(*id),
         Route::Show(id) => ItemRef::Show(*id),
         Route::Edit(item) | Route::Artwork(item, _) => *item,
-        Route::RenameHistory | Route::Duplicates | Route::FirstRun => return None,
+        Route::RenameHistory | Route::Duplicates | Route::Log | Route::FirstRun => return None,
     };
     LibraryData::global(cx).find(item).map(|(library, _)| library)
 }
@@ -253,6 +267,7 @@ fn build_page(
         Route::Rename(library, titles) => rename::page(*library, titles.as_deref(), window, cx),
         Route::RenameHistory => rename::history_page(window, cx),
         Route::Duplicates => versions::duplicates_page(window, cx),
+        Route::Log => log::page(window, cx),
         Route::FirstRun => firstrun::page(window, cx),
     }
 }
@@ -263,6 +278,29 @@ fn library_view(
     cx: &mut App,
 ) -> Entity<LibraryView> {
     libraries.entry(id).or_insert_with(|| cx.new(|cx| LibraryView::new(id, Filter::default(), cx))).clone()
+}
+
+/// Says above all pages that this is an offline library.
+fn offline_line(cx: &App) -> Option<impl IntoElement + use<>> {
+    let written = Backend::app(cx)?.offline_since()?;
+    let theme = theme(cx);
+    Some(
+        div()
+            .id("offline-line")
+            .debug_selector(|| "offline-line".into())
+            .role(Role::Status)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .py(px(6.))
+            .px(px(20.))
+            .bg(theme.colors.surface_sunken)
+            .border_b_1()
+            .border_color(theme.colors.line)
+            .child(icon("wifi-off", px(16.)))
+            .child(tr("offline.line", &[("time", &moment(written))])),
+    )
 }
 
 impl Render for Workspace {
@@ -327,6 +365,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &ShowDuplicates, window, cx| {
                 workspace.go(Route::Duplicates, window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &ShowLog, window, cx| workspace.go(Route::Log, window, cx)))
             .on_action(cx.listener(|workspace, _: &NextLayout, _, cx| {
                 workspace.set_look(cx, |look| look.layout = look.layout.next());
             }))
@@ -339,9 +378,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &ShowTable, _, cx| {
                 workspace.set_look(cx, |look| look.layout = Layout::Table);
             }))
+            .on_action(cx.listener(|workspace, _: &ShowFolders, _, cx| {
+                workspace.set_look(cx, |look| look.layout = Layout::Folders);
+            }))
             .on_action(|_: &LargerCovers, _, cx| cx.update_global::<Looks, _>(|looks, _| looks.resize(COVER_STEP)))
             .on_action(|_: &SmallerCovers, _, cx| cx.update_global::<Looks, _>(|looks, _| looks.resize(-COVER_STEP)))
             .child(title_bar::title_bar(self, bare, window, cx))
+            .children(offline_line(cx))
             .child(
                 div()
                     .flex()

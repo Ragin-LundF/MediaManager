@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 use mm_domain::ids::{ItemRef, JobId, LibraryId, MovieId, RenameRunId};
 use mm_domain::jobs::JobKind;
+use mm_domain::library::LibraryKind;
 use mm_domain::movies::{Movie, MovieSet};
 use mm_domain::profile::RenameTemplates;
-use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRun, RenameRunState};
+use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRun, RenameRunState};
 use mm_naming::plan::{ExistingFiles, MovieToRename, ShowToRename, plan_movies, plan_shows};
 use mm_store::Store;
 use rayon::prelude::*;
@@ -49,7 +50,9 @@ impl App {
     /// alone what has a conflict or is not as the preview saw it.
     pub fn start_rename(&self, library: LibraryId, plan: RenamePlan) -> JobId {
         let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::Rename, Some(library), move |job| run::rename(&core, library, plan, job))
+        self.core
+            .jobs
+            .start(JobKind::Rename, Some(library), move |job| run::rename(&core.for_job(job), library, plan, job))
     }
 
     /// The rename history, newest first.
@@ -85,7 +88,7 @@ impl App {
     /// Takes a rename back, as far as nothing else has the old names now.
     pub fn undo_rename(&self, run: RenameRunId) -> JobId {
         let core = Arc::clone(&self.core);
-        self.core.jobs.start(JobKind::UndoRename, None, move |job| run::undo(&core, run, job))
+        self.core.jobs.start(JobKind::UndoRename, None, move |job| run::undo(&core.for_job(job), run, job))
     }
 }
 
@@ -117,6 +120,7 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
         known.iter().filter(|file| !file.missing).for_each(|file| existing.insert(file.root_id, &file.path));
         existing
     };
+    let mut plan = RenamePlan::default();
     let templates = scope.library.rename_templates(&scope.settings);
     let movies = targets.par_iter().filter_map(|target| match target {
         Target::Movie(id) => store.movie(*id).transpose(),
@@ -127,9 +131,12 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
     if !movies.is_empty() {
         let sets = store.movie_sets()?;
         let places = places(&sets);
-        let movies: Vec<_> =
-            movies.iter().map(|movie| MovieToRename { movie, set: places.get(&movie.id).copied() }).collect();
-        return Ok(plan_movies(&movies, templates, existing())?);
+        let stays_beside_others = stays_beside_others(templates, scope.library.kind);
+        let movies: Vec<_> = movies
+            .iter()
+            .map(|movie| MovieToRename { movie, set: places.get(&movie.id).copied(), stays_beside_others })
+            .collect();
+        plan = plan_movies(&movies, templates, existing())?;
     }
 
     let shows = targets.par_iter().filter_map(|target| match target {
@@ -145,9 +152,25 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
     });
     let mut shows = shows.collect::<mm_store::Result<Vec<(Series, bool)>>>()?;
     shows.retain(|(series, _)| series.show.library_id == library);
+    // Movies come first; the names they get are taken for shows.
+    let taken: Vec<_> = plan
+        .items
+        .iter()
+        .flat_map(|item| item.operations.iter().map(|operation| (item.root_id, operation)))
+        .filter_map(|(root, operation)| match operation {
+            RenameOperation::Move { to, .. } => Some((root, to.clone())),
+            _ => None,
+        })
+        .collect();
+    let existing = || {
+        let mut existing = existing();
+        for (root, path) in &taken {
+            existing.insert(*root, path);
+        }
+        existing
+    };
     // A few episodes do not take the folder of their show along.
     let without_folder = RenameTemplates { show_folder: String::new(), ..templates.clone() };
-    let mut plan = RenamePlan::default();
     // Whole shows can give the folders above them another case, so they come last.
     for (is_whole, templates) in [(false, &without_folder), (true, templates)] {
         let shows = shows.iter().filter(|(_, whole)| *whole == is_whole).map(|(series, _)| ShowToRename {
@@ -157,10 +180,17 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
         });
         let shows: Vec<_> = shows.collect();
         if !shows.is_empty() {
-            plan.items.extend(plan_shows(&shows, templates, existing())?.items);
+            let shows = plan_shows(&shows, templates, existing())?;
+            plan.items.extend(shows.items);
         }
     }
     Ok(plan)
+}
+
+/// In a mixed library, a movie whose template names one folder stays among its neighbours, as shows do. More levels build
+/// the whole path, or a second rename would nest them.
+fn stays_beside_others(templates: &RenameTemplates, library: LibraryKind) -> bool {
+    library == LibraryKind::Mixed && !["/", "parent"].iter().any(|levels| templates.movie_folder.contains(levels))
 }
 
 /// Name of the set and place in it, from 1.

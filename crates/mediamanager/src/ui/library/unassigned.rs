@@ -7,15 +7,16 @@ use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
     Window, div, px, uniform_list,
 };
+use mm_app::names_an_episode;
 use mm_domain::library::{Library, LibraryKind};
 
 use super::{LibraryView, SIDE};
-use crate::app::backend::Backend;
+use crate::app::commands;
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
-use crate::ui::widgets::toast;
+use crate::ui::widgets::toast_problem;
 
 impl LibraryView {
     pub(super) fn unassigned<'a>(&self, cx: &'a App) -> &'a [PathBuf] {
@@ -35,12 +36,26 @@ impl LibraryView {
     }
 
     pub(super) fn unassigned_list(&self, library: &Library, cx: &mut Context<Self>) -> AnyElement {
-        let is_tv = library.kind == LibraryKind::Tv;
-        let help = if is_tv { t("unassigned.help_shows") } else { t("unassigned.help_movies") };
-        let reason = if is_tv { t("unassigned.reason_shows") } else { t("unassigned.reason_movies") };
+        let help = match library.kind {
+            LibraryKind::Movies => t("unassigned.help_movies"),
+            LibraryKind::Tv => t("unassigned.help_shows"),
+            LibraryKind::Mixed => t("unassigned.help_mixed"),
+        };
+        let kind = library.kind;
+        let is_episode = move |video: &Path| {
+            let name = video.file_name().unwrap_or_default().to_string_lossy();
+            kind == LibraryKind::Tv || kind == LibraryKind::Mixed && names_an_episode(&name)
+        };
+        let reason = move |video: &Path| {
+            if is_episode(video) { t("unassigned.reason_shows") } else { t("unassigned.reason_movies") }
+        };
         let rows = cx.processor(move |view, rows: Range<usize>, _, cx| {
             let videos = view.unassigned(cx);
-            rows.filter_map(|index| Some(row(index, videos.get(index)?, reason, cx))).collect::<Vec<_>>()
+            rows.filter_map(|index| {
+                let video = videos.get(index)?;
+                Some(row(index, video, reason(video), cx))
+            })
+            .collect::<Vec<_>>()
         });
         let theme = theme(cx);
         div()
@@ -98,11 +113,11 @@ fn row(index: usize, video: &Path, reason: &'static str, cx: &App) -> AnyElement
 }
 
 fn reveal(path: &Path, window: &mut Window, cx: &mut App) {
-    if Backend::app(cx).is_none() {
-        toast(t("command.demo"), window, cx);
+    if let Some(reason) = commands::locked(cx) {
+        toast_problem(reason, window, cx);
     } else if path.exists() {
         cx.reveal_path(path);
     } else {
-        toast(t("error.not_found"), window, cx);
+        toast_problem(t("error.not_found"), window, cx);
     }
 }

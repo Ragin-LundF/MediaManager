@@ -76,6 +76,9 @@ impl App {
     /// From now on scans libraries when their folders change and when the interval of the settings has passed since
     /// `last_scans`. Follows changes of settings and libraries. To be called once.
     pub fn scan_by_itself(&self, last_scans: HashMap<LibraryId, Timestamp>, patience: Patience) {
+        if self.core.offline.is_some() {
+            return;
+        }
         let (sender, signals) = mpsc::channel();
         if self.core.events.watch().signals.set(sender.clone()).is_err() {
             return;
@@ -296,6 +299,7 @@ impl Watcher {
                 kind: library.kind,
                 root,
                 known: &known,
+                folders: &[],
                 bad_words: &self.settings.bad_words,
                 skipped_folders: &self.settings.skipped_folders,
             };

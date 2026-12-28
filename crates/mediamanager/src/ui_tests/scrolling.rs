@@ -51,7 +51,7 @@ fn scrolling_through_every_layout() {
     frame(&mut cx, window);
     println!("start to the first frame with titles: {:?}, {}", start.elapsed(), footprint());
 
-    for layout in [Layout::Posters, Layout::Shelf, Layout::Table, Layout::Posters] {
+    for layout in [Layout::Posters, Layout::Shelf, Layout::Table, Layout::Folders, Layout::Posters] {
         cx.update(|cx| Looks::change(library, cx, |look| look.layout = layout));
         scroll(&mut cx, window, 1_000_000.);
         let mut times: Vec<Duration> = (0..FRAMES)

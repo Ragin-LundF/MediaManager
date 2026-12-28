@@ -21,6 +21,14 @@ pub struct FileBefore {
 }
 
 impl Store {
+    /// Forgets all renames, with their operations.
+    pub fn clear_rename_history(&self) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM rename_runs", [])?;
+            Ok(())
+        })
+    }
+
     /// Writes down what a rename is about to do. Items with conflicts are left out, because they must not run. The
     /// journal is safely on disk when this returns.
     pub fn begin_rename(&self, plan: &RenamePlan, started: Timestamp) -> Result<RenameRunId> {

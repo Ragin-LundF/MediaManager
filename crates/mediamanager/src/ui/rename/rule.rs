@@ -63,15 +63,17 @@ impl RenamePage {
     fn rule_text(&self, cx: &gpui_kit::App) -> String {
         let templates = &self.templates;
         let library = LibraryData::global(cx).library(self.library);
-        let rules = if library.is_some_and(|library| library.kind == LibraryKind::Tv) {
-            vec![
-                ("rename.rule_show", &templates.show_folder),
-                ("rename.rule_season", &templates.season_folder),
-                ("rename.rule_episode", &templates.episode_file),
-            ]
-        } else {
-            vec![("rename.rule_folder", &templates.movie_folder), ("rename.rule_file", &templates.movie_file)]
-        };
+        let kind = library.map_or(LibraryKind::Movies, |library| library.kind);
+        let mut rules = Vec::new();
+        if kind.has_movies() {
+            rules.push(("rename.rule_folder", &templates.movie_folder));
+            rules.push(("rename.rule_file", &templates.movie_file));
+        }
+        if kind.has_shows() {
+            rules.push(("rename.rule_show", &templates.show_folder));
+            rules.push(("rename.rule_season", &templates.season_folder));
+            rules.push(("rename.rule_episode", &templates.episode_file));
+        }
         rules.into_iter().map(|(label, rule)| format!("{}: {rule}", t(label))).collect::<Vec<_>>().join("\n")
     }
 }

@@ -8,7 +8,7 @@ use crate::app::backend::{self, Backend, error_text};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::settings::row::SettingRow;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::{confirm, toast};
+use crate::ui::widgets::{confirm, toast, toast_problem};
 
 pub fn back_up_row(cx: &App) -> SettingRow {
     let button = PushButton::new("back-up", t("settings.backup_do")).hint(only_demo(cx)).on_click(|_, window, cx| {
@@ -40,7 +40,7 @@ fn back_up(window: &mut Window, cx: &mut App) {
             let written = writing.await;
             let _ = cx.update(|window, cx| match written {
                 Ok(()) => toast(t("backup.done"), window, cx),
-                Err(error) => toast(error_text(&error), window, cx),
+                Err(error) => toast_problem(error_text(&error), window, cx),
             });
         })
         .detach();
@@ -57,7 +57,7 @@ fn restore(window: &mut Window, cx: &mut App) {
             let read = reading.await;
             let _ = cx.update(|window, cx| match read {
                 Ok(facts) => ask(facts, window, cx),
-                Err(error) => toast(error_text(&error), window, cx),
+                Err(error) => toast_problem(error_text(&error), window, cx),
             });
         })
         .detach();
@@ -81,7 +81,7 @@ fn accept(window: &mut Window, cx: &mut App) {
             let accepted = accepting.await;
             let _ = cx.update(|window, cx| match accepted {
                 Ok(()) => backend::restart(cx),
-                Err(error) => toast(error_text(&error), window, cx),
+                Err(error) => toast_problem(error_text(&error), window, cx),
             });
         })
         .detach();

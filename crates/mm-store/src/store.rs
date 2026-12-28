@@ -5,7 +5,7 @@ use std::time::Duration;
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
-use crate::{Result, backup, migrations};
+use crate::{Error, Result, backup, migrations};
 
 /// Idle read connections to keep; more are opened when more threads read at once.
 const IDLE_READERS: usize = 4;
@@ -18,6 +18,7 @@ pub struct Store {
     readers: Mutex<Vec<Connection>>,
     /// Everything goes through the writer, in a transaction that never ends well.
     is_rehearsal: bool,
+    is_read_only: bool,
 }
 
 impl Store {
@@ -35,7 +36,21 @@ impl Store {
         writer.pragma_update(None, "journal_mode", "wal")?;
         // Every commit reaches the disk. Writes come in batches, so this costs little.
         writer.pragma_update(None, "synchronous", "full")?;
-        Ok(Self { path: path.to_owned(), writer: Mutex::new(writer), readers: Mutex::default(), is_rehearsal: false })
+        Ok(Self::new(path.to_owned(), writer, false))
+    }
+
+    fn new(path: PathBuf, writer: Connection, is_rehearsal: bool) -> Self {
+        Self { path, writer: Mutex::new(writer), readers: Mutex::default(), is_rehearsal, is_read_only: false }
+    }
+
+    /// From now on every change fails with [`Error::ReadOnly`]. A [`Self::copy`] can be changed.
+    #[must_use]
+    pub fn read_only(self) -> Self {
+        Self { is_read_only: true, ..self }
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        if self.is_read_only { Err(Error::ReadOnly) } else { Ok(()) }
     }
 
     /// Runs `work` on one consistent state of the database.
@@ -63,6 +78,7 @@ impl Store {
 
     /// Runs `work` in one transaction; an error rolls everything back.
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.check_writable()?;
         let mut writer = lock(&self.writer);
         if self.is_rehearsal {
             let step = writer.savepoint()?;
@@ -80,12 +96,13 @@ impl Store {
             Ok(Backup::new(connection, &mut copy)?.run_to_completion(i32::MAX, Duration::ZERO, None)?)
         })?;
         copy.pragma_update(None, "foreign_keys", true)?;
-        Ok(Self { path: PathBuf::new(), writer: Mutex::new(copy), readers: Mutex::default(), is_rehearsal: true })
+        Ok(Self::new(PathBuf::new(), copy, true))
     }
 
     /// Runs `work` on a store that looks like this one and forgets every change afterwards. Nobody can write to this
     /// one meanwhile, not even `work`; a [`Self::copy`] keeps nobody waiting.
     pub fn rehearse<T>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> T) -> Result<T> {
+        self.check_writable()?;
         if self.is_rehearsal {
             lock(&self.writer).execute_batch("BEGIN")?;
             let result = work(Arc::clone(self));
@@ -97,13 +114,13 @@ impl Store {
         connection.pragma_update(None, "foreign_keys", true)?;
         // Never committed: closing the connection rolls it back.
         connection.execute_batch("BEGIN IMMEDIATE")?;
-        let (path, writer) = (self.path.clone(), Mutex::new(connection));
-        Ok(work(Arc::new(Self { path, writer, readers: Mutex::default(), is_rehearsal: true })))
+        Ok(work(Arc::new(Self::new(self.path.clone(), connection, true))))
     }
 
     /// Like `write`, but also survives a power loss right after it returns. On macOS an ordinary sync leaves the data
     /// in the cache of the drive, and a full one takes several milliseconds.
     pub(crate) fn write_durably<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.check_writable()?;
         if self.is_rehearsal {
             return self.write(work);
         }

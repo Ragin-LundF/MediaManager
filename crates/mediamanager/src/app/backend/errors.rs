@@ -38,6 +38,10 @@ pub fn error_text(error: &Error) -> String {
         Error::UnusedArtwork => t("error.unused_artwork").to_owned(),
         Error::OtherSync => t("error.other_sync").to_owned(),
         Error::FilesChanged => t("error.files_changed").to_owned(),
+        Error::ReadOnly => t("command.read_only").to_owned(),
+        Error::NoOfflineLibrary => t("offline.none_there").to_owned(),
+        Error::DamagedOfflineLibrary => t("offline.damaged").to_owned(),
+        Error::FolderNotEmpty => t("offline.not_empty").to_owned(),
         Error::Internal => t("error.internal").to_owned(),
     }
 }
@@ -53,6 +57,7 @@ pub fn code_text(code: ErrorCode) -> &'static str {
         ErrorCode::OthersLeft => t("error.others_left"),
         ErrorCode::Unclear => t("error.unclear"),
         ErrorCode::NotTrashed => t("error.not_trashed"),
+        ErrorCode::TrashFailed => t("error.trash_failed"),
         ErrorCode::InTrash => t("error.in_trash"),
         ErrorCode::Missing => t("error.missing"),
         ErrorCode::InvalidPath => t("error.invalid_path"),

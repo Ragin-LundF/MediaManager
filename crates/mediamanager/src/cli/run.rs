@@ -12,7 +12,7 @@ use gpui_kit::block_on;
 use mm_app::{App, FileChangeKind, Files, Result, ScrapeOptions, WritePreview};
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{JobKind, JobState};
-use mm_domain::library::{Library, LibraryKind};
+use mm_domain::library::Library;
 use mm_domain::rename::{RenameOperation, RenamePlan};
 use mm_domain::rows::AttentionFlag;
 
@@ -219,16 +219,11 @@ fn show(plan: &RenamePlan, console: &mut Console) {
 
 /// All but the hidden ones.
 fn titles(app: &App, library: &Library, is_wanted: impl Fn(&[AttentionFlag]) -> bool) -> Result<Vec<ItemRef>> {
-    Ok(match library.kind {
-        LibraryKind::Movies => {
-            let rows = block_on(app.movies(Some(library.id)))?.into_iter();
-            rows.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Movie(row.id)).collect()
-        }
-        LibraryKind::Tv => {
-            let rows = block_on(app.shows(Some(library.id)))?.into_iter();
-            rows.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Show(row.id)).collect()
-        }
-    })
+    let movies = block_on(app.movies(Some(library.id)))?.into_iter();
+    let movies = movies.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Movie(row.id));
+    let shows = block_on(app.shows(Some(library.id)))?.into_iter();
+    let shows = shows.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Show(row.id));
+    Ok(movies.chain(shows).collect())
 }
 
 fn finish(app: &App, library: &Library, console: &mut Console) -> End {
@@ -238,10 +233,8 @@ fn finish(app: &App, library: &Library, console: &mut Console) -> End {
         End::Problems => "cli.done_with_problems",
         _ => "cli.failed",
     };
-    let count = match library.kind {
-        LibraryKind::Movies => block_on(app.movies(Some(library.id))).map_or(0, |rows| rows.len()),
-        LibraryKind::Tv => block_on(app.shows(Some(library.id))).map_or(0, |rows| rows.len()),
-    };
+    let movies = block_on(app.movies(Some(library.id))).map_or(0, |rows| rows.len());
+    let count = movies + block_on(app.shows(Some(library.id))).map_or(0, |rows| rows.len());
     console.problem(&tr(key, &[("name", &library.name), ("n", &number(count))]));
     end
 }

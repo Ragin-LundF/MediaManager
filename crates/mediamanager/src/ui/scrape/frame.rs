@@ -52,7 +52,7 @@ impl MatchPage {
                 )
                 .child(div().min_w_0().truncate().text_color(theme.colors.text_muted).child(text))
         }));
-        let no_title = t(if self.is_tv(cx) { "match.no_series" } else { "match.no_movie" });
+        let no_title = t(if self.is_show() { "match.no_series" } else { "match.no_movie" });
         let mut buttons = vec![
             PushButton::new("no-title", no_title)
                 .key("N")

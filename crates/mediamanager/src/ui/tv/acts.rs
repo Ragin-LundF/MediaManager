@@ -44,6 +44,8 @@ pub enum Act {
     NotWatched,
     Lock,
     Unlock,
+    /// Shows of mixed libraries only.
+    IsMovie,
     /// Movies and shows only.
     Hide,
     Show,
@@ -88,6 +90,7 @@ impl Act {
             Self::NotWatched => "bulk.not_watched",
             Self::Lock => "tv.lock",
             Self::Unlock => "tv.unlock",
+            Self::IsMovie => "kind.movie",
             Self::Hide => "bulk.hide",
             Self::Show => "bulk.show",
             Self::Remove => "movie.remove",
@@ -111,6 +114,7 @@ impl Act {
             Self::NotWatched => "eye-off",
             Self::Lock => "lock",
             Self::Unlock => "lock-open",
+            Self::IsMovie => "clapperboard",
             Self::Hide => "archive",
             Self::Show => "archive-restore",
             Self::Remove => "x",
@@ -158,6 +162,7 @@ impl Act {
             Self::NotWatched => change(BulkChange::Watched(false)),
             Self::Lock => change(BulkChange::Lock(true)),
             Self::Unlock => change(BulkChange::Lock(false)),
+            Self::IsMovie => Step::Run(Command::ChangeKind(library, items)),
             Self::Hide => Step::Run(Command::Hide(items, true)),
             Self::Show => Step::Run(Command::Hide(items, false)),
             Self::Remove => Step::Run(Command::Remove(items)),
@@ -168,7 +173,7 @@ impl Act {
     /// Why it cannot be done now, for a tooltip.
     pub fn obstacle(self, target: &Target, cx: &App) -> Option<&'static str> {
         match self.step(target)? {
-            Step::Open(_) => None,
+            Step::Open(_) => commands::read_only(cx),
             Step::PickTrailer(_) | Step::PickSubtitle(_) | Step::Order(_) | Step::Numbers => {
                 commands::no_changes(target.library, cx)
             }
@@ -184,6 +189,11 @@ impl Act {
             Some(Step::Open(route)) => target.focus.dispatch_action(&Go(route), window, cx),
             Some(Step::Order(show)) => numbers::open_order(target.library, show, window, cx),
             Some(Step::Numbers) => numbers::open_files(target.library, &target.items, window, cx),
+            Some(Step::Run(Command::ChangeKind(library, items))) => {
+                let focus = target.focus.clone();
+                let leave = move |window: &mut Window, cx: &mut App| focus.dispatch_action(&Back, window, cx);
+                commands::change_kind(library, items, leave, window, cx);
+            }
             Some(Step::Run(command)) if self.asks_first() => self.ask(command, target, window, cx),
             Some(Step::Run(command)) => commands::run(command, window, cx),
             Some(Step::PickTrailer(show)) => extras::pick_trailer(target.library, show, &target.name, window, cx),

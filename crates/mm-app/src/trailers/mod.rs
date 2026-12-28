@@ -41,6 +41,7 @@ impl App {
     pub fn start_trailer(&self, library: LibraryId, item: ItemRef, trailer: Trailer, files: Files) -> JobId {
         let core = Arc::clone(&self.core);
         self.core.jobs.start(JobKind::Trailers, Some(library), move |job| {
+            let core = core.for_job(job);
             let tool = tool(&core)?;
             let label = label_of(&core.store, item);
             job.set_progress(0, Some(1), || label.clone());
@@ -62,7 +63,7 @@ pub(crate) fn start(core: &Arc<Core>, library: LibraryId, items: Vec<ItemRef>, f
     let task = Task::Trailers(library, items.clone());
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Trailers, Some(library), move |job| {
-        let core = &*shared;
+        let core = &*shared.for_job(job);
         let tool = tool(core)?;
         let targets = targets(&core.store, &retry::only(&core.store, items, failed)?)?;
         let total = u32::try_from(targets.len()).ok();

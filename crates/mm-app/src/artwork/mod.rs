@@ -27,7 +27,7 @@ use crate::items::{Picked, Scope, label_of, problem, targets, videos};
 use crate::jobs::{Connection, JobContext, Stop};
 use crate::preview::with_files;
 use crate::retry::{self, Task};
-use crate::scrape::{Sources, find_episode, is_other_title};
+use crate::scrape::{JobSources, find_episode, is_other_title};
 use crate::series::Series;
 use crate::sets::{self, SetFolder};
 use crate::{App, AppEvent, Error, Files, Reply, Result};
@@ -193,10 +193,10 @@ pub(crate) fn start(
     let task = Task::Artwork(library, items.clone(), kinds.clone());
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Artwork, Some(library), move |job| {
-        let core = &shared;
+        let core = &shared.for_job(job);
         let scope = Scope::load(&core.store, library)?;
         let targets = targets(&core.store, &retry::only(&core.store, items, failed)?)?;
-        let (connection, sources) = (Connection::new(job), Sources::new(core, &scope));
+        let (connection, sources) = (Connection::new(job), JobSources::new(core, &scope, &targets));
         let result = in_parallel(&targets, job, |target| {
             let label = label_of(&core.store, target.item());
             let work = || match fetch::orders(core, &scope, &sources, target, kinds.as_deref(), &connection)? {
@@ -234,6 +234,7 @@ pub(crate) fn start_orders(
     let task = Task::Orders(library, Arc::clone(&orders));
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Artwork, Some(library), move |job| {
+        let shared = shared.for_job(job);
         let is_wanted = |order: &&Order| failed.as_ref().is_none_or(|failed| failed.contains(&order.item));
         let orders: Vec<&Order> = orders.iter().filter(is_wanted).collect();
         in_parallel(&orders, job, |order| {

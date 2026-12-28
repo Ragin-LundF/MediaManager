@@ -6,7 +6,7 @@ use gpui_kit::{Modifiers, TestAppContext, point, px};
 use mm_domain::ids::ItemRef;
 
 use super::harness::wait;
-use super::movie::{click, go, movie_named, wait_for};
+use super::movie::{click, go, movie_named, wait_for, wait_for_video_details};
 use super::providers::matching_library;
 use crate::app::actions::ToggleActivity;
 use crate::app::backend::has_ended;
@@ -22,6 +22,7 @@ fn a_damaged_nfo_is_replaced_after_a_question(cx: &mut TestAppContext) {
     let damaged = "<movie><title>Salt Road</title><plot>half a sen";
     fs::write(&nfo, damaged).unwrap();
     let id = movie_named(library, "Salt Road", cx);
+    wait_for_video_details(cx);
     cx.update(|window, cx| run(Command::WriteNfo(library, vec![ItemRef::Movie(id)]), window, cx));
     let nfo_job = |cx: &mut gpui_kit::App| {
         let jobs = LibraryData::global(cx).jobs();

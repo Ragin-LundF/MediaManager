@@ -6,6 +6,7 @@ use mm_domain::ids::ItemRef;
 use super::LibraryView;
 use crate::app::actions::Go;
 use crate::app::arrange::Filter;
+use crate::app::commands;
 use crate::app::route::Route;
 use crate::app::title::{Gap, Title};
 
@@ -19,10 +20,10 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(layout) = self.rows.clone().filter(|_| !self.arranged.shown.is_empty()) else { return };
+        let Some(layout) = self.rows.clone().filter(|_| self.place_count() > 0) else { return };
         // The first key press shows where the cursor is.
         if self.titles_focus.is_focused(window) || extend {
-            let last = self.arranged.shown.len() - 1;
+            let last = self.place_count() - 1;
             let moved = self.cursor.saturating_add_signed(titles).min(last);
             let moved = if rows == 0 { moved } else { layout.step(moved, rows) };
             if extend {
@@ -76,14 +77,23 @@ impl LibraryView {
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         let items: Vec<ItemRef> = self.shown_titles().map(Title::item).collect();
+        // A page with folders only lists no title.
+        if items.is_empty() {
+            return;
+        }
         self.selection.set(items);
         cx.notify();
     }
 
-    pub(super) fn open(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folders().get(self.cursor) {
+            return self.open_place(folder.place.clone(), cx);
+        }
         let Some(title) = self.title(self.cursor) else { return };
         let route = match title.item() {
-            item if title.has(Gap::Match) => Route::Match(self.library, Some([item].into())),
+            item if title.has(Gap::Match) && commands::read_only(cx).is_none() => {
+                Route::Match(self.library, Some([item].into()))
+            }
             ItemRef::Movie(id) => Route::Movie(id),
             ItemRef::Show(id) => Route::Show(id),
             _ => return,
@@ -96,7 +106,7 @@ impl LibraryView {
         let count = self.arranged.shown.len();
         let position = self.shown_titles().position(|title| title.item() == item)?;
         let next = (position + count).checked_add_signed(steps)? % count;
-        self.title(next).filter(|_| next != position).map(Title::item)
+        self.shown_titles().nth(next).filter(|_| next != position).map(Title::item)
     }
 
     /// Takes back the selection, then the filter.

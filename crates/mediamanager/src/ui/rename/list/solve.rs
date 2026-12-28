@@ -16,7 +16,7 @@ use crate::app::route::Route;
 use crate::app::title::{Title, TitleRow};
 use crate::ui::jobs::open_item;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::toast;
+use crate::ui::widgets::toast_problem;
 
 /// `id` tells the buttons of the list apart.
 pub fn solution(
@@ -83,7 +83,7 @@ impl RenamePage {
     /// Shows the first of `paths` that exists in the Finder.
     fn reveal<P: AsRef<Path>>(&self, root: RootId, paths: &[P], window: &mut Window, cx: &mut Context<Self>) {
         if Backend::app(cx).is_none() {
-            toast(t("command.demo"), window, cx);
+            toast_problem(t("command.demo"), window, cx);
             return;
         }
         let library = LibraryData::global(cx).library(self.library);
@@ -91,7 +91,7 @@ impl RenamePage {
         let paths: Vec<PathBuf> = root.map_or_default(|root| paths.iter().map(|path| root.path.join(path)).collect());
         match paths.iter().find(|path| path.exists()) {
             Some(path) => cx.reveal_path(path),
-            None => toast(t("error.not_found"), window, cx),
+            None => toast_problem(t("error.not_found"), window, cx),
         }
     }
 }

@@ -9,6 +9,7 @@ use gpui_kit::{
 use mm_app::BulkChange;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
+use mm_domain::library::LibraryKind;
 
 use super::{LibraryView, export};
 use crate::app::actions::{Back, Go};
@@ -19,7 +20,7 @@ use crate::app::title::{Gap, Title};
 use crate::ui::shell::WIDE;
 use crate::ui::versions;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::{counter, toast};
+use crate::ui::widgets::{counter, toast, toast_problem};
 
 /// What the counter and the menu of a title offer for all selected titles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,9 @@ pub enum Bulk {
     Match,
     /// Several movies into one.
     Merge,
+    /// Movies of a mixed library are series, or the other way round.
+    AreSeries,
+    AreMovies,
     Export,
     Hide,
     /// Hidden ones again.
@@ -75,8 +79,8 @@ impl Bulk {
     /// Left of the primary action, which is to match.
     const BUTTONS: [Self; 4] = [Self::Edit, Self::Nfo, Self::Rename, Self::Artwork];
 
-    pub(super) fn menu(of_hidden: bool, can_merge: bool) -> impl Iterator<Item = Self> {
-        Self::MENU.into_iter().chain(can_merge.then_some(Self::Merge)).chain([if of_hidden {
+    pub(super) fn menu(of_hidden: bool, can_merge: bool, kind: Option<Self>) -> impl Iterator<Item = Self> {
+        Self::MENU.into_iter().chain(can_merge.then_some(Self::Merge)).chain(kind).chain([if of_hidden {
             Self::Show
         } else {
             Self::Hide
@@ -96,6 +100,8 @@ impl Bulk {
             Self::NotWatched => t("bulk.not_watched"),
             Self::Match => t("library.match"),
             Self::Merge => t("bulk.merge"),
+            Self::AreSeries => t("kind.series"),
+            Self::AreMovies => t("kind.movie"),
             Self::Export => t("bulk.export"),
             Self::Hide => t("bulk.hide"),
             Self::Show => t("bulk.show"),
@@ -114,7 +120,7 @@ impl Bulk {
             Self::Watched => "eye",
             Self::NotWatched => "eye-off",
             Self::Match => "sleeve",
-            Self::Merge => "clapperboard",
+            Self::Merge | Self::AreSeries | Self::AreMovies => "clapperboard",
             Self::Export => "file-output",
             Self::Hide => "archive",
             Self::Show => "archive-restore",
@@ -128,8 +134,8 @@ impl LibraryView {
         if !self.selection.is_empty() {
             return Some(div().child(self.selection_bar(window, cx)));
         }
-        let gap = self.filter.gap.filter(|_| !self.arranged.shown.is_empty())?;
-        let count = number(self.arranged.shown.len());
+        let gap = self.filter.gap.filter(|_| !self.arranged.fitting().is_empty())?;
+        let count = number(self.arranged.fitting().len());
         let (sentence, button) = fix_keys(gap);
         let hint = self.obstacle(&self.fix(gap), cx);
         Some(div().child(counter(
@@ -168,13 +174,19 @@ impl LibraryView {
     }
 
     pub(super) fn selected_titles(&self) -> impl Iterator<Item = &Title> {
-        self.shown_titles().filter(|title| self.selection.contains(title.item()))
+        self.fitting_titles().filter(|title| self.selection.contains(title.item()))
     }
 
     /// More at once is hardly meant, and nobody could compare them.
     pub(super) fn can_merge(&self) -> bool {
         (2..=8).contains(&self.selection.len())
             && self.selected_titles().all(|title| matches!(title.item(), ItemRef::Movie(_)))
+    }
+
+    pub(super) fn other_kind(&self, cx: &gpui_kit::App) -> Option<Bulk> {
+        let items: Vec<ItemRef> = self.selected_titles().map(Title::item).collect();
+        let kind = commands::other_kind(self.library, &items, cx)?;
+        Some(if kind == LibraryKind::Movies { Bulk::AreMovies } else { Bulk::AreSeries })
     }
 
     pub(super) fn primary(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,7 +201,7 @@ impl LibraryView {
     fn act(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selection.is_empty() {
             self.run_bulk(Bulk::Match, window, cx);
-        } else if let Some(gap) = self.filter.gap.filter(|_| !self.arranged.shown.is_empty()) {
+        } else if let Some(gap) = self.filter.gap.filter(|_| !self.arranged.fitting().is_empty()) {
             self.take(self.fix(gap), window, cx);
         }
     }
@@ -206,12 +218,13 @@ impl LibraryView {
     pub fn offers(&self, cx: &gpui_kit::App) -> Option<(usize, Vec<Bulk>)> {
         let is_offered = !self.selection.is_empty() && !self.lists_unassigned(cx);
         let of_hidden = self.selected_titles().all(Title::is_hidden);
-        is_offered.then(|| (self.selection.len(), Bulk::menu(of_hidden, self.can_merge()).collect()))
+        is_offered
+            .then(|| (self.selection.len(), Bulk::menu(of_hidden, self.can_merge(), self.other_kind(cx)).collect()))
     }
 
     pub(super) fn run_from_palette(&self, bulk: Bulk, window: &mut Window, cx: &mut Context<Self>) {
         match self.bulk_obstacle(bulk, cx) {
-            Some(reason) => toast(reason, window, cx),
+            Some(reason) => toast_problem(reason, window, cx),
             None => self.run_bulk(bulk, window, cx),
         }
     }
@@ -233,6 +246,7 @@ impl LibraryView {
             Bulk::NotWatched => Step::Run(Command::Change(self.library, items, vec![BulkChange::Watched(false)])),
             Bulk::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items)))),
             Bulk::Merge => Step::Merge(items),
+            Bulk::AreSeries | Bulk::AreMovies => Step::Run(Command::ChangeKind(self.library, items)),
             Bulk::Export => Step::Export,
             Bulk::Hide => Step::Run(Command::Hide(items, true)),
             Bulk::Show => Step::Run(Command::Hide(items, false)),
@@ -241,7 +255,7 @@ impl LibraryView {
 
     /// The way to close `gap` for all titles shown.
     fn fix(&self, gap: Gap) -> Step {
-        let items = || self.shown_titles().map(Title::item).collect::<Vec<_>>();
+        let items = || self.fitting_titles().map(Title::item).collect::<Vec<_>>();
         match gap {
             Gap::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items())))),
             Gap::Name => Step::Open(Route::Rename(self.library, Some(Arc::from(items())))),
@@ -254,7 +268,8 @@ impl LibraryView {
 
     fn obstacle(&self, step: &Step, cx: &gpui_kit::App) -> Option<&'static str> {
         match step {
-            Step::Open(_) | Step::CopyList | Step::Export => None,
+            Step::Open(_) => commands::read_only(cx),
+            Step::CopyList | Step::Export => None,
             Step::Run(command) => commands::obstacle(command, self.library, cx),
             Step::Merge(_) => commands::no_changes(self.library, cx),
         }
@@ -273,7 +288,7 @@ impl LibraryView {
             Step::Merge(items) => versions::merge_items(self.library, &items, window, cx),
             Step::Export => export::open(&cx.entity(), window, cx),
             Step::CopyList => {
-                let lines: Vec<String> = self.shown_titles().map(missing_line).collect();
+                let lines: Vec<String> = self.fitting_titles().map(missing_line).collect();
                 cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
                 toast(t("fix.copied"), window, cx);
             }

@@ -172,7 +172,7 @@ impl Options {
 
 impl Render for Options {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_tv = self.page.read(cx).is_tv(cx);
+        let has_movies = self.page.read(cx).has_movies();
         let artwork = Self::row(
             "match.get_artwork",
             "match.get_artwork_text",
@@ -189,7 +189,7 @@ impl Render for Options {
         );
         let groups: Vec<_> = GROUPS
             .iter()
-            .filter(|group| !is_tv || group.name != "match.get_set")
+            .filter(|group| has_movies || group.name != "match.get_set")
             .map(|group| {
                 let on = !group.fields.iter().all(|field| self.chosen.skipped.contains(field));
                 let set = |options: &mut Self, on: bool| {

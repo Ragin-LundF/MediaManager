@@ -21,7 +21,7 @@ mod stacks;
 mod subtitles;
 
 pub use artwork::artwork_season;
-pub use episodes::{parse_episode, season_folder};
+pub use episodes::{names_an_episode, parse_episode, season_folder};
 pub use movies::parse_movie;
 pub use roles::classify;
 pub use stacks::{Stack, find_stacks};

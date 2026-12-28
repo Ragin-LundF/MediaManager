@@ -12,7 +12,7 @@ use crate::ui::widgets::media::resolution_text;
 const STYLE: &str = include_str!("list.css");
 
 pub fn page(heading: &str, titles: &[ListedTitle]) -> String {
-    let is_shows = titles.iter().any(|title| title.kind == "show");
+    let shows = titles.iter().filter(|title| title.kind == "show").count();
     let language = if i18n::is_german() { "de" } else { "en" };
     let heading = escape(heading);
     let count = match titles.len() {
@@ -20,11 +20,12 @@ pub fn page(heading: &str, titles: &[ListedTitle]) -> String {
         count => tr("export.count", &[("n", &number(count))]),
     };
     let day = i18n::date(Timestamp(OffsetDateTime::now_utc().unix_timestamp()));
-    let columns = if is_shows {
-        [t("sort.title"), t("sort.year"), t("facet.genre"), t("library.episodes"), t("sort.rating")]
-    } else {
-        [t("sort.title"), t("sort.year"), t("facet.genre"), t("sort.runtime"), t("sort.rating")]
+    let length = match shows {
+        0 => t("sort.runtime").to_owned(),
+        shows if shows == titles.len() => t("library.episodes").to_owned(),
+        _ => format!("{} / {}", t("sort.runtime"), t("library.episodes")),
     };
+    let columns = [t("sort.title"), t("sort.year"), t("facet.genre"), &length, t("sort.rating")];
     let columns = columns.map(|name| format!("<th scope=\"col\">{}</th>", escape(name))).concat();
     let rows: String = titles.iter().map(row).collect();
     format!(

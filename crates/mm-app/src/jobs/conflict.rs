@@ -35,7 +35,8 @@ fn needs_all_files(kind: JobKind) -> bool {
 }
 
 /// `ffprobe` only reads, and looks again when a file has moved. A sync changes only the database.
-/// Trailers load for hours; they need the files only while one is placed, see `JobContext::place`.
+/// Trailers load for hours; they need the files only while one is placed, see `JobContext::place`. The offline library is
+/// made from a copy of the database, and an image that is gone by then can wait.
 pub fn uses_files(kind: JobKind) -> bool {
-    !matches!(kind, JobKind::Probe | JobKind::Sync | JobKind::ServerRefresh | JobKind::Trailers)
+    !matches!(kind, JobKind::Probe | JobKind::Sync | JobKind::ServerRefresh | JobKind::Trailers | JobKind::Offline)
 }

@@ -29,7 +29,7 @@ fn scan(kind: LibraryKind, files: &[String]) -> RootScan {
         fs::write(path, "").unwrap();
     }
     let root = LibraryRoot { id: RootId(1), path: temp.path().to_owned() };
-    let request = ScanRequest { kind, root: &root, known: &[], bad_words: &[], skipped_folders: &[] };
+    let request = ScanRequest { kind, root: &root, known: &[], folders: &[], bad_words: &[], skipped_folders: &[] };
     scan_root(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }
 
@@ -86,10 +86,11 @@ fn plan(kind: LibraryKind, files: &[String], templates: &RenameTemplates) -> Ren
     match kind {
         LibraryKind::Movies => {
             let movies: Vec<Movie> = scan.movies.iter().enumerate().map(|(id, group)| movie_of(id, group)).collect();
-            let movies: Vec<_> = movies.iter().map(|movie| MovieToRename { movie, set: None }).collect();
+            let movies: Vec<_> =
+                movies.iter().map(|movie| MovieToRename { movie, set: None, stays_beside_others: false }).collect();
             plan_movies(&movies, templates, ExistingFiles::default()).unwrap()
         }
-        LibraryKind::Tv => {
+        LibraryKind::Tv | LibraryKind::Mixed => {
             let shows: Vec<_> = scan.shows.iter().map(show_of).collect();
             let shows: Vec<_> =
                 shows.iter().map(|(show, seasons, episodes)| ShowToRename { show, seasons, episodes }).collect();
@@ -239,8 +240,12 @@ fn a_loose_disc_among_other_movies_is_a_conflict() {
 fn a_file_outside_the_folders_of_its_movie_stays_and_is_listed() {
     let mut heat = movie(1, "Heat", 1995, "heat", &["heat.mkv"]);
     heat.files.push(common::file("elsewhere", "heat.srt", LibraryKind::Movies));
-    let plan =
-        plan_movies(&[MovieToRename { movie: &heat, set: None }], &RenameTemplates::default(), existing(&[])).unwrap();
+    let plan = plan_movies(
+        &[MovieToRename { movie: &heat, set: None, stays_beside_others: false }],
+        &RenameTemplates::default(),
+        existing(&[]),
+    )
+    .unwrap();
     assert_eq!(conflicts(&plan), []);
     assert_eq!(plan.items[0].stays, [std::path::Path::new("elsewhere/heat.srt")]);
 }

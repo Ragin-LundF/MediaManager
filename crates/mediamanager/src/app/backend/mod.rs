@@ -11,6 +11,7 @@ mod export;
 mod folder;
 mod loading;
 mod matching;
+mod offline;
 pub mod online;
 mod quitting;
 pub mod rename;
@@ -38,8 +39,9 @@ pub use errors::{code_text, error_text};
 pub use export::export;
 pub use folder::{Refused, config_folder, confirm_folder, data_folder};
 use loading::Libraries;
-pub use loading::{has_ended, reload_libraries, show_jobs};
+pub use loading::{has_ended, has_news, reload_libraries, show_jobs};
 pub use matching::{Decision, FileFacts, Stored, decide, file_facts, preview_match, preview_undo, search, suggestions};
+pub use offline::{accept_offline_folder, open_offline, start_offline, stop_updates};
 use online::Source;
 pub use quitting::{quit, restart, start_again};
 pub use tv::{

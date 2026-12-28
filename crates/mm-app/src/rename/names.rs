@@ -6,7 +6,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::library::LibraryKind;
 
 use super::plan;
 use crate::Result;
@@ -106,17 +105,13 @@ fn find(core: &Core) -> Result<HashSet<(LibraryId, ItemRef)>> {
     let mut wrong = HashSet::new();
     for library in store.libraries()? {
         let scope = Scope::load(store, library.id)?;
-        let targets: Vec<Target> = match library.kind {
-            LibraryKind::Movies => {
-                let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden);
-                movies.map(|movie| Target::Movie(movie.id)).collect()
-            }
-            LibraryKind::Tv => {
-                let whole = || Picked { show: true, ..Picked::default() };
-                let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden);
-                shows.map(|show| Target::Show(show.id, whole())).collect()
-            }
-        };
+        let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden);
+        let whole = || Picked { show: true, ..Picked::default() };
+        let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden);
+        let targets: Vec<Target> = movies
+            .map(|movie| Target::Movie(movie.id))
+            .chain(shows.map(|show| Target::Show(show.id, whole())))
+            .collect();
         for item in plan(store, &scope, &targets)?.items {
             for owner in std::iter::once(item.item).chain(item.also) {
                 wrong.insert((library.id, owner));

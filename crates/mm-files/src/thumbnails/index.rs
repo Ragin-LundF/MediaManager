@@ -36,7 +36,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    fn extension(self) -> &'static str {
+    pub fn extension(self) -> &'static str {
         match self {
             Self::Jpeg => "jpg",
             Self::Png => "png",

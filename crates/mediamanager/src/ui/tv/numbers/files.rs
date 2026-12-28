@@ -25,7 +25,7 @@ use crate::app::i18n::t;
 use crate::ui::confirm::{Question, ask};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, input};
-use crate::ui::widgets::{choices, toast};
+use crate::ui::widgets::{choices, toast_problem};
 
 const FILES_HEIGHT: f32 = 380.;
 
@@ -94,7 +94,7 @@ fn start(
     cx: &mut App,
 ) {
     if files.is_empty() {
-        return toast(t("movie.no_video"), window, cx);
+        return toast_problem(t("movie.no_video"), window, cx);
     }
     let files: Vec<File> = files
         .into_iter()
@@ -198,7 +198,7 @@ impl Renumber {
     fn count_on(&self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.files.first().and_then(|file| read_range(&file.numbers.read(cx).value()).ok());
         let Some(mut last) = first.and_then(|numbers| numbers.last().copied()) else {
-            return toast(t("numbers.bad"), window, cx);
+            return toast_problem(t("numbers.bad"), window, cx);
         };
         for file in &self.files[1..] {
             let count = u32::try_from(file.count).unwrap_or(1);

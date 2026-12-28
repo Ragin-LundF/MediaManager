@@ -22,7 +22,7 @@ use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::media::{open_file, versions};
-use crate::ui::widgets::{crumb_with, empty, toast};
+use crate::ui::widgets::{crumb_with, empty, toast_problem};
 
 /// Around the case, in windows with room and in narrow ones.
 const PADDING: [f32; 2] = [32., 20.];
@@ -133,7 +133,7 @@ impl MoviePage {
     fn play(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.videos().first() {
             Some(file) => open_file(file, true, window, cx),
-            None => toast(t("movie.no_video"), window, cx),
+            None => toast_problem(t("movie.no_video"), window, cx),
         }
     }
 

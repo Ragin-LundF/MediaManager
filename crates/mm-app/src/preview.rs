@@ -68,8 +68,17 @@ pub enum FileChangeKind {
     /// A file or folder gets another place; here is the old one.
     Moved(PathBuf),
     Trashed,
+    /// Gone for good, on a drive without a trash. No preview knows that before.
+    Deleted,
     /// It would be replaced, but cannot be read as a whole. So it stays as it is.
     Left,
+}
+
+impl FileChangeKind {
+    /// To be asked before the file is written.
+    pub(crate) fn of_write(target: &Path) -> Self {
+        if target.symlink_metadata().is_ok() { Self::Replaced } else { Self::New }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds target/release/MediaManager.app: release binary, Info.plist, icon, licences. Signed ad hoc and not notarized, so
-# Gatekeeper asks on the first launch (right-click > Open), and macOS asks for folder permissions after every build.
+# Builds target/release/MediaManager.app: release binary, Info.plist, icon, licences. Not notarized, so Gatekeeper asks on
+# the first launch (right-click > Open). Signed with the certificate of scripts/make-signing-cert.sh, so macOS keeps the
+# permissions across builds. Without it signed ad hoc, and macOS asks for them after every build.
 # Needs cargo-about: cargo install --locked cargo-about
 set -euo pipefail
 
@@ -53,5 +54,11 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 
 plutil -lint "$app/Contents/Info.plist" >/dev/null
-codesign --force --sign - "$app"
+identity="MediaManager Local Signing"
+ids="$(security find-identity -v -p codesigning)"
+if ! grep -qF "\"$identity\"" <<<"$ids"; then
+  echo "warning: no certificate \"$identity\" (run scripts/make-signing-cert.sh), signing ad hoc" >&2
+  identity=-
+fi
+codesign --force --sign "$identity" "$app"
 echo "Built $app ($version)"

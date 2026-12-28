@@ -33,12 +33,16 @@ impl LibraryView {
     ) -> AnyElement {
         let width = px(rows.cover_width);
         let positions = rows.ranges[row].clone();
+        let folders = self.folders().len();
+        let is_first = positions.start == folders;
         let mut covers = div().flex().gap(px(20.)).px(side());
         let mut captions = div().flex().gap(px(20.)).px(side());
         for position in positions {
             let Some(title) = self.title(position) else { continue };
             let standing = self.standing(position, title);
-            let caption = caption(title, cx).w(width);
+            let home = self.arranged.level.as_ref().and_then(|level| level.homes.get(position - folders));
+            let caption =
+                div().flex_none().w(width).child(caption(title, cx)).children(home.map(|home| home_line(home, cx)));
             let cover = cover(cover_id(position), title, color, width, standing, window, cx).on_click(cx.listener(
                 move |view, event: &ClickEvent, window, cx| view.click(position, event.modifiers(), window, cx),
             ));
@@ -53,7 +57,7 @@ impl LibraryView {
         }
         div()
             .w_full()
-            .when(row == 0, |line| line.pt(px(WALL_TOP)))
+            .when(is_first, |line| line.pt(px(WALL_TOP)))
             .child(covers)
             .child(board(cx))
             .child(captions)
@@ -122,6 +126,19 @@ impl LibraryView {
 
 fn cover_id(position: usize) -> ElementId {
     ("title", position).into()
+}
+
+/// Where a hit of a search lies. The end says more than the start.
+fn home_line(home: &str, cx: &gpui_kit::App) -> gpui_kit::Div {
+    let theme = theme(cx);
+    div()
+        .px(px(1.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .text_size(theme.text.small)
+        .text_color(theme.colors.text_muted)
+        .child(home.to_owned())
 }
 
 fn caption(title: &Title, cx: &gpui_kit::App) -> gpui_kit::Div {

@@ -77,6 +77,16 @@ pub enum Error {
     /// Not a backup of this app, or a damaged one.
     #[error("the file is no backup of this app, or it is damaged")]
     UnusableBackup,
+    /// This is an offline library.
+    #[error("this library can only be read")]
+    ReadOnly,
+    #[error("there is no offline library in the folder")]
+    NoOfflineLibrary,
+    #[error("the offline library is damaged")]
+    DamagedOfflineLibrary,
+    /// An offline library gets a folder of its own.
+    #[error("the folder is not empty")]
+    FolderNotEmpty,
     /// A bug, or the app is closing.
     #[error("internal error")]
     Internal,
@@ -93,6 +103,7 @@ impl From<mm_store::Error> for Error {
             E::Copy(cause) => Self::DataFolder(cause),
             E::UnusableBackup => Self::UnusableBackup,
             E::InUse => Self::InUse,
+            E::ReadOnly => Self::ReadOnly,
             E::Sqlite(_) => Self::Database(error),
         }
     }
@@ -115,7 +126,8 @@ impl From<ImageError> for Error {
 pub(crate) fn io_code(error: &std::io::Error) -> ErrorCode {
     match error.kind() {
         std::io::ErrorKind::NotFound => ErrorCode::NotFound,
-        std::io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => ErrorCode::PermissionDenied,
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => ErrorCode::DiskFull,
         std::io::ErrorKind::NotADirectory => ErrorCode::InvalidPath,
         _ => ErrorCode::Internal,
     }

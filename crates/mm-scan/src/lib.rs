@@ -5,6 +5,7 @@
 
 mod bases;
 mod folders;
+mod mixed;
 mod movies;
 mod names;
 mod result;
@@ -18,11 +19,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io};
 
-use mm_domain::files::KnownFile;
+use mm_domain::files::{KnownFile, KnownFolder};
 use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::library::{LibraryKind, LibraryRoot};
 
 pub use bases::Bases;
+pub use mixed::show_folder_of;
 pub use names::{before_marker, is_ignore_marker, is_ignored, is_ignored_folder, is_useful, stem};
 pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
 pub use touched::{has_changes, is_noise};
@@ -40,6 +42,8 @@ pub struct ScanRequest<'a> {
     pub root: &'a LibraryRoot,
     /// What the library remembers; files of other roots are ignored.
     pub known: &'a [KnownFile],
+    /// Only a mixed library asks for them; those of all its roots.
+    pub folders: &'a [KnownFolder],
     /// Words of the settings that are never part of a title.
     pub bad_words: &'a [String],
     /// Names of folders that are not scanned, in any case. Files the library has in them count as vanished.
@@ -96,6 +100,7 @@ pub fn scan_root(
     let mut scan = match request.kind {
         LibraryKind::Movies => movies::group(&tree, &vanished, request.bad_words),
         LibraryKind::Tv => shows::group(&tree, &vanished, request.bad_words),
+        LibraryKind::Mixed => mixed::group(tree, &vanished, request),
     };
     scan.missing = vanished.ids;
     scan.errors = problems

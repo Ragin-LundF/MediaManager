@@ -50,6 +50,9 @@ pub trait RenameObserver {
     /// The journal cannot be written. A rename takes the item back then.
     fn after(&mut self, operation: RenameOperationId, is_done: bool) -> Result<(), JournalError>;
 
+    /// Something moved on the disk while an item is taken back. Not every operation that is back needs that.
+    fn moved_back(&mut self, _from: &Path, _to: &Path) {}
+
     /// Moves an unwanted file to the Trash, if it still is the one of the plan, and keeps the journal: the mark comes
     /// first, because the journal must never say less than what happened.
     ///

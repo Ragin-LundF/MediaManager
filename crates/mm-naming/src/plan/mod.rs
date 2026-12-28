@@ -37,6 +37,8 @@ pub struct MovieToRename<'a> {
     pub movie: &'a Movie,
     /// Name of its set and place in it, counted from 1.
     pub set: Option<(&'a str, Option<u32>)>,
+    /// The folder template names one folder, which goes where the movie is now instead of into the root.
+    pub stays_beside_others: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

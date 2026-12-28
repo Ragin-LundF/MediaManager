@@ -15,7 +15,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 
 use crate::items::{Scope, videos};
-use crate::{App, Reply, Result};
+use crate::{App, FileChangeKind, Reply, Result};
 
 /// One movie or show of a list. The names are those of the fields in an exported file, so they must stay.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
@@ -92,9 +92,12 @@ impl App {
     /// Writes a list to the place the user chose, in one step. A file that is there already is replaced: the save dialog
     /// of the system has asked. No [`crate::Files`] here, as this is no file of a title.
     pub fn write_list(&self, target: PathBuf, content: Vec<u8>) -> Reply<()> {
-        self.run(move |_| {
+        self.run(move |core| {
             let (folder, name) = target.parent().zip(target.file_name()).ok_or(FileError::NotFound)?;
-            Ok(LibraryRoot::open(folder)?.write(Path::new(name), &content, Existing::Replace)?)
+            let kind = FileChangeKind::of_write(&target);
+            LibraryRoot::open(folder)?.write(Path::new(name), &content, Existing::Replace)?;
+            core.note_file(folder, Path::new(name), kind);
+            Ok(())
         })
     }
 }

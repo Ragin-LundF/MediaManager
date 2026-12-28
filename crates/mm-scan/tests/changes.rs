@@ -152,6 +152,7 @@ fn progress_counts_and_cancel_stops() {
         kind: LibraryKind::Movies,
         root: &library.root,
         known: &[],
+        folders: &[],
         bad_words: &[],
         skipped_folders: &[],
     };
@@ -174,6 +175,7 @@ fn skipped_folders_are_not_read() {
         kind: LibraryKind::Movies,
         root: &library.root,
         known: &[],
+        folders: &[],
         bad_words: &[],
         skipped_folders: &["backup".to_owned()],
     };
@@ -191,6 +193,7 @@ fn single_paths_tell_whether_a_scan_is_worth_it() {
             kind: LibraryKind::Movies,
             root: &library.root,
             known: &known,
+            folders: &[],
             bad_words: &[],
             skipped_folders: &skipped,
         };
@@ -229,6 +232,7 @@ fn files_a_scan_has_no_use_for_are_no_change() {
             kind: LibraryKind::Movies,
             root: &library.root,
             known: &known,
+            folders: &[],
             bad_words: &[],
             skipped_folders: &[],
         };
@@ -261,6 +265,7 @@ fn unassigned_videos_count_when_they_are_gone() {
             kind: LibraryKind::Tv,
             root: &library.root,
             known: &[],
+            folders: &[],
             bad_words: &[],
             skipped_folders: &[],
         };
@@ -295,6 +300,7 @@ fn many_deleted_files_are_compared_quickly() {
         kind: LibraryKind::Movies,
         root: &library.root,
         known: &known,
+        folders: &[],
         bad_words: &[],
         skipped_folders: &[],
     };

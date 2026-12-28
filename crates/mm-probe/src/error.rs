@@ -36,7 +36,8 @@ impl ProbeError {
                 _ => ErrorCode::InvalidData,
             },
             Self::NoDiscTitle | Self::Failed(_) | Self::TooLarge | Self::InvalidOutput => ErrorCode::InvalidData,
-            Self::Timeout | Self::Cancelled => ErrorCode::Internal,
+            Self::Timeout => ErrorCode::TimedOut,
+            Self::Cancelled => ErrorCode::Internal,
         }
     }
 }

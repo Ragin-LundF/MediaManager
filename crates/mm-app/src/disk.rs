@@ -1,6 +1,7 @@
 //! Changes to files in media folders: done at once, left out, or only noted for a preview. The code that makes them is
 //! the same in all three cases.
 
+use std::fs::File;
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mm_domain::ids::Timestamp;
 use mm_domain::jobs::ErrorCode;
-use mm_files::{FileError, LibraryRoot};
+use mm_files::{Existing, FileError, LibraryRoot};
 
 use crate::app::{Core, now};
 use crate::error::io_code;
@@ -179,12 +180,23 @@ impl Core {
 
     /// Gives the size and the time of the file.
     pub fn write_file(&self, root: &LibraryRoot, path: &Path, content: &[u8]) -> Result<(u64, Timestamp), FileError> {
-        self.write_with(root, path, content, |services| services.write(root, path, content))
+        self.write_with(root, path, content, |services| match services.write(root, path, content) {
+            Err(FileError::NoTrash(_)) if self.may_delete() => {
+                root.write(path, content, Existing::Replace).inspect(|()| self.note_deleted(root, path))
+            }
+            result => result,
+        })
     }
 
     /// Like [`Self::write_file`], with a copy of `source`, which only has to exist when it is not a rehearsal.
     pub fn place_file(&self, root: &LibraryRoot, path: &Path, source: &Path) -> Result<(u64, Timestamp), FileError> {
-        self.write_with(root, path, &[], |services| services.place(root, path, source))
+        self.write_with(root, path, &[], |services| match services.place(root, path, source) {
+            Err(FileError::NoTrash(_)) if self.may_delete() => {
+                let mut source = File::open(source)?;
+                root.write_from(path, &mut source, Existing::Replace).inspect(|()| self.note_deleted(root, path))
+            }
+            result => result,
+        })
     }
 
     /// `content` is what a rehearsal notes.
@@ -197,8 +209,18 @@ impl Core {
     ) -> Result<(u64, Timestamp), FileError> {
         match &self.disk {
             Disk::Write => {
-                write(&*self.services)?;
+                let kind = if self.has_file(root, path) { FileChangeKind::Replaced } else { FileChangeKind::New };
+                if let Err(error) = write(&*self.services) {
+                    // The old file went first. On a drive that is gone, nobody knows.
+                    let is_away = || self.check_folder(root, path.parent().unwrap_or(Path::new(""))).is_err();
+                    if kind == FileChangeKind::Replaced && !self.has_file(root, path) && !is_away() {
+                        self.file_changed(root.path(), path);
+                        self.note_file(root.path(), path, FileChangeKind::Trashed);
+                    }
+                    return Err(error);
+                }
                 self.file_changed(root.path(), path);
+                self.note_file(root.path(), path, kind);
                 let metadata = root.resolve(path)?.metadata()?;
                 Ok((metadata.len(), mm_scan::modified_of(&metadata)))
             }
@@ -210,12 +232,28 @@ impl Core {
         }
     }
 
+    /// The old file, where another one took its place.
+    fn note_deleted(&self, root: &LibraryRoot, path: &Path) {
+        self.note_file(root.path(), path, FileChangeKind::Deleted);
+    }
+
+    /// Whether the user agreed to lose files where there is no trash.
+    fn may_delete(&self) -> bool {
+        self.settings().is_ok_and(|settings| settings.delete_without_trash)
+    }
+
     pub fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
         match &self.disk {
             Disk::Write => {
-                let result = self.services.move_to_trash(root, path);
+                let (result, kind) = match self.services.move_to_trash(root, path) {
+                    Err(FileError::NoTrash(_)) if self.may_delete() => (root.delete(path), FileChangeKind::Deleted),
+                    result => (result, FileChangeKind::Trashed),
+                };
                 if matches!(result, Ok(()) | Err(FileError::NotFound)) {
                     self.file_changed(root.path(), path);
+                }
+                if result.is_ok() {
+                    self.note_file(root.path(), path, kind);
                 }
                 result
             }
@@ -244,6 +282,7 @@ impl Core {
                 root.rename(from, to)?;
                 self.file_changed(root.path(), from);
                 self.file_changed(root.path(), to);
+                self.note_file(root.path(), to, FileChangeKind::Moved(from.to_owned()));
                 Ok(())
             }
             Disk::Keep => Err(kept(from)),

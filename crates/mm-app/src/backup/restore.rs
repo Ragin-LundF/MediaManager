@@ -8,6 +8,7 @@ use time::macros::format_description;
 
 use super::{ACCEPTED, CHECKED, DATABASE, LOOKS_FILE, REFUSED, Restored, looks_of, remove};
 use crate::consent::Consents;
+use crate::offline::forget_id;
 use crate::{Error, Result};
 
 const BEFORE_RESTORE: &str = "before-restore-";
@@ -45,6 +46,8 @@ fn exchange(data: &Path, accepted: &Path) -> Result<()> {
     let (new, database) = (accepted.join(DATABASE), data.join(DATABASE));
     // Without it, the last start ended between the two files.
     if new.exists() {
+        // The numbers of files begin anew, so the images of the offline library are not theirs any more.
+        forget_id(data).map_err(Error::DataFolder)?;
         let is_kept = database.exists()
             && keep_present(data, &database)
                 .inspect_err(|error| tracing::error!(%error, "the present database is damaged and put aside as it is"))

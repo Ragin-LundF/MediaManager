@@ -82,6 +82,7 @@ fn shown_is_done(fixture: &Fixture, library: LibraryId, folder: &str, act: impl 
                 expected = moved.collect();
             }
             FileChangeKind::Left => {}
+            FileChangeKind::Deleted => panic!("no preview knows that: {change:?}"),
         }
     }
     assert_eq!(now, expected, "nothing else happened");

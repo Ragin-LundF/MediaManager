@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, div, px, relative,
 };
@@ -23,6 +23,7 @@ use super::row::{Found, explanation};
 use super::rules::{ArtworkPane, RenamingPane, Scope, ServersPane};
 use super::sources::SourcesPane;
 use super::{Goal, Show};
+use crate::app::commands::read_only;
 use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
@@ -80,7 +81,7 @@ impl SettingsView {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    if let Some(first) = search_hits(&input.read(cx).value()).first() {
+                    if let Some(first) = search_hits(&input.read(cx).value(), cx).first() {
                         view.go_to(*first, window, cx);
                     }
                 }
@@ -88,8 +89,9 @@ impl SettingsView {
             }),
         ];
         let saved_libraries = cx.global::<LibraryEdits>().saved;
+        let first = Group::all(cx)[0];
         let mut view = Self {
-            group: Group::Libraries,
+            group: first,
             search,
             panes: HashMap::new(),
             libraries: None,
@@ -102,12 +104,15 @@ impl SettingsView {
             saved_libraries,
             _subscriptions: subscriptions,
         };
-        view.open_group(Group::Libraries, window, cx);
+        view.open_group(first, window, cx);
         view.focus.focus(window, cx);
         view
     }
 
     pub fn open_group(&mut self, group: Group, window: &mut Window, cx: &mut Context<Self>) {
+        if !Group::all(cx).contains(&group) {
+            return;
+        }
         if !self.panes.contains_key(&group) {
             let pane = self.build_pane(group, window, cx);
             self.panes.insert(group, pane);
@@ -186,6 +191,10 @@ impl SettingsView {
     }
 
     fn say_saved(&mut self, after: Duration, cx: &mut Context<Self>) {
+        if read_only(cx).is_some() {
+            // It counts until the app ends.
+            return;
+        }
         self.saved = Some(cx.spawn(async move |view, cx| {
             for (pause, shown) in [(after, true), (NEWS_TIME, false)] {
                 cx.background_executor().timer(pause).await;
@@ -214,7 +223,7 @@ impl SettingsView {
         let theme = theme(cx);
         let colors = theme.colors.clone();
         let is_searching = !self.search.read(cx).value().trim().is_empty();
-        let groups = Group::ALL.into_iter().enumerate().map(|(index, group)| {
+        let groups = Group::all(cx).iter().copied().enumerate().map(|(index, group)| {
             let label = group.text();
             let current = group == self.group && !is_searching;
             let hover = if current { colors.text } else { colors.hover };
@@ -258,7 +267,7 @@ impl SettingsView {
 
     fn hits(query: &str, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
-        let hits = search_hits(query);
+        let hits = search_hits(query, cx);
         if hits.is_empty() {
             return explanation(tr("settings.nothing_found", &[("q", &query)]), cx)
                 .debug_selector(|| "no hits".into())
@@ -290,8 +299,10 @@ impl SettingsView {
     }
 }
 
-fn search_hits(query: &str) -> Vec<Hit> {
-    if query.trim().is_empty() { Vec::new() } else { search(query) }
+fn search_hits(query: &str, cx: &App) -> Vec<Hit> {
+    let mut hits = if query.trim().is_empty() { Vec::new() } else { search(query) };
+    hits.retain(|hit| Group::all(cx).contains(&hit.group));
+    hits
 }
 
 impl Render for SettingsView {

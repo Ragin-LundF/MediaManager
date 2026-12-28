@@ -10,6 +10,7 @@ use super::super::code;
 use super::super::page::ShowPage;
 use super::{buttons, heading, inner_width, paragraph};
 use crate::app::actions::Play;
+use crate::app::commands;
 use crate::app::edit_values::{date_text, id_link, names, provider_name};
 use crate::app::i18n::{self, decimal, t, tr};
 use crate::ui::widgets::controls::PushButton;
@@ -35,6 +36,7 @@ impl ShowPage {
             PushButton::new("play", text)
                 .with_icon("play")
                 .when(is_wide, |button| button.key("P"))
+                .hint(commands::read_only(cx))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(Play), cx))
         });
         let mut about = facts_of(detail);

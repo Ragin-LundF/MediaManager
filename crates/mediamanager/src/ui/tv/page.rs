@@ -21,6 +21,7 @@ use crate::app::actions::{
     MoveUp, Play, Primary, SelectAll, ShowArtwork, ToggleSelected,
 };
 use crate::app::backend::{self, error_text};
+use crate::app::commands::{self, other_kind};
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
@@ -31,7 +32,7 @@ use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::media::open_file;
-use crate::ui::widgets::{crumb_with, empty, toast};
+use crate::ui::widgets::{crumb_with, empty, toast_problem};
 
 /// `library` knows the neighbours of the show: the order and filter that the user came from.
 pub fn page(id: ShowId, library: Option<Entity<LibraryView>>, _: &mut Window, cx: &mut App) -> Page {
@@ -236,7 +237,7 @@ impl ShowPage {
             Subject::Episode(id) => Some(id),
             _ => self.seasons.next_to_watch().map(|row| row.id),
         };
-        let Some(id) = chosen else { return toast(t("movie.no_video"), window, cx) };
+        let Some(id) = chosen else { return toast_problem(t("movie.no_video"), window, cx) };
         let episode = backend::episode(id, cx);
         cx.spawn_in(window, async move |page, cx| {
             let episode = episode.await.ok().flatten();
@@ -244,7 +245,7 @@ impl ShowPage {
                 let files = episode.map_or_default(|episode| episode.files);
                 match files.iter().find(|file| file.role == mm_domain::files::FileRole::Video) {
                     Some(file) => open_file(file, true, window, cx),
-                    None => toast(t("movie.no_video"), window, cx),
+                    None => toast_problem(t("movie.no_video"), window, cx),
                 }
             });
         })
@@ -276,6 +277,7 @@ impl ShowPage {
                 PushButton::new(id, t(text))
                     .quiet()
                     .with_icon(act.icon())
+                    .hint(commands::read_only(cx))
                     .on_click(move |_, window, cx| go(route.clone(), window, cx))
                     .into_any_element()
             };
@@ -285,7 +287,7 @@ impl ShowPage {
             let rename = Route::Rename(shown.library, Some([item].into()));
             tools.push(button("rename-show", Act::Rename, "bulk.rename", rename));
             let is_locked = self.detail().is_some_and(|detail| detail.show.locked.all);
-            let acts = vec![
+            let mut acts = vec![
                 Act::Match,
                 Act::Order,
                 Act::watch(!shown.title.is_watched()),
@@ -295,10 +297,9 @@ impl ShowPage {
                 Act::Trailer,
                 Act::Subtitles,
                 Act::Ratings,
-                Act::hide(!shown.title.is_hidden()),
-                Act::Remove,
-                Act::Trash,
             ];
+            acts.extend(other_kind(shown.library, &[item], cx).map(|_| Act::IsMovie));
+            acts.extend([Act::hide(!shown.title.is_hidden()), Act::Remove, Act::Trash]);
             let target = self.target(shown.library, vec![item], shown.title.name());
             tools.push(more("more-show", acts, target, cx).into_any_element());
         }

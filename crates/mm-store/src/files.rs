@@ -3,13 +3,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use mm_domain::files::{KnownFile, MediaFile};
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::files::{FileRole, KnownFile, KnownFolder, MediaFile};
 use mm_domain::ids::{
     EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, SeasonId, ShowId, Timestamp,
 };
+use mm_domain::rows::ImageRef;
 use mm_domain::streams::MediaInfo;
 use rusqlite::{Connection, OptionalExtension, Params, Row, named_params, params};
 
+use crate::items::remove;
 use crate::sql::{Json, json, path, path_text, size, size_to_sql};
 use crate::{Result, Store};
 
@@ -19,6 +22,17 @@ pub const NFO: &str = r#""nfo""#;
 pub const POSTER: &str = r#"{"artwork":"poster"}"#;
 pub const FANART: &str = r#"{"artwork":"fanart"}"#;
 pub const THUMB: &str = r#"{"artwork":"thumb"}"#;
+
+/// A file that is shown for a title.
+#[derive(Debug, Clone)]
+pub struct ShownImage {
+    pub image: ImageRef,
+    pub kind: ArtworkKind,
+    /// Folder of the library.
+    pub root: PathBuf,
+    /// Of the file itself, absolute.
+    pub path: PathBuf,
+}
 
 impl Store {
     /// Every file of a library, to compare with what a scan finds on disk.
@@ -52,6 +66,47 @@ impl Store {
                 }
             }
             Ok(files)
+        })
+    }
+
+    /// The folders of all shows of a library, and those the user said something about.
+    pub fn known_folders(&self, library: LibraryId) -> Result<Vec<KnownFolder>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT root_id, folder, 1 AS is_show FROM shows WHERE library_id = ?1
+                 UNION ALL
+                 SELECT k.root_id, k.folder, k.is_show
+                 FROM library_roots r JOIN folder_kinds k ON k.root_id = r.id WHERE r.library_id = ?1",
+            )?;
+            let folders = statement.query_map([library.0], |row| {
+                Ok(KnownFolder {
+                    root_id: RootId(row.get("root_id")?),
+                    folder: path(row, "folder")?,
+                    is_show: row.get("is_show")?,
+                })
+            })?;
+            Ok(folders.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// Remembers what the user said about folders, which replaces what was said about those below, and forgets the items
+    /// that were something else.
+    pub fn set_folder_kinds(&self, folders: &[KnownFolder], former: &[ItemRef]) -> Result<()> {
+        self.write(|tx| {
+            // `0` is the character behind `/`.
+            let mut forget = tx.prepare_cached(
+                "DELETE FROM folder_kinds
+                 WHERE root_id = ?1 AND (folder = ?2 OR folder > ?2 || '/' AND folder < ?2 || '0')",
+            )?;
+            for folder in folders {
+                forget.execute(params![folder.root_id.0, path_text(&folder.folder)?])?;
+            }
+            let mut insert =
+                tx.prepare_cached("INSERT INTO folder_kinds (root_id, folder, is_show) VALUES (?1, ?2, ?3)")?;
+            for folder in folders {
+                insert.execute(params![folder.root_id.0, path_text(&folder.folder)?, folder.is_show])?;
+            }
+            remove(tx, former)
         })
     }
 
@@ -134,6 +189,28 @@ impl Store {
                  WHERE f.id = ?1",
             )?;
             Ok(statement.query_row([file.0], absolute_path).optional()?)
+        })
+    }
+
+    /// The images that the app shows for titles, without additional backdrops and those of drives that lost them.
+    pub fn shown_images(&self) -> Result<Vec<ShownImage>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare(
+                "SELECT f.id, f.modified, f.role, r.path AS root, f.path FROM media_files f
+                 JOIN library_roots r ON r.id = f.root_id
+                 WHERE NOT f.missing AND f.role LIKE '{\"artwork\":%' ORDER BY f.id",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut images = Vec::new();
+            while let Some(row) = rows.next()? {
+                let FileRole::Artwork(kind) = json(row, "role")? else { continue };
+                if kind != ArtworkKind::Extrafanart {
+                    let image =
+                        ImageRef { file_id: MediaFileId(row.get("id")?), modified: Timestamp(row.get("modified")?) };
+                    images.push(ShownImage { image, kind, root: path(row, "root")?, path: absolute_path(row)? });
+                }
+            }
+            Ok(images)
         })
     }
 

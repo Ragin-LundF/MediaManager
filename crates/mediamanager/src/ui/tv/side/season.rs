@@ -6,11 +6,13 @@ use super::super::acts::Act;
 use super::super::page::{ShowPage, Shown, go};
 use super::super::season_name;
 use super::{buttons, heading, paragraph, title};
+use crate::app::commands;
 use crate::app::edit_values::{date_text, provider_name};
 use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::copyable;
 use crate::ui::widgets::media::{Fact, artwork_slots, facts, file_list};
 
 const NAMES: f32 = 96.;
@@ -34,7 +36,10 @@ impl ShowPage {
             .with_icon(watch.icon())
             .hint(watch.obstacle(&target, cx).or((season.present == 0).then(|| t("tv.no_files"))))
             .on_click(move |_, window, cx| watch.run(&target, window, cx));
-        let column = div().pt(px(20.)).child(title(&name, cx)).child(div().mt(px(6.)).text_color(muted).child(count));
+        let column = div()
+            .pt(px(20.))
+            .child(copyable("copy-side-title", title(&name, cx), name.clone()))
+            .child(div().mt(px(6.)).text_color(muted).child(count));
         let Some(detail) = detail else {
             let hint = season_number.is_none().then(|| paragraph(t("tv.unnumbered_text")).mt(px(12.)));
             return column.children(hint).child(buttons().child(watch_button)).into_any_element();
@@ -45,6 +50,7 @@ impl ShowPage {
         let edit = PushButton::new("edit", t("bulk.edit"))
             .with_icon("pencil")
             .key("E")
+            .hint(commands::read_only(cx))
             .on_click(move |_, window, cx| go(Route::Edit(item), window, cx));
         let mut about = Vec::new();
         about.extend(data.first_aired.map(|date| Fact::new(t("tv.aired"), date_text(date))));

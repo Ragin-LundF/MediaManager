@@ -85,7 +85,7 @@ pub(crate) fn start(core: &Arc<Core>, library: LibraryId, items: Vec<ItemRef>, f
     let task = Task::Subtitles(library, items.clone());
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Subtitles, Some(library), move |job| {
-        let core = &*shared;
+        let core = &*shared.for_job(job);
         let client = client(core).map_err(|error| Stop::from_error("OpenSubtitles.com", &error))?;
         let mut work = Vec::new();
         for target in targets(&core.store, &retry::only(&core.store, items, failed)?)? {

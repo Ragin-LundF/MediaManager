@@ -17,11 +17,12 @@ use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::ui::settings::{
     Added, KeyField, NewLibrary, Scope, ServersPane, TMDB, explanation, language_choice, library_card, mode_choice,
-    theme_gallery,
+    open_offline_buttons, theme_gallery,
 };
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::empty;
 use crate::ui::widgets::shelf::board;
 use shelf::spines;
 
@@ -205,7 +206,16 @@ impl FirstRun {
             .large()
             .hint(self.obstacle(cx))
             .on_click(cx.listener(|view, _, window, cx| view.next(window, cx)));
-        div().flex().w_full().max_w(px(WIDTH)).children(back).child(div().flex_1()).child(next)
+        let offline = if self.step == Step::Look { open_offline_buttons(cx) } else { Vec::new() };
+        div()
+            .flex()
+            .gap(px(8.))
+            .w_full()
+            .max_w(px(WIDTH))
+            .children(back)
+            .children(offline)
+            .child(div().flex_1())
+            .child(next)
     }
 }
 
@@ -237,6 +247,15 @@ fn heading(title: &str, text: &'static str, size: Rems, cx: &App) -> impl IntoEl
 
 impl Render for FirstRun {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if commands::read_only(cx).is_some() {
+            let nothing = empty(t("offline.empty"), t("offline.empty_text"), false, Vec::new(), cx);
+            return div()
+                .debug_selector(|| "offline-empty".into())
+                .track_focus(&self.focus)
+                .size_full()
+                .flex()
+                .child(nothing);
+        }
         let step = self.step;
         let content = self.content(window, cx);
         let centered = || div().flex().flex_none().justify_center().w_full().px(px(32.));

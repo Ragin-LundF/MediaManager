@@ -38,6 +38,19 @@ fn add_shows(folder: &Folder, vanished: &Vanished, bad_words: &[String], shows: 
         }
         return;
     }
+    add_show(folder, vanished, bad_words, shows);
+}
+
+/// Groups folders that hold one show each.
+pub fn group_shows(folders: &[Folder], vanished: &Vanished, bad_words: &[String]) -> Vec<ShowGroup> {
+    let mut shows = Vec::new();
+    for folder in folders.iter().filter(|folder| vanished.is_touched(folder)) {
+        add_show(folder, vanished, bad_words, &mut shows);
+    }
+    shows
+}
+
+fn add_show(folder: &Folder, vanished: &Vanished, bad_words: &[String], shows: &mut Vec<ShowGroup>) {
     shows.extend(show(folder, bad_words));
     add_nested_shows(folder, vanished, bad_words, shows);
 }
@@ -53,7 +66,7 @@ fn add_nested_shows(folder: &Folder, vanished: &Vanished, bad_words: &[String], 
     }
 }
 
-fn has_show_nfo(folder: &Folder) -> bool {
+pub fn has_show_nfo(folder: &Folder) -> bool {
     folder.files.iter().any(|file| file.name.eq_ignore_ascii_case("tvshow.nfo"))
 }
 

@@ -27,7 +27,7 @@ use crate::ui::scrape::trouble::Trouble;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, segments, select};
 use crate::ui::widgets::media::image_of;
-use crate::ui::widgets::{crumb_with, empty, toast};
+use crate::ui::widgets::{crumb_with, empty, toast, toast_problem};
 
 /// Kinds beside each other; the rarer ones are in a menu.
 const MOST_SEGMENTS: usize = 7;
@@ -216,7 +216,7 @@ impl ArtworkPage {
         };
         match paths.paths().iter().find(is_image) {
             Some(path) => self.use_own(Source::File(path.clone()), window, cx),
-            None => toast(t("artwork.no_image"), window, cx),
+            None => toast_problem(t("artwork.no_image"), window, cx),
         }
     }
 
@@ -238,7 +238,7 @@ impl ArtworkPage {
         let image = own.or_else(|| Some(ImageChoice::Url(self.chosen_candidate()?.url.clone())));
         let Some(image) = image.filter(|_| !self.is_saving) else { return };
         if let Some(reason) = self.obstacle(cx) {
-            toast(reason, window, cx);
+            toast_problem(reason, window, cx);
             return;
         }
         let (item, kind) = (self.item, self.kind);
@@ -282,7 +282,7 @@ impl ArtworkPage {
                 let Some(result) = result else { return };
                 match result {
                     Err(error) => {
-                        toast(tr("artwork.not_saved", &[("cause", &error_text(&error))]), window, cx);
+                        toast_problem(tr("artwork.not_saved", &[("cause", &error_text(&error))]), window, cx);
                         return;
                     }
                     Ok(()) => toast(tr(done, &[("kind", &kind)]), window, cx),

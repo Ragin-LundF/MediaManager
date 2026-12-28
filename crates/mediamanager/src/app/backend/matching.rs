@@ -26,9 +26,9 @@ pub fn suggestions(item: ItemRef, cx: &App) -> Task<Result<Vec<SearchResult>>> {
 }
 
 /// The title can also be a link or an id.
-pub fn search(library: LibraryId, query: SearchQuery, cx: &App) -> Task<Result<Vec<SearchResult>>> {
+pub fn search(item: ItemRef, query: SearchQuery, cx: &App) -> Task<Result<Vec<SearchResult>>> {
     match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.search(library, query).await }),
+        Some(app) => cx.background_spawn(async move { app.search(item, query).await }),
         None => Task::ready(demo::scrape::search(&query, cx)),
     }
 }

@@ -8,6 +8,7 @@ pub mod firstrun;
 pub mod images;
 pub mod jobs;
 pub mod library;
+pub mod log;
 pub mod movie;
 pub mod rename;
 pub mod scrape;

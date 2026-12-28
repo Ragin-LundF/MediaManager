@@ -8,8 +8,11 @@ First version.
 
 ### Added
 - Libraries for movies and series, each with its own folders, media servers and rename templates.
+- Libraries with movies and series together. The scan tells from the folders which is which, a filter shows one of them,
+  and a library that has only one kind can take the other later (Settings, Libraries) without changing its titles. If a
+  folder was taken for the wrong kind, the menu of the title corrects it, also for several titles.
 - Scan with NFO files, artwork, discs, movies in several files, versions and files with several episodes; technical data
-  through `ffprobe`.
+  through `ffprobe`, with a second try for videos on a network drive that was asleep.
 - NFO files and artwork for Plex, Emby, Jellyfin and Kodi (untested). Tags of other programs are kept.
 - Metadata and artwork from TMDB (with your own key) and TVmaze; a queue for matches that are not certain.
 - More sources with your own keys: TheTVDB for series and movies, fanart.tv for artwork, OMDb for the ratings of IMDb,
@@ -23,11 +26,18 @@ First version.
 - Several titles at once: add, remove or replace genres, tags and studios, and set or remove the age rating.
 - Saved views: filter, search and order of a library under a name, in the bookmark menu of the filter bar and in ⌘K, which
   also offers the actions for the selected titles.
+- A button behind the name of a movie, series, season, episode or set copies the title.
+- Log (menu View, ⌘K, and a link in the activity): every message in full, every job that has ended with its problems, and
+  every file the app wrote, moved or put in the Trash, with the time. It can show problems only and copies as text. It is
+  kept until the app is closed, up to 2,000 entries, with 500 problems and 500 files per job.
 - Export of the selected titles, the titles shown or a whole library as a web page, CSV or JSON.
 - Renaming by templates with preview, history and undo.
 - Backup of library, settings, looks and saved views in one file, and the way back (Settings, System). API keys and
   passwords are not in it. The database is also copied before an update changes it. If the library is damaged, the app
   offers a restore when it starts.
+- Offline mode: a copy of the library with small images in a folder of your choice, which follows the library by itself
+  (Settings, System). "Open offline library…" shows it in a second window that can only be read. The app also takes images
+  from it while a drive is away.
 - `MediaManager scan`, `match` and `rename` work without a window. They only list changes unless `--write` is given, and
   unwanted files stay unless `--trash` is given.
 - Your own commands for selected titles, and if wanted after matching or renaming (Settings, Commands). Each one has to be
@@ -43,7 +53,10 @@ First version.
   servers).
 - Sets show the movies of their TMDB collection that are in no library, and those not released yet. Matching movies gets
   the lists; "Look for missing movies" on the sets page gets them for all sets.
-- Posters, spines and table with search and filters; five themes, light and dark; German and English; command palette.
+- Folder view: one more layout of a library, with the folders as the last scan found them, one level at a time. It works
+  while the drive is away and in an offline library. Search and filters count for the open folder and what is below it.
+- Posters, spines and table with search and filters, such as resolution (also for series); five themes, light and dark;
+  German and English; command palette.
 - Libraries are scanned by themselves when their folders change (on network drives only for changes from this Mac), and if
   wanted every hour, every 6 hours or once a day (Settings, System).
 - Jellyfin, Emby, Plex and Kodi (untested) look at the changed folders after files have changed, also when they see them
@@ -66,6 +79,10 @@ First version.
 - A list of the videos that the scan could not give to a title, and a log file (Settings, System).
 
 ### Fixed
+- On a NAS, NFO files and images can be replaced and titles removed: the old files go to the recycle bin of the NAS,
+  because such a drive has no Trash. If it has no recycle bin either, the files stay, or you
+  allow the app to delete them for good (Settings, System).
+- Long messages wrap instead of being cut off.
 - An interrupted rename stays open while its drive is not connected, also when the folder of the drive is still there.
   A file that you deleted meanwhile no longer keeps it open: the history names it as missing.
 - The NFO files that Kodi exports for each episode of a video with several are all read, not only the first one.

@@ -17,9 +17,10 @@ use super::{Backend, code_text};
 use crate::app::i18n::{t, tr};
 use crate::app::library_data::{LibraryData, Shelf, Trouble};
 use crate::app::library_look::Looks;
+use crate::app::logbook::Logbook;
 use crate::app::title::{Title, TitleRow};
 use crate::ui::jobs::job_text;
-use crate::ui::widgets::toast_anywhere;
+use crate::ui::widgets::problem_anywhere;
 
 /// Between two looks at the events. Jobs report more often than anybody can read.
 const EVENT_PAUSE: Duration = Duration::from_millis(200);
@@ -78,12 +79,15 @@ pub fn follow(events: Receiver<AppEvent>, cx: &App) {
                         jobs.insert(status.progress.id, status);
                     }
                     AppEvent::LibrariesChanged => libraries = true,
+                    // The log takes them below.
+                    AppEvent::FilesChanged => {}
                 }
             }
             if libraries && let Some(app) = cx.update(|cx| Backend::app(cx)) {
                 reload_libraries(&app, cx).await;
             }
             cx.update(|cx| {
+                Logbook::collect(cx);
                 if !jobs.is_empty() {
                     show_jobs(cx);
                     announce(jobs.into_values(), cx);
@@ -127,12 +131,17 @@ fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
         } else {
             tr("job.ended_with_problems", &[("job", &name), ("n", &count)])
         };
-        toast_anywhere(text, cx);
+        problem_anywhere(text, cx);
     }
 }
 
 pub fn has_ended(job: &JobStatus) -> bool {
     !matches!(job.progress.state, JobState::Queued | JobState::Running)
+}
+
+/// Whether the titles on screen are older than what a job has stored.
+pub fn has_news(id: LibraryId, cx: &App) -> bool {
+    cx.try_global::<Backend>().is_some_and(|backend| backend.loading.get(&id) == Some(&true))
 }
 
 /// Loads the titles of a library, once at a time and not all the time.
@@ -186,18 +195,17 @@ fn show_shelf(id: LibraryId, shelf: mm_app::Result<Shelf>, cx: &mut App) {
 
 async fn shelf(app: &Arc<mm_app::App>, id: LibraryId, kind: LibraryKind) -> mm_app::Result<Shelf> {
     let start = Instant::now();
-    let titles: Vec<Title> = match kind {
-        LibraryKind::Movies => {
-            // Both run at the same time.
-            let (rows, texts) = (app.movies(Some(id)), app.movie_search_texts());
-            titles(rows.await?, texts.await?, |row| row.id, TitleRow::Movie)
-        }
-        LibraryKind::Tv => {
-            let (rows, texts) = (app.shows(Some(id)), app.show_search_texts());
-            titles(rows.await?, texts.await?, |row| row.id, TitleRow::Show)
-        }
-    };
-    let shelf = Shelf::new(titles).with_unassigned(app.unassigned_videos(id).await?);
+    let mut all: Vec<Title> = Vec::new();
+    if kind.has_movies() {
+        // Both run at the same time.
+        let (rows, texts) = (app.movies(Some(id)), app.movie_search_texts());
+        all.extend(titles(rows.await?, texts.await?, |row| row.id, TitleRow::Movie));
+    }
+    if kind.has_shows() {
+        let (rows, texts) = (app.shows(Some(id)), app.show_search_texts());
+        all.extend(titles(rows.await?, texts.await?, |row| row.id, TitleRow::Show));
+    }
+    let shelf = Shelf::new(all).with_unassigned(app.unassigned_videos(id).await?);
     tracing::debug!(?id, titles = shelf.titles.len(), elapsed = ?start.elapsed(), "titles loaded");
     Ok(shelf)
 }

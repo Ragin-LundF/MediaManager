@@ -13,6 +13,7 @@ use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::profile::Profile;
 
 use super::folders::{choose_folder, lies_in};
+use super::kind_text;
 use super::looks::{color_choice, icon_choice};
 use crate::app::backend::{Backend, error_text};
 use crate::app::commands::{self, Command};
@@ -24,13 +25,14 @@ use crate::ui::settings::sources::language_choices;
 use crate::ui::settings::{Goal, Show};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon, input, select};
-use crate::ui::widgets::{confirm, toast};
+use crate::ui::widgets::{confirm, toast, toast_problem};
 
 /// The rows that only show once a library is open; the search opens one for them.
-pub const DETAILS: [&str; 7] = [
+pub const DETAILS: [&str; 8] = [
     "settings.name",
     "settings.color",
     "settings.icon",
+    "settings.content",
     "settings.folders",
     "settings.metadata_language",
     "settings.set_folder",
@@ -222,16 +224,35 @@ impl Render for LibraryDetails {
             )
             .child(SettingRow::new("settings.color").control(color_choice(&library, cx)))
             .child(SettingRow::new("settings.icon").control(icon_choice(&library, cx)))
+            .child(kind(&library))
             .child(self.folders(&library, cx))
             .child(
                 SettingRow::new("settings.metadata_language")
                     .detail(t("settings.metadata_language_detail"))
                     .control(language),
             )
-            .when(library.kind == LibraryKind::Movies, |rows| rows.child(self.set_folder(&library, cx)))
+            .when(library.kind.has_movies(), |rows| rows.child(self.set_folder(&library, cx)))
             .child(self.rules(&library, cx))
             .child(div().flex().gap(px(8.)).mt(px(20.)).child(scan).child(div().flex_1()).child(remove))
     }
+}
+
+fn kind(library: &Library) -> SettingRow {
+    let id = library.id;
+    let mix = (library.kind != LibraryKind::Mixed).then(|| {
+        PushButton::new("mix", t("settings.mix")).on_click(move |_, window, cx| {
+            confirm(
+                t("settings.mix_title"),
+                t("settings.mix_text"),
+                t("settings.mix"),
+                false,
+                move |_, cx| change_folders(id, |library| library.kind = LibraryKind::Mixed, cx),
+                window,
+                cx,
+            );
+        })
+    });
+    SettingRow::new("settings.content").detail(kind_text(library.kind)).control(div().children(mix))
 }
 
 fn ask_remove_folder(id: LibraryId, path: &std::path::Path, window: &mut Window, cx: &mut App) {
@@ -262,16 +283,16 @@ fn ask_remove(id: LibraryId, name: &str, window: &mut Window, cx: &mut App) {
         true,
         move |window, cx| {
             let Some(app) = Backend::app(cx) else {
-                toast(t("command.demo"), window, cx);
+                toast_problem(t("command.demo"), window, cx);
                 return;
             };
             window
                 .spawn(cx, async move |cx| {
-                    let text = match app.remove_library(id).await {
-                        Ok(()) => t("settings.library_removed").to_owned(),
-                        Err(error) => error_text(&error),
-                    };
-                    let _ = cx.update(|window, cx| toast(text, window, cx));
+                    let removed = app.remove_library(id).await;
+                    let _ = cx.update(|window, cx| match removed {
+                        Ok(()) => toast(t("settings.library_removed"), window, cx),
+                        Err(error) => toast_problem(error_text(&error), window, cx),
+                    });
                 })
                 .detach();
         },

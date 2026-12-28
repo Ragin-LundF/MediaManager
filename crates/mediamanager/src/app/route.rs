@@ -33,6 +33,8 @@ pub enum Route {
     RenameHistory,
     /// Movies of all libraries that are there more than once.
     Duplicates,
+    /// What happened while the app is open.
+    Log,
     FirstRun,
 }
 
@@ -46,6 +48,20 @@ pub struct Show {
 }
 
 impl Route {
+    /// Pages that are there to change something.
+    pub fn is_for_changes(&self) -> bool {
+        matches!(
+            self,
+            Self::EditSet(..)
+                | Self::Match(..)
+                | Self::Edit(_)
+                | Self::EditMany(..)
+                | Self::Artwork(..)
+                | Self::Rename(..)
+                | Self::RenameHistory
+        )
+    }
+
     pub fn library(id: LibraryId) -> Self {
         Self::Library { id, show: None }
     }

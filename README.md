@@ -11,7 +11,8 @@ Plex, Emby, Jellyfin and Kodi. Written in Rust, after the ideas of
 
 All titles and posters in the pictures are invented (demo mode).
 
-- **Any number of libraries**, each with its own folders: movies here, series there, kids series somewhere else.
+- **Any number of libraries**, each with its own folders: movies here, series there, kids series somewhere else,
+  or movies and series together.
 - **Large collections**: 5,000 movies and 400 series with 20,000 episodes open in well under a second
   ([measurements](docs/performance.md)).
 - **Up to date by itself**: changed folders are scanned after a moment, and if you like all libraries once an hour, every
@@ -27,7 +28,7 @@ All titles and posters in the pictures are invented (demo mode).
 - **Many titles at once**: genres, tags, studios, age rating and set of a whole selection, with the changes in the NFO
   files shown before they are written.
 - **Saved views** keep a filter, search and order under a name. Any list can be exported as a web page, CSV or JSON.
-- Posters, spines or a table with the columns you want; five themes, light and dark; German and English; everything by keyboard (⌘K).
+- Posters, spines, a table with the columns you want, or the folders as they are on disk; five themes, light and dark; German and English; everything by keyboard (⌘K).
 
 ## Start
 
@@ -94,9 +95,13 @@ Every sync first shows what would change and asks.
 - A scan only reads. Files are written when you match, edit, choose artwork, rename, or ask for NFO files.
 - A rename shows every new name first, never replaces an existing file, and can be undone in the history, also after a
   crash.
+- The log (View > Log) lists what happened since you opened the app: messages, finished jobs with their problems, and every
+  file that was written, moved, put in the Trash or deleted. It can be copied as text and is gone when the app closes.
 - Before files change, the app shows which ones, and what changes in each NFO file. You can also save in the app only.
 - Nothing is deleted: replaced NFO files and images, titles you remove from the disk, and the unwanted files you listed for
-  renaming go to the Trash.
+  renaming go to the Trash. A network drive has none for the Mac; there they go to the recycle bin of the NAS
+  (`#recycle` on Synology, `@Recycle` on QNAP). If it is switched off, the old file
+  stays and the app says so, unless you allow deleting for good (Settings, System).
 - Tags of other programs in an NFO file stay. Fields you edit are locked, so that no update changes them.
 - Removing a library only forgets it. Your files stay.
 
@@ -118,6 +123,23 @@ from another place and it does not find the folder. On each computer the app ask
 it could come from somebody else. Program paths, own commands and addresses of media servers in it do not count there before
 you have set, allowed or tested them in the settings. What you have allowed is stored in
 `~/Library/Preferences/MediaManager`, never in the data folder.
+
+## Offline mode
+
+For a library on a NAS that you want to look things up in on the road: choose an empty folder on your notebook or a stick
+in Settings > System > Offline library. The app keeps a copy of the library there, with small images but without your
+videos, and updates it by itself some minutes after the library has changed. While a drive is away, the app shows
+the images from it.
+
+"Open offline library…", also on the first page of a new app, opens such a folder in a second window. Search, filters,
+details and exports work there, but nothing can be changed. The folder can be copied to another computer. Servers, your
+own commands, tool paths, keys and the history of renames are not in it. Notes, ratings, watched marks, saved views, the
+paths of your files and videos without a title are.
+
+The folder belongs to this library. When another one is at its place, for example on another stick, or after you have
+restored a backup, the app leaves it alone until you choose it again in the settings.
+
+To turn it off, use the same place in the settings. That deletes nothing; remove the folder yourself.
 
 ## Without a window
 

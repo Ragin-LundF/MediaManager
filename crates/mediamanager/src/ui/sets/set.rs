@@ -25,7 +25,7 @@ use crate::ui::shell::Page;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, on_demand};
 use crate::ui::widgets::shelf::{Standing, board, cover};
-use crate::ui::widgets::{crumb, empty, toast, toast_with_undo};
+use crate::ui::widgets::{copyable, crumb, empty, toast_problem, toast_with_undo};
 
 const COVER_WIDTH: f32 = 132.;
 const GAP: f32 = 20.;
@@ -171,7 +171,7 @@ impl SetPage {
                         if let Some(first) = saved.problems.first() {
                             let values: [(&str, &dyn std::fmt::Display); 2] =
                                 [("n", &saved.problems.len()), ("cause", &code_text(first.code))];
-                            toast(tr("form.saved_without_files", &values), window, cx);
+                            toast_problem(tr("form.saved_without_files", &values), window, cx);
                         }
                         if let Some((name, before)) = taken_out.filter(|_| saved.problems.is_empty()) {
                             Self::offer_undo(&name, before, window, cx);
@@ -182,7 +182,7 @@ impl SetPage {
                     }
                     failed => {
                         if let Some(Err(error)) = failed {
-                            toast(error_text(&error), window, cx);
+                            toast_problem(error_text(&error), window, cx);
                         }
                         page.changed_again = false;
                         page.taken_out = None;
@@ -233,7 +233,8 @@ impl SetPage {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(
+            .child(copyable(
+                "copy-title",
                 div()
                     .debug_selector(|| "set-name".into())
                     .font_family(theme.font_title.clone())
@@ -241,7 +242,8 @@ impl SetPage {
                     .text_size(theme.text.h1 * theme.title_scale)
                     .line_height(relative(1.1))
                     .child(theme.title_case(&set.name)),
-            )
+                set.name.clone(),
+            ))
             .child(
                 div()
                     .flex()
@@ -265,6 +267,7 @@ impl SetPage {
                             .primary()
                             .with_icon("pencil")
                             .key("E")
+                            .hint(commands::read_only(cx))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(EditTitle), cx)),
                     )
                     .child(
@@ -290,7 +293,7 @@ impl SetPage {
             let _ = cx.update(|window, cx| match removed {
                 None => {}
                 Some(Ok(_)) => window.dispatch_action(Box::new(Back), cx),
-                Some(Err(error)) => toast(error_text(&error), window, cx),
+                Some(Err(error)) => toast_problem(error_text(&error), window, cx),
             });
         })
         .detach();

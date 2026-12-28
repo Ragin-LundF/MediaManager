@@ -49,9 +49,18 @@ fn day(date: Date) -> String {
     if is_german() { format!("{day:02}.{month:02}.{year}") } else { format!("{year}-{month:02}-{day:02}") }
 }
 
+/// The time on the clock of the user: 14:20:05.
+pub fn clock(time: Timestamp) -> String {
+    let at = OffsetDateTime::from_unix_timestamp(time.0).map(local);
+    at.map_or_default(|at| format!("{:02}:{:02}:{:02}", at.hour(), at.minute(), at.second()))
+}
+
+fn local(time: OffsetDateTime) -> OffsetDateTime {
+    time.to_offset(UtcOffset::local_offset_at(time).unwrap_or(UtcOffset::UTC))
+}
+
 /// Day and time on the clock of the user: "today 14:20", 2026-12-28 14:20 or 28.12.2026 14:20.
 pub fn moment(time: Timestamp) -> String {
-    let local = |time: OffsetDateTime| time.to_offset(UtcOffset::local_offset_at(time).unwrap_or(UtcOffset::UTC));
     let Ok(at) = OffsetDateTime::from_unix_timestamp(time.0).map(local) else { return String::new() };
     let is_today = at.date() == local(OffsetDateTime::now_utc()).date();
     let day = if is_today { t("common.today").to_owned() } else { day(at.date()) };

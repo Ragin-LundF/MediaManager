@@ -127,7 +127,7 @@ impl MatchPage {
         }
         let title = &self.queue.entry(index).title;
         let query = query(&text, title.year(), title.runtime_minutes());
-        let asking = backend::search(self.library, query, cx);
+        let asking = backend::search(title.item(), query, cx);
         self.wait_for(index, true, asking, cx);
         self.chosen = 0;
         self.focus_page(window, cx);

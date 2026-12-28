@@ -103,6 +103,44 @@ impl ThumbnailCache {
         self.get_or_create(&ThumbnailSource::File { path, size, modified }, width, || read_image(path))
     }
 
+    /// Ending and content of a thumbnail for a place outside of the cache. A new one is not kept here, where it would push
+    /// out what the screen needs. With `is_away` the file itself is not touched, as its drive could hang.
+    ///
+    /// # Errors
+    /// As [`Self::of_file`].
+    pub fn content_of(
+        &self,
+        path: &Path,
+        modified: Timestamp,
+        width: ThumbnailWidth,
+        is_away: bool,
+    ) -> Result<(&'static str, Vec<u8>), ImageError> {
+        let key = key_of(&ThumbnailSource::File { path, size: 0, modified }, width);
+        match self.look_up_key(key, &mut self.lock()) {
+            Lookup::Unusable => return Err(ImageError::Unreadable),
+            Lookup::Ready(ready) => {
+                let is_png = ready.extension().is_some_and(|extension| extension == FileKind::Png.extension());
+                let kind = if is_png { FileKind::Png } else { FileKind::Jpeg };
+                if let Ok(content) = fs::read(&ready) {
+                    return Ok((kind.extension(), content));
+                }
+            }
+            Lookup::Missing => {}
+        }
+        if is_away {
+            return Err(ImageError::Io(io::ErrorKind::NotFound.into()));
+        }
+        match read_image(path).and_then(|content| scale::scale(&content, width.pixels())) {
+            Ok((kind, content)) => Ok((kind.extension(), content)),
+            Err(error) => {
+                if matches!(error, ImageError::Unreadable | ImageError::TooLarge) {
+                    self.store(key, FileKind::Unusable, &[])?;
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Requests for the same thumbnail wait for the first one instead of doing the work again. `load` gives the content
     /// of the source when it is needed.
     ///

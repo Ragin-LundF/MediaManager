@@ -29,6 +29,7 @@ fn every_page_opens_and_leads_back(cx: &mut TestAppContext) {
         "artwork/movies-1",
         "rename/movies",
         "history",
+        "log",
     ] {
         let route = crate::app::demo::link::Link::parse(link).route;
         workspace.update_in(cx, |workspace, window, cx| workspace.go(route.clone(), window, cx));

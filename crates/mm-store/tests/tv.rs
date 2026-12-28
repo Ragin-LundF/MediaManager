@@ -95,8 +95,10 @@ fn a_show_row_counts_what_is_there_and_what_is_missing() {
     let store = &fixture.store;
     let video = |name: &str| vec![file(&library, name, FileRole::Video)];
     let mut watched = episode(show_id, 1, 1, video("Tidewatch/1x01.mkv"));
+    watched.files[0].info = Some(info(1920, 800, &[], &[]));
     watched.user.watched = true;
-    let special = episode(show_id, 0, 1, video("Tidewatch/0x01.mkv"));
+    let mut special = episode(show_id, 0, 1, video("Tidewatch/0x01.mkv"));
+    special.files[0].info = Some(info(720, 576, &[], &[]));
     let mut unnumbered = episode(show_id, 1, 1, video("Tidewatch/unknown.mkv"));
     unnumbered.numbers = EpisodeNumbers::default();
     let mut aired = episode(show_id, 2, 1, vec![]);
@@ -109,7 +111,9 @@ fn a_show_row_counts_what_is_there_and_what_is_missing() {
 
     let row = store.show_rows(Some(library.id)).unwrap().remove(0);
     assert_eq!((row.season_count, row.episode_count, row.watched_count, row.missing_count), (1, 3, 1, 1));
+    assert_eq!((row.home.root, row.home.folder), (library.roots[0].id, "Tidewatch".into()));
     assert_eq!(row.status, Some(ShowStatus::Ended));
+    assert_eq!(row.resolutions, [Resolution::P576, Resolution::P1080]);
     assert!(row.poster.is_some());
     assert_eq!(
         row.attention,

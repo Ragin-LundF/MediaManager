@@ -8,11 +8,14 @@ mod connections;
 mod extras;
 mod failure;
 mod firstrun;
+mod folders;
 mod harness;
 mod jobs;
 mod library;
 mod lists;
+mod log;
 mod movie;
+mod offline;
 #[cfg(target_os = "macos")]
 mod pictures;
 pub mod providers;

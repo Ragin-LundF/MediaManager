@@ -9,23 +9,23 @@ use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
 use super::actions::Go;
 use super::backend::{self, Backend, error_text};
+use super::commands::locked;
 use super::i18n::{self, t, tr};
 use super::library_data::LibraryData;
 use super::route::Route;
-use crate::ui::widgets::{toast, toast_anywhere};
+use crate::ui::widgets::{problem_anywhere, toast_problem};
 
 /// In the order they are given to new libraries.
 const COLORS: [&str; 8] = ["red", "teal", "orange", "blue", "green", "violet", "pink", "graphite"];
 
 pub fn start(window: &mut Window, cx: &mut App) {
-    if Backend::app(cx).is_none() {
-        toast(t("command.demo"), window, cx);
-        return;
+    if let Some(reason) = locked(cx) {
+        return toast_problem(reason, window, cx);
     }
     let window = window.window_handle();
     cx.spawn(async move |cx| {
         if let Err(error) = add(window, cx).await {
-            cx.update(|cx| toast_anywhere(error_text(&error), cx));
+            cx.update(|cx| problem_anywhere(error_text(&error), cx));
         }
     })
     .detach();
@@ -57,14 +57,23 @@ async fn add(window: AnyWindowHandle, cx: &mut AsyncApp) -> mm_app::Result<()> {
 
 async fn ask_kind(folder: &Path, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<LibraryKind> {
     let path = folder.display().to_string();
-    let answers = [t("add_library.movies"), t("add_library.series"), t("common.cancel")];
+    let answers = [t("add_library.movies"), t("add_library.series"), t("add_library.mixed"), t("common.cancel")];
     let answer = window
         .update(cx, |_, window, cx| window.prompt(PromptLevel::Info, t("add_library.kind"), Some(&path), &answers, cx))
         .ok()?;
     match answer.await {
         Ok(0) => Some(LibraryKind::Movies),
         Ok(1) => Some(LibraryKind::Tv),
+        Ok(2) => Some(LibraryKind::Mixed),
         _ => None,
+    }
+}
+
+pub fn first_icon(kind: LibraryKind) -> &'static str {
+    match kind {
+        LibraryKind::Movies => "film",
+        LibraryKind::Tv => "tv",
+        LibraryKind::Mixed => "clapperboard",
     }
 }
 
@@ -78,7 +87,7 @@ fn library(folder: PathBuf, kind: LibraryKind, cx: &App) -> Library {
         name,
         kind,
         color: (*color.unwrap_or(&COLORS[known.len() % COLORS.len()])).to_owned(),
-        icon: if kind == LibraryKind::Movies { "film" } else { "tv" }.to_owned(),
+        icon: first_icon(kind).to_owned(),
         roots: vec![LibraryRoot { id: RootId::NEW, path: folder }],
         metadata_language: if i18n::is_german() { "de" } else { "en" }.to_owned(),
         set_info_folder: None,

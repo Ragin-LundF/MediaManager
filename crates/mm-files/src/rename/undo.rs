@@ -108,7 +108,7 @@ impl TakeBack<'_> {
     }
 
     /// Returns whether the operation is back now; `false` when it never ran or left something behind on purpose.
-    fn step(&self, step: &Step) -> Result<bool, PathFailure> {
+    fn step(&mut self, step: &Step) -> Result<bool, PathFailure> {
         match &step.operation.operation {
             // Without a mark the folder may have been there before.
             RenameOperation::CreateFolder { .. } | RenameOperation::RemoveEmptyFolder { .. } if !step.is_certain => {
@@ -134,7 +134,7 @@ impl TakeBack<'_> {
         }
     }
 
-    fn move_back(&self, step: &Step, from: &Path, to: &Path) -> Result<bool, FileError> {
+    fn move_back(&mut self, step: &Step, from: &Path, to: &Path) -> Result<bool, FileError> {
         if self.unsafe_paths.contains(step.operation.root_id, to) {
             return if step.is_certain { Err(FileError::DependsOnFailed) } else { Ok(false) };
         }
@@ -154,6 +154,7 @@ impl TakeBack<'_> {
             (Some(new), old) if old.is_none() || step::is_same_entry(from, to, &new, old.as_ref()) => {
                 self.root.create_folders(parent(from))?;
                 step::move_entry(self.root, to, from)?;
+                self.observer.moved_back(to, from);
                 Ok(true)
             }
             (None, Some(_)) => Ok(step.is_certain),

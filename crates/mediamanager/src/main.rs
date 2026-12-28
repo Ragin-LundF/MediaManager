@@ -21,16 +21,19 @@ use app::backend::{self, Opened};
 use app::demo::link::Link;
 use app::library_data::LibraryData;
 use app::library_look::{LibraryLook, Looks, Order};
+use app::logbook::Logbook;
 use app::route::Route;
 use failure::Failure;
 use ui::shell::window::{DEFAULT_SIZE, open_main_window};
 
 fn main() -> ExitCode {
-    if let Some(code) = cli::start(std::env::args_os().skip(1)) {
-        return code;
-    }
-    let demo = Link::from_env();
-    let data = demo.is_none().then(backend::data_folder);
+    let offline = match cli::start(std::env::args_os().skip(1)) {
+        Ok(offline) => offline,
+        Err(code) => return code,
+    };
+    let demo = if offline.is_none() { Link::from_env() } else { None };
+    // An offline library leaves the data of the app alone, also its log.
+    let data = (demo.is_none() && offline.is_none()).then(backend::data_folder);
     app::log::start(data.as_ref().and_then(|data| data.as_ref().ok()).cloned(), true);
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
@@ -44,25 +47,37 @@ fn main() -> ExitCode {
         if let Some(link) = demo {
             show_demo(link, cx);
         }
+        if let Some(folder) = offline {
+            return show_when_open(backend::open_offline(folder), Failure::Offline, cx);
+        }
         let folder = match data {
             Some(Ok(folder)) => folder,
             Some(Err(refused)) => return failure::show(Failure::Refused(refused), Settings::default(), cx),
             None => return,
         };
-        let opened = cx.background_spawn(backend::open(folder.clone()));
-        cx.spawn(async move |cx| {
-            let opened = opened.await;
-            cx.update(|cx| match opened {
-                Ok(opened) => show(opened, cx),
-                Err(error) => {
-                    tracing::error!(%error, "the library cannot be opened");
-                    failure::show(Failure::Unopened(error, folder), Settings::default(), cx);
-                }
-            });
-        })
-        .detach();
+        let opening = backend::open(folder.clone());
+        show_when_open(opening, |error| Failure::Unopened(error, folder), cx);
     });
     ExitCode::SUCCESS
+}
+
+fn show_when_open(
+    opening: impl Future<Output = mm_app::Result<Opened>> + Send + 'static,
+    failure: impl FnOnce(mm_app::Error) -> Failure + 'static,
+    cx: &mut App,
+) {
+    let opened = cx.background_spawn(opening);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| match opened {
+            Ok(opened) => show(opened, cx),
+            Err(error) => {
+                tracing::error!(%error, "the library cannot be opened");
+                failure::show(failure(error), Settings::default(), cx);
+            }
+        });
+    })
+    .detach();
 }
 
 fn show(opened: Opened, cx: &mut App) {
@@ -74,10 +89,14 @@ fn show(opened: Opened, cx: &mut App) {
         window.await.expect("open the main window");
         cx.update(|cx| {
             cx.activate(true);
+            if app::commands::read_only(cx).is_some() {
+                return;
+            }
             backend::tell_restored(cx);
             app::commands::scan_at_start(cx);
             app::commands::scan_by_itself(cx);
             app::commands::refresh_servers(cx);
+            app::commands::keep_offline_library(cx);
         });
     })
     .detach();
@@ -150,6 +169,7 @@ fn prepare(settings: Settings, looks: Looks, cx: &mut App) {
     ui::theme::apply(cx);
     ui::images::init(cx);
     cx.set_global(looks);
+    cx.set_global(Logbook::default());
 }
 
 fn first_route(cx: &App) -> Route {

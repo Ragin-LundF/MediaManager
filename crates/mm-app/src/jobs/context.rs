@@ -43,7 +43,7 @@ impl JobContext {
         Self { id, queue, cancel, live: Mutex::default() }
     }
 
-    pub(super) fn id(&self) -> JobId {
+    pub fn id(&self) -> JobId {
         self.id
     }
 
@@ -53,6 +53,11 @@ impl JobContext {
 
     pub fn is_quiet(&self) -> bool {
         self.queue.is_quiet(self.id)
+    }
+
+    /// The user hears how it ends although nobody asked for it.
+    pub fn say_aloud(&self) {
+        self.queue.say_aloud(self.id);
     }
 
     /// For calls that stop on a flag.
@@ -90,6 +95,10 @@ impl JobContext {
 
     pub fn set_progress(&self, done: u32, total: Option<u32>, current: impl FnOnce() -> String) {
         let mut live = self.lock();
+        // Another step begins: the numbers of the last one say nothing about it.
+        if live.total != total {
+            live.progress_sent = None;
+        }
         (live.done, live.total) = (done, total);
         self.show(&mut live, current);
     }

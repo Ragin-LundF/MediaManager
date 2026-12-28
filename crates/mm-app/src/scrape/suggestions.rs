@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::library::LibraryKind;
+use mm_domain::ids::ItemRef;
 use mm_domain::metadata::ExternalId;
 use mm_domain::scraped::SearchResult;
 use mm_nfo::NfoError;
@@ -47,28 +46,30 @@ impl App {
             if let Some(known) = core.suggestions.of(item, &query) {
                 return Ok(known);
             }
-            let (library, _) = identify::place(core, item)?;
-            let results = search(core, library, &query)?;
+            let results = search(core, item, &query)?;
             core.suggestions.keep(item, query, results.clone());
             Ok(results)
         })
     }
 
-    /// Searches the provider of a library. The title can also be a link or an id: `tt0113277`, `tmdb-949`, or a link to
+    /// Searches the provider for an item. The title can also be a link or an id: `tt0113277`, `tmdb-949`, or a link to
     /// IMDb, TMDB, TVDB or `TVmaze`.
-    pub fn search(&self, library: LibraryId, query: SearchQuery) -> Reply<Vec<SearchResult>> {
-        self.run(move |core| search(core, library, &query))
+    pub fn search(&self, item: ItemRef, query: SearchQuery) -> Reply<Vec<SearchResult>> {
+        self.run(move |core| search(core, item, &query))
     }
 }
 
-fn search(core: &Core, library: LibraryId, query: &SearchQuery) -> Result<Vec<SearchResult>> {
+fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<SearchResult>> {
+    let (library, _) = identify::place(core, item)?;
     let scope = Scope::load(&core.store, library)?;
     let locale = ScrapeLocale::new(&scope.library.metadata_language, &scope.settings.scrape);
-    let source = match scope.library.kind {
-        LibraryKind::Movies => Source::Movies(core.movie_provider(&scope.settings)?),
-        LibraryKind::Tv => Source::Shows(core.show_provider(&scope.settings)?),
+    let is_show = item.is_of_show();
+    let source = if is_show {
+        Source::Shows(core.show_provider(&scope.settings)?)
+    } else {
+        Source::Movies(core.movie_provider(&scope.settings)?)
     };
-    let ids = ids_in(&query.title, scope.library.kind);
+    let ids = ids_in(&query.title, is_show);
     let results = core.jobs.runtime().block_on(async {
         for id in &ids {
             match source.lookup(id, &locale).await {
@@ -81,15 +82,12 @@ fn search(core: &Core, library: LibraryId, query: &SearchQuery) -> Result<Vec<Se
     Ok(results?)
 }
 
-fn ids_in(text: &str, kind: LibraryKind) -> Vec<ExternalId> {
+fn ids_in(text: &str, is_show: bool) -> Vec<ExternalId> {
     let link = |result: std::result::Result<Vec<ExternalId>, NfoError>| result.unwrap_or_default();
-    let ids = match kind {
-        LibraryKind::Movies => {
-            link(mm_nfo::movies::read(text.as_bytes(), crate::scan::offset_at).map(|read| read.nfo.metadata.ids))
-        }
-        LibraryKind::Tv => {
-            link(mm_nfo::tv::shows::read(text.as_bytes(), crate::scan::offset_at).map(|read| read.nfo.metadata.ids))
-        }
+    let ids = if is_show {
+        link(mm_nfo::tv::shows::read(text.as_bytes(), crate::scan::offset_at).map(|read| read.nfo.metadata.ids))
+    } else {
+        link(mm_nfo::movies::read(text.as_bytes(), crate::scan::offset_at).map(|read| read.nfo.metadata.ids))
     };
     if !ids.is_empty() {
         return ids;
@@ -106,16 +104,15 @@ mod tests {
 
     #[test]
     fn links_and_ids_are_told_from_titles() {
-        let ids = |text, kind| {
-            let ids = ids_in(text, kind).into_iter();
+        let ids = |text, is_show| {
+            let ids = ids_in(text, is_show).into_iter();
             ids.map(|id| (id.provider, id.value)).collect::<Vec<_>>()
         };
-        let movies = LibraryKind::Movies;
-        assert_eq!(ids("https://www.imdb.com/title/tt0113277/", movies), [(Provider::Imdb, "tt0113277".to_owned())]);
-        assert_eq!(ids(" tt0113277 ", movies), [(Provider::Imdb, "tt0113277".to_owned())]);
-        assert_eq!(ids("tmdb-949", movies), [(Provider::Tmdb, "949".to_owned())]);
-        assert_eq!(ids("https://www.tvmaze.com/shows/82/x", LibraryKind::Tv), [(Provider::Tvmaze, "82".to_owned())]);
-        assert_eq!(ids("2012", movies), []);
-        assert_eq!(ids("Heat", movies), []);
+        assert_eq!(ids("https://www.imdb.com/title/tt0113277/", false), [(Provider::Imdb, "tt0113277".to_owned())]);
+        assert_eq!(ids(" tt0113277 ", false), [(Provider::Imdb, "tt0113277".to_owned())]);
+        assert_eq!(ids("tmdb-949", false), [(Provider::Tmdb, "949".to_owned())]);
+        assert_eq!(ids("https://www.tvmaze.com/shows/82/x", true), [(Provider::Tvmaze, "82".to_owned())]);
+        assert_eq!(ids("2012", false), []);
+        assert_eq!(ids("Heat", false), []);
     }
 }

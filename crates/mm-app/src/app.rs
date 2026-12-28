@@ -4,7 +4,7 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::thread;
@@ -15,6 +15,7 @@ use mm_domain::ids::{JobId, RenameRunId, Timestamp};
 use mm_domain::jobs::ItemError;
 use mm_files::ThumbnailCache;
 use mm_store::Store;
+use tempfile::TempDir;
 use time::OffsetDateTime;
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
@@ -23,6 +24,7 @@ use crate::consent::Consents;
 use crate::disk::Disk;
 use crate::events::Events;
 use crate::jobs::{JobQueue, JobStatus};
+use crate::offline::{Offline, forget_id};
 use crate::rename::{WrongNames, open_runs};
 use crate::scrape::{Matches, Suggestions};
 use crate::servers::ServerRefresh;
@@ -39,6 +41,8 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 pub struct App {
     pub(crate) core: Arc<Core>,
     pub(crate) restored: Option<Restored>,
+    /// Where the data of an offline library is, until the app ends.
+    pub(crate) temporary: Mutex<Option<TempDir>>,
     /// Only `None` while dropping.
     runtime: Option<Runtime>,
 }
@@ -52,6 +56,8 @@ pub(crate) struct Core {
     /// Where the data of the app is.
     pub folder: Arc<Path>,
     pub disk: Disk,
+    /// The job that works with this copy.
+    pub job: Option<JobId>,
     pub secrets: Arc<dyn SecretStore>,
     pub consents: Arc<Consents>,
     pub thumbnails: Arc<ThumbnailCache>,
@@ -69,6 +75,10 @@ pub(crate) struct Core {
     pub trakt_login: Arc<Mutex<Option<String>>>,
     /// Counts the syncs that were started.
     pub syncs: Arc<Mutex<u64>>,
+    /// What was opened, when it can only be read.
+    pub offline: Option<Arc<Offline>>,
+    /// The offline library could not be brought up to date, and the user knows.
+    pub offline_failed: Arc<AtomicBool>,
     item_changes: Arc<Mutex<()>>,
     /// Keeps other processes away until the last job has ended.
     _lock: Arc<File>,
@@ -142,7 +152,27 @@ impl App {
         let lock = lock::take(data_folder)?;
         let consents = Consents::load(config_folder, data_folder);
         let restored = backup::restore(data_folder, &consents);
-        let store = Store::open(&data_folder.join(backup::DATABASE))?;
+        backup::remove_copies(data_folder);
+        let database = data_folder.join(backup::DATABASE);
+        if !database.exists() {
+            forget_id(data_folder).map_err(Error::DataFolder)?;
+        }
+        let store = Store::open(&database)?;
+        let (mut app, events) = Self::build(data_folder, lock, consents, store, secrets, services, None)?;
+        app.restored = restored;
+        Ok((app, events))
+    }
+
+    /// With `offline`, nothing can be changed.
+    pub(crate) fn build(
+        data_folder: &Path,
+        lock: File,
+        consents: Consents,
+        store: Store,
+        secrets: Box<dyn SecretStore>,
+        services: Box<dyn Services>,
+        offline: Option<Offline>,
+    ) -> Result<(Self, Receiver<AppEvent>)> {
         let thumbnails =
             ThumbnailCache::open(&data_folder.join("thumbnails"), THUMBNAIL_BYTES).map_err(Error::DataFolder)?;
         let runtime = Builder::new_multi_thread()
@@ -153,12 +183,18 @@ impl App {
             .map_err(Error::DataFolder)?;
         let (sender, receiver) = async_channel::unbounded();
         let events = Events::new(sender);
-        let interrupted_renames = open_runs(&store)?;
         let jobs = JobQueue::new(events.clone(), runtime.handle().clone());
+        let mut interrupted_renames = HashSet::new();
+        if offline.is_some() {
+            jobs.close();
+        } else {
+            interrupted_renames = open_runs(&store)?;
+        }
         let core = Core {
             store: Arc::new(store),
             folder: data_folder.into(),
-            disk: Disk::Write,
+            disk: if offline.is_some() { Disk::Keep } else { Disk::Write },
+            job: None,
             secrets: secrets.into(),
             consents: Arc::new(consents),
             thumbnails: Arc::new(thumbnails),
@@ -172,11 +208,14 @@ impl App {
             server_refresh: Arc::default(),
             trakt_login: Arc::default(),
             syncs: Arc::default(),
+            offline: offline.map(Arc::new),
+            offline_failed: Arc::default(),
             item_changes: Arc::default(),
             _lock: Arc::new(lock),
             calls: Arc::default(),
         };
-        Ok((Self { core: Arc::new(core), restored, runtime: Some(runtime) }, receiver))
+        let temporary = Mutex::default();
+        Ok((Self { core: Arc::new(core), restored: None, temporary, runtime: Some(runtime) }, receiver))
     }
 
     /// Runs blocking work on a thread of the app.
@@ -212,6 +251,8 @@ impl App {
         let start = Instant::now();
         self.core.events.watch().stop();
         self.core.jobs.close();
+        // The app may end without dropping anything.
+        let _temporary = self.temporary.lock().unwrap_or_else(PoisonError::into_inner).take();
         while self.core.jobs.is_running() || self.core.calls.load(Ordering::Acquire) > 0 {
             if start.elapsed() >= limit {
                 return false;

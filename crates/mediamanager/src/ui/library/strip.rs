@@ -86,7 +86,7 @@ impl LibraryView {
             .child(self.views_menu(cx))
             .child(div().flex_1())
             .child(self.sort_menu(wide, cx))
-            .when(wide && layout == Layout::Posters, |strip| {
+            .when(wide && matches!(layout, Layout::Posters | Layout::Folders), |strip| {
                 strip.child(
                     div()
                         .w(px(104.))
@@ -148,6 +148,7 @@ fn layout_choice(library: LibraryId, current: Layout, cx: &gpui_kit::App) -> imp
         choice(Layout::Posters, t("library.posters"), "layout-grid"),
         choice(Layout::Shelf, t("library.shelf"), "library"),
         choice(Layout::Table, t("library.table"), "table-2"),
+        choice(Layout::Folders, t("library.folders"), "folder-tree"),
     ];
     segments("layout", t("library.view"), choices, cx)
 }

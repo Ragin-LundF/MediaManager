@@ -11,9 +11,9 @@ use mm_domain::ids::{ItemRef, MovieId, MovieSetId, Timestamp};
 use mm_domain::library::{Library, LibraryKind};
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::{Certification, ExternalId, PersonRole, Provider, UserState};
-use mm_domain::movies::{Movie, MovieSet, SetMovie};
+use mm_domain::movies::{Movie, MovieLayout, MovieSet, SetMovie};
 use mm_domain::release::{Edition, MediaSource, Resolution};
-use mm_domain::rows::AttentionFlag as Flag;
+use mm_domain::rows::{AttentionFlag as Flag, Home};
 use mm_domain::streams::HdrFormat;
 use mm_store::{Error, Store};
 use time::Date;
@@ -99,8 +99,19 @@ fn a_row_sums_up_the_movie_and_its_versions() {
     assert_eq!(row.video_codec.as_deref(), Some("hevc"));
     assert_eq!(row.audio_languages, ["en", "fr", "de"]);
     assert_eq!(row.poster.unwrap().file_id, saved.files[3].id);
+    assert_eq!(row.home, Home { root: library.roots[0].id, folder: "Glass Harbor".into(), is_shared: false });
     assert!(row.watched);
     assert_eq!(row.attention, []);
+}
+
+#[test]
+fn a_row_tells_whether_its_folder_is_for_several_movies() {
+    let (fixture, library) = with_library();
+    let mut shared = movie(&library, "Comedy", vec![file(&library, "Comedy/heat.mkv", FileRole::Video)]);
+    shared.layout = MovieLayout::SharedFolder;
+    save(&fixture.store, &shared);
+    let home = fixture.store.movie_rows(None).unwrap().remove(0).home;
+    assert_eq!((home.folder, home.is_shared), ("Comedy".into(), true));
 }
 
 #[test]

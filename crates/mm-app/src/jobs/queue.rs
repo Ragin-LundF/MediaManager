@@ -11,6 +11,7 @@ use super::conflict::{conflict, conflicts_with_placing, key, uses_files};
 use super::{JobContext, JobStatus, Stop};
 use crate::AppEvent;
 use crate::events::Events;
+use crate::record::{ChangedFile, ChangedFiles, ERRORS_PER_JOB, EndedJob};
 use crate::retry::Task;
 
 /// Jobs of one kind that run at once, over all libraries.
@@ -42,6 +43,7 @@ struct State {
 struct Job {
     status: JobStatus,
     errors: Vec<ItemError>,
+    files: ChangedFiles,
     /// What programs of the user wrote.
     output: String,
     cancel: Arc<AtomicBool>,
@@ -89,20 +91,21 @@ impl JobQueue {
     pub fn start_once(
         &self,
         kind: JobKind,
-        library: LibraryId,
+        library: impl Into<Option<LibraryId>>,
         is_quiet: bool,
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
+        let library = library.into();
         let is_same = |job: &&mut Job| {
             let progress = &job.status.progress;
-            progress.state == JobState::Queued && progress.kind == kind && job.status.library == Some(library)
+            progress.state == JobState::Queued && progress.kind == kind && job.status.library == library
         };
         let mut state = self.lock();
         if let Some(waiting) = state.jobs.iter_mut().find(is_same) {
             waiting.status.is_quiet &= is_quiet;
             return waiting.status.progress.id;
         }
-        let id = self.add(&mut state, kind, Some(library), is_quiet, Box::new(work));
+        let id = self.add(&mut state, kind, library, is_quiet, Box::new(work));
         self.run_next(&mut state);
         id
     }
@@ -113,6 +116,12 @@ impl JobQueue {
 
     pub(super) fn is_quiet(&self, id: JobId) -> bool {
         self.lock().find(id).is_some_and(|job| job.status.is_quiet)
+    }
+
+    pub(super) fn say_aloud(&self, id: JobId) {
+        if let Some(job) = self.lock().find(id) {
+            job.status.is_quiet = false;
+        }
     }
 
     pub fn errors(&self, id: JobId) -> Vec<ItemError> {
@@ -172,6 +181,7 @@ impl JobQueue {
             if job.status.progress.state == JobState::Queued {
                 dropped.push(job.work.take());
                 job.status.progress.state = JobState::Cancelled;
+                self.0.events.record_job(job.ended());
                 self.0.events.send(AppEvent::Job(job.status.clone()));
             }
         }
@@ -184,6 +194,9 @@ impl JobQueue {
     pub(super) fn update(&self, id: JobId, change: impl FnOnce(&mut JobProgress)) {
         if let Some(job) = self.lock().find(id) {
             change(&mut job.status.progress);
+            if !is_active(job) {
+                self.0.events.record_job(job.ended());
+            }
             self.0.events.send(AppEvent::Job(job.status.clone()));
         }
     }
@@ -193,6 +206,14 @@ impl JobQueue {
             job.status.progress.error_count = job.status.progress.error_count.saturating_add(1);
             job.errors.push(error);
         }
+    }
+
+    /// Gives the file back when the job does not run any more.
+    pub fn add_file(&self, id: JobId, file: ChangedFile) -> Option<ChangedFile> {
+        let mut state = self.lock();
+        let Some(job) = state.find(id).filter(|job| is_active(job)) else { return Some(file) };
+        job.files.add(file);
+        None
     }
 
     /// Keeps the jobs that need all files of a library from starting, until [`Self::end_placing`]. `false` while one of
@@ -262,6 +283,7 @@ impl JobQueue {
         state.jobs.push(Job {
             status,
             errors: Vec::new(),
+            files: ChangedFiles::default(),
             output: String::new(),
             cancel: Arc::default(),
             work,
@@ -312,6 +334,14 @@ impl JobQueue {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Job {
+    /// All that is worth remembering, before anybody can dismiss it.
+    fn ended(&mut self) -> EndedJob {
+        let errors = self.errors.iter().take(ERRORS_PER_JOB).cloned().collect();
+        EndedJob { status: self.status.clone(), errors, files: std::mem::take(&mut self.files) }
     }
 }
 
@@ -401,6 +431,26 @@ mod tests {
             Ok(())
         });
         (id, sender)
+    }
+
+    #[test]
+    fn a_new_step_is_shown_at_once() {
+        let (_runtime, queue, _events) = queue();
+        let (end, ended) = mpsc::channel::<()>();
+        let scan = queue.start(JobKind::Scan, Some(A), move |job| {
+            job.set_progress(300, None, String::new);
+            job.set_progress(0, Some(120), String::new);
+            let _ = ended.recv();
+            Ok(())
+        });
+        let start = Instant::now();
+        let progress = || queue.statuses().iter().find(|job| job.progress.id == scan).unwrap().progress.clone();
+        while progress().total.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "still the files of the step before");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(progress().done, 0);
+        drop(end);
     }
 
     #[test]

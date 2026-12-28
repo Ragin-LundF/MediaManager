@@ -20,7 +20,7 @@ use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::title::Title;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, field, segments};
-use crate::ui::widgets::{choices, toast};
+use crate::ui::widgets::{choices, toast, toast_problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -72,7 +72,10 @@ impl LibraryView {
     fn scopes(&self, cx: &App) -> Vec<(Scope, usize)> {
         let all = LibraryData::global(cx).shelf(self.library).map_or(0, Shelf::count);
         let selected = (!self.selection.is_empty()).then_some((Scope::Selected, self.selection.len()));
-        let shown = (!self.filter.is_empty()).then_some((Scope::Shown, self.arranged.shown.len()));
+        let fitting = self.arranged.fitting().len();
+        // An open folder shows less than all, too.
+        let shows_less = !self.filter.is_empty() || self.arranged.level.is_some() && fitting < all;
+        let shown = shows_less.then_some((Scope::Shown, fitting));
         selected.into_iter().chain(shown).chain([(Scope::All, all)]).collect()
     }
 
@@ -80,7 +83,7 @@ impl LibraryView {
     fn items_of(&self, scope: Scope, cx: &App) -> Task<Vec<ItemRef>> {
         match scope {
             Scope::Selected => Task::ready(self.selected_titles().map(Title::item).collect()),
-            Scope::Shown => Task::ready(self.shown_titles().map(Title::item).collect()),
+            Scope::Shown => Task::ready(self.fitting_titles().map(Title::item).collect()),
             Scope::All => {
                 let (titles, order) = (Arc::clone(&self.titles), self.order);
                 cx.background_spawn(async move {
@@ -118,7 +121,7 @@ impl Export {
                 let _ = cx.update(|window, cx| match done {
                     Ok(1) => toast(t("export.done_one"), window, cx),
                     Ok(count) => toast(tr("export.done", &[("n", &number(count))]), window, cx),
-                    Err(error) => toast(error_text(&error), window, cx),
+                    Err(error) => toast_problem(error_text(&error), window, cx),
                 });
             })
             .detach();

@@ -240,6 +240,7 @@ fn ignored_files_and_folders_are_left_out() {
         "Heat/skipped/x.mkv",
         ".hidden/x.mkv",
         "$RECYCLE.BIN/x.mkv",
+        "#recycle/movie/x.mkv",
         "private/.nomedia",
         "private/deep/x.mkv",
         ".45/.45.mp4",

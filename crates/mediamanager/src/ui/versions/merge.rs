@@ -18,7 +18,7 @@ use crate::app::commands::{self, Command};
 use crate::app::i18n::{t, tr};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::{choices, pick_row, toast};
+use crate::ui::widgets::{choices, pick_row, toast_problem};
 
 struct Merge {
     library: LibraryId,
@@ -51,7 +51,7 @@ pub fn open(library: LibraryId, movies: Vec<Movie>, window: &mut Window, cx: &mu
         return;
     }
     if movies.iter().any(|movie| movie.root_id != movies[0].root_id) {
-        toast(t("merge.other_folder"), window, cx);
+        toast_problem(t("merge.other_folder"), window, cx);
         return;
     }
     let count = movies.len();

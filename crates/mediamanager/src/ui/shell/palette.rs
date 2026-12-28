@@ -13,10 +13,12 @@ use mm_domain::ids::ItemRef;
 
 use super::Workspace;
 use crate::app::actions::{
-    AddLibrary, ExportList, Go, OpenSettings, SaveView, ScanLibrary, SetTheme, ShowDuplicates, ShowMatch, ShowRename,
-    SwitchMode, UpdateRatings, theme_name,
+    AddLibrary, ExportList, Go, OpenSettings, SaveView, ScanLibrary, SetTheme, ShowDuplicates, ShowLog, ShowMatch,
+    ShowRename, SwitchMode, UpdateRatings, theme_name,
 };
 use crate::app::arrange;
+use crate::app::commands::read_only;
+use crate::app::folders::{Place, search_start};
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::route::{Route, Show};
@@ -76,7 +78,7 @@ fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App
 
     let library = workspace.read(cx).library;
     if let Some(library) = library.filter(|_| !query.is_empty()) {
-        let (items, targets) = title_items(&query, library, cx);
+        let (items, targets) = title_items(&query, library, workspace.read(cx).open_folder(library, cx), cx);
         if !targets.is_empty() {
             command = command.group(CommandGroup::new().label(t("palette.titles")).items(items));
             actions.push(targets);
@@ -94,7 +96,7 @@ fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App
         groups.push((label, offers.collect()));
     }
     groups.push((t("palette.views").to_owned(), library.map_or_default(|library| views(library, cx))));
-    groups.push((t("palette.actions").to_owned(), commands(library, page.is_some())));
+    groups.push((t("palette.actions").to_owned(), commands(library, page.is_some(), read_only(cx).is_some())));
     for (label, offers) in groups {
         let (items, targets): (Vec<_>, Vec<_>) = offers
             .into_iter()
@@ -119,7 +121,12 @@ fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App
     })
 }
 
-fn title_items(query: &str, library: mm_domain::ids::LibraryId, cx: &App) -> (Vec<CommandItem>, Vec<Box<dyn Action>>) {
+fn title_items(
+    query: &str,
+    library: mm_domain::ids::LibraryId,
+    open: Option<&Place>,
+    cx: &App,
+) -> (Vec<CommandItem>, Vec<Box<dyn Action>>) {
     let data = LibraryData::global(cx);
     // The current library first.
     let mut libraries: Vec<_> = data.libraries().iter().collect();
@@ -129,7 +136,8 @@ fn title_items(query: &str, library: mm_domain::ids::LibraryId, cx: &App) -> (Ve
 
     let mut items = Vec::new();
     let mut actions: Vec<Box<dyn Action>> = Vec::new();
-    let in_library = data.shelf(library).map_or(0, |shelf| arrange::search(shelf.titles.iter(), query, 0).1);
+    let open = open.cloned().unwrap_or_default();
+    let in_library = data.shelf(library).map_or(0, |shelf| search_start(&shelf.titles, query, &open).1);
     if count > TITLES && in_library > 0 {
         let label = tr("palette.show_all", &[("n", &number(in_library)), ("q", &query)]);
         items.push(command_item("library", label.into()));
@@ -182,10 +190,10 @@ fn views(library: mm_domain::ids::LibraryId, cx: &App) -> Vec<Offer> {
     views.map(|view| -> Offer { ("bookmark", view.name.clone(), Box::new(Go(view.route(library)))) }).collect()
 }
 
-/// `on_page`: the library is on screen.
-fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool) -> Vec<Offer> {
+/// `on_page`: the library is on screen. `is_read_only`: nothing that changes something is offered.
+fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool, is_read_only: bool) -> Vec<Offer> {
     let mut commands: Vec<Offer> = Vec::new();
-    if let Some(id) = library {
+    if let Some(id) = library.filter(|_| !is_read_only) {
         let show = Show { gap: Some(Gap::Poster), ..Show::default() };
         commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
         commands.push(("refresh-cw", t("palette.scan").to_owned(), Box::new(ScanLibrary)));
@@ -198,11 +206,14 @@ fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool) -> Vec<Of
         ));
     }
     commands.push(("clapperboard", t("palette.duplicates").to_owned(), Box::new(ShowDuplicates)));
+    commands.push(("scroll-text", t("palette.log").to_owned(), Box::new(ShowLog)));
     if on_page {
         commands.push(("bookmark-plus", t("views.save").to_owned(), Box::new(SaveView)));
         commands.push(("file-output", t("menu.export").to_owned(), Box::new(ExportList)));
     }
-    commands.push(("plus", t("shell.add_library").to_owned(), Box::new(AddLibrary)));
+    if !is_read_only {
+        commands.push(("plus", t("shell.add_library").to_owned(), Box::new(AddLibrary)));
+    }
     commands.push(("settings", t("shell.settings").to_owned(), Box::new(OpenSettings)));
     commands.push(("palette", t("palette.mode").to_owned(), Box::new(SwitchMode)));
     commands.extend(THEMES.into_iter().map(|name| {

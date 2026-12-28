@@ -92,6 +92,7 @@ impl App {
         let core = Arc::clone(&self.core);
         let task = Task::Work(library, items.clone(), work.clone());
         let id = self.core.jobs.start(kind, Some(library), move |job| {
+            let core = core.for_job(job);
             let work = work.prepare(&core, library, &files)?;
             each(&core, &files, &targets(&core.store, &items)?, job, work)
         });

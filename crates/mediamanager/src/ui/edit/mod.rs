@@ -20,13 +20,14 @@ use crate::app::actions::{Back, Go};
 use crate::app::backend::{code_text, error_text};
 use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
+use crate::app::logbook::Logbook;
 use crate::app::route::Route;
 use crate::ui::confirm::{Asked, Question, ask};
 use crate::ui::shell::{GoOn, Page, WIDE};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::form::{FieldId, Form, FormEvent, Group, Save, Value};
-use crate::ui::widgets::{ask_to_save, counter, crumb, empty, toast};
+use crate::ui::widgets::{ask_to_save, counter, crumb, empty, toast, toast_problem};
 
 /// `None` when the user does not want to save after all.
 pub type Saving = Asked<Saved>;
@@ -228,7 +229,11 @@ impl EditPage {
             return;
         };
         match result {
-            Err(error) => self.state = State::Failed(error_text(&error)),
+            Err(error) => {
+                let text = error_text(&error);
+                Logbook::note(text.clone(), true, cx);
+                self.state = State::Failed(text);
+            }
             Ok(Saved { problems, next }) => {
                 self.is_done = true;
                 match problems.first() {
@@ -236,7 +241,7 @@ impl EditPage {
                     Some(first) => {
                         let values: [(&str, &dyn std::fmt::Display); 2] =
                             [("n", &problems.len()), ("cause", &code_text(first.code))];
-                        toast(tr("form.saved_without_files", &values), window, cx);
+                        toast_problem(tr("form.saved_without_files", &values), window, cx);
                     }
                 }
                 // Deferred: both ask this page whether it may go.

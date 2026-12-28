@@ -10,6 +10,7 @@ use gpui_kit::{
 use mm_domain::settings::{ScanInterval, Settings};
 
 use super::backup;
+use super::offline::OfflineRows;
 use super::word_list::WordList;
 use crate::app::backend::Backend;
 use crate::app::i18n::t;
@@ -20,6 +21,7 @@ use crate::ui::widgets::controls::{PushButton, Segment, segments, toggle};
 pub struct SystemPane {
     skipped: Entity<WordList>,
     bad_words: Entity<WordList>,
+    offline: Entity<OfflineRows>,
 }
 
 impl SystemPane {
@@ -42,7 +44,7 @@ impl SystemPane {
                 cx,
             )
         });
-        Self { skipped, bad_words }
+        Self { skipped, bad_words, offline: cx.new(OfflineRows::new) }
     }
 }
 
@@ -51,6 +53,7 @@ impl Render for SystemPane {
         div()
             .child(section(t("settings.media_files"), cx))
             .child(ask_before_writing(cx))
+            .child(delete_without_trash(cx))
             .child(section(t("settings.scanning"), cx))
             .child(at_start(cx))
             .child(watch_folders(cx))
@@ -60,6 +63,8 @@ impl Render for SystemPane {
             .child(section(t("settings.tools"), cx))
             .child(ffprobe(cx))
             .child(ytdlp(cx))
+            .child(section(t("settings.offline"), cx))
+            .child(self.offline.clone())
             .child(section(t("settings.backups"), cx))
             .child(backup::back_up_row(cx))
             .child(backup::restore_row(cx))
@@ -75,6 +80,13 @@ fn ask_before_writing(cx: &App) -> SettingRow {
     let switch = toggle(key, t(key), settings(cx).ask_before_writing, cx)
         .on_change(|on, _, cx| change_settings(cx, |settings| settings.ask_before_writing = *on));
     SettingRow::new(key).detail(t("settings.ask_before_writing_detail")).control(switch)
+}
+
+fn delete_without_trash(cx: &App) -> SettingRow {
+    let key = "settings.delete_without_trash";
+    let switch = toggle(key, t(key), settings(cx).delete_without_trash, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.delete_without_trash = *on));
+    SettingRow::new(key).detail(t("settings.delete_without_trash_detail")).control(switch)
 }
 
 fn at_start(cx: &App) -> SettingRow {

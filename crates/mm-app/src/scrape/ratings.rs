@@ -14,7 +14,7 @@ use mm_providers::ProviderError;
 use rayon::prelude::*;
 
 use super::sources::put_main_first;
-use super::{Fetched, Sources, THREADS, Title, Wanted, find_episode};
+use super::{Fetched, JobSources, THREADS, Title, Wanted, find_episode};
 use crate::app::Core;
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
 use crate::jobs::{Connection, JobContext, Stop};
@@ -44,7 +44,7 @@ pub(crate) fn start(
     let task = Task::Ratings(library, items.clone(), files.clone());
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Ratings, Some(library), move |job| {
-        run(&shared, library, &retry::only(&shared.store, items, failed)?, &files, job)
+        run(&shared.for_job(job), library, &retry::only(&shared.store, items, failed)?, &files, job)
     });
     core.jobs.keep_task(id, task);
     id
@@ -59,8 +59,13 @@ fn run(
 ) -> std::result::Result<(), Stop> {
     let scope = Scope::load(&core.store, library)?;
     let targets = targets(&core.store, items)?;
-    let update =
-        Update { core, scope: &scope, files, sources: Sources::new(core, &scope), connection: Connection::new(job) };
+    let update = Update {
+        core,
+        scope: &scope,
+        files,
+        sources: JobSources::new(core, &scope, &targets),
+        connection: Connection::new(job),
+    };
     job.set_progress(0, u32::try_from(targets.len()).ok(), String::new);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(THREADS).build().map_err(|error| {
         tracing::error!(%error, "no threads for ratings");
@@ -92,7 +97,7 @@ struct Update<'a> {
     core: &'a Core,
     scope: &'a Scope,
     files: &'a Files,
-    sources: Sources,
+    sources: JobSources<'a>,
     connection: Connection<'a>,
 }
 
@@ -119,7 +124,7 @@ impl Update<'_> {
             Title::Movie(movie) => &movie.metadata.ids,
             Title::Show(series) => &series.show.metadata.ids,
         };
-        let found = match self.ask(ids)? {
+        let found = match self.ask(target.item(), ids)? {
             Ok(found) => found,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -147,14 +152,18 @@ impl Update<'_> {
         Ok(Ok(problems))
     }
 
-    fn ask(&self, ids: &[ExternalId]) -> std::result::Result<std::result::Result<Fetched, ErrorCode>, Stop> {
+    fn ask(
+        &self,
+        item: ItemRef,
+        ids: &[ExternalId],
+    ) -> std::result::Result<std::result::Result<Fetched, ErrorCode>, Stop> {
         let is_offline = |error: &Error| matches!(error, Error::Provider(ProviderError::Offline));
-        match self.connection.ask(|| self.sources.all_of(ids, Wanted::Ratings), is_offline)? {
+        let sources = self.sources.of(item);
+        let has_others = sources.has_several() || self.sources.has_other_main();
+        match self.connection.ask(|| sources.all_of(ids, Wanted::Ratings), is_offline)? {
             Ok(found) => Ok(Ok(found)),
             // The other items would fail too.
-            Err(Error::Provider(error)) if error.code() == ErrorCode::Unauthorized && !self.sources.has_several() => {
-                Err(error.into())
-            }
+            Err(Error::Provider(error)) if error.code() == ErrorCode::Unauthorized && !has_others => Err(error.into()),
             Err(Error::Provider(error)) => Ok(Err(error.code())),
             Err(_) => Ok(Err(ErrorCode::NoMatch)),
         }

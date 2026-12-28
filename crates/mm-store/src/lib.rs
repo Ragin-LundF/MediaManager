@@ -27,5 +27,6 @@ mod store;
 mod user_data;
 
 pub use error::{Error, Result};
+pub use files::ShownImage;
 pub use rename_journal::FileBefore;
 pub use store::Store;

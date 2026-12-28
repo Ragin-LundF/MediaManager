@@ -50,9 +50,15 @@ pub const TEXTS: &[Text] = &[
         "Ausgeblendet. Der Filter findet es unter Dateien wieder.",
     ),
     ("command.demo", "Not in the demo", "Nicht in der Demo"),
+    (
+        "command.read_only",
+        "This is an offline library, it can only be read",
+        "Das ist eine Offline-Bibliothek, sie lässt sich nur ansehen",
+    ),
     ("command.offline", "The drive is not connected", "Das Laufwerk ist nicht verbunden"),
     ("filter.title", "Filter", "Filter"),
     ("filter.clear", "Clear all", "Alle entfernen"),
+    ("facet.type", "Type", "Art"),
     ("facet.watched", "Watched", "Gesehen"),
     ("facet.is_watched", "Watched", "Gesehen"),
     ("facet.not_watched", "Not watched", "Nicht gesehen"),
@@ -85,6 +91,12 @@ pub const TEXTS: &[Text] = &[
     ("library.posters", "Posters", "Poster"),
     ("library.shelf", "Shelf", "Regal"),
     ("library.table", "Table", "Tabelle"),
+    ("library.folders", "Folders", "Ordner"),
+    ("folders.path", "Open folder", "Geöffneter Ordner"),
+    ("folders.count", "{n} titles", "{n} Titel"),
+    ("folders.count_one", "1 title", "1 Titel"),
+    ("folders.selected", "{a} of {b} selected", "{a} von {b} ausgewählt"),
+    ("folders.select", "Select all titles in here", "Alle Titel hierin auswählen"),
     ("library.size", "Poster size", "Postergröße"),
     ("library.unknown", "Unknown title", "Unbekannter Titel"),
     ("library.resolution", "Resolution", "Auflösung"),
@@ -148,6 +160,11 @@ pub const TEXTS: &[Text] = &[
         "The folder {path} is not connected. Its titles are shown from the last scan and cannot be changed.",
         "Der Ordner {path} ist nicht verbunden. Du siehst den Stand vom letzten Einlesen, Änderungen sind nicht möglich.",
     ),
+    (
+        "library.reading",
+        "Your titles appear here as soon as they are read.",
+        "Deine Titel erscheinen hier, sobald sie eingelesen sind.",
+    ),
     ("library.empty", "This shelf is empty", "Dieses Regal ist leer"),
     (
         "library.empty_text",
@@ -170,6 +187,13 @@ pub const TEXTS: &[Text] = &[
         "Diese Videos liegen in einem Ordner für Extras, aber kein Film daneben passt dazu. Ist eines ein Film, \
          verschiebe es in einen Ordner mit dessen Namen. Gehört es zu einem Film, lass den Namen wie beim Film \
          beginnen. Lies dann neu ein.",
+    ),
+    (
+        "unassigned.help_mixed",
+        "These videos belong to nothing yet. Move an episode into a folder named after its series, for example \
+         Dark/Season 1. Extras need a movie next to them whose name starts the same. Then scan again.",
+        "Diese Videos gehören noch zu nichts. Verschiebe eine Folge in einen Ordner mit dem Namen ihrer Serie, zum \
+         Beispiel Dark/Season 1. Extras brauchen einen Film daneben, dessen Name genauso beginnt. Lies dann neu ein.",
     ),
     ("library.loading", "Loading the shelf", "Das Regal wird geladen"),
 ];

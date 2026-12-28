@@ -8,7 +8,7 @@ use std::fmt::Display;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use format::{date, decimal, language, moment, number, size};
+pub use format::{clock, date, decimal, language, moment, number, size};
 
 /// Key, English, German.
 type Text = (&'static str, &'static str, &'static str);

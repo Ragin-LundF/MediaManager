@@ -14,25 +14,24 @@ use super::code;
 use crate::app::backend::{code_text, error_text};
 use crate::app::edit_values::Problem;
 use crate::app::i18n::{t, tr};
-use crate::ui::widgets::toast_anywhere;
+use crate::ui::widgets::{problem_anywhere, toast_anywhere};
 
 /// More episodes in one file are a typing mistake.
 const MOST_IN_FILE: u32 = 100;
 
 /// Tells what came of it.
 fn tell(done: &'static str, answer: &Result<EpisodeChanges>, cx: &mut App) {
-    let text = match answer {
-        Err(error) => error_text(error),
+    match answer {
+        Err(error) => problem_anywhere(error_text(error), cx),
         Ok(changes) => match changes.problems.first() {
-            None => t(done).to_owned(),
+            None => toast_anywhere(t(done), cx),
             Some(first) => {
                 let values: [(&str, &dyn std::fmt::Display); 2] =
                     [("n", &changes.problems.len()), ("cause", &code_text(first.code))];
-                tr("form.saved_without_files", &values)
+                problem_anywhere(tr("form.saved_without_files", &values), cx);
             }
         },
-    };
-    toast_anywhere(text, cx);
+    }
 }
 
 /// "S02E05-E07", or "S02E05E09" when some are left out between.

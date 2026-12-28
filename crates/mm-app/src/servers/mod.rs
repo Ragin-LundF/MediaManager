@@ -45,6 +45,9 @@ impl App {
 }
 
 pub(crate) fn client(core: &Core, server: MediaServer, connection: &ServerConnection) -> Result<MediaServerClient> {
+    if core.offline.is_some() {
+        return Err(Error::ReadOnly);
+    }
     if connection.address.trim().is_empty() {
         return Err(ProviderError::InvalidAddress.into());
     }

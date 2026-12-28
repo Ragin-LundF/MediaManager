@@ -15,12 +15,15 @@ use super::title::{Title, TitleRow};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Criterion {
+    Movie,
+    Show,
     Watched(bool),
     Genre(String),
     /// First year of ten.
     Decade(u16),
     /// Whole points from 5 to 9; everything lower is 0.
     Rating(u8),
+    /// [`Resolution::Sd`] is everything below 720p.
     Resolution(Resolution),
     Hdr(HdrFormat),
     Codec(String),
@@ -39,6 +42,7 @@ pub enum Criterion {
 /// A group of criteria in the filter. The order is the one of the filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Facet {
+    Type,
     Watched,
     Genre,
     Year,
@@ -55,6 +59,7 @@ pub enum Facet {
 impl Criterion {
     pub fn facet(&self) -> Facet {
         match self {
+            Self::Movie | Self::Show => Facet::Type,
             Self::Watched(_) => Facet::Watched,
             Self::Genre(_) => Facet::Genre,
             Self::Decade(_) => Facet::Year,
@@ -83,7 +88,7 @@ impl Criterion {
 /// The values of a facet and how many titles have each.
 pub type FacetValues = (Facet, Vec<(Criterion, usize)>);
 
-/// Everything `titles` can be filtered by. Hidden ones only count as hidden.
+/// Everything `titles` can be filtered by. Hidden ones only count as hidden. The type says nothing when all have the same.
 pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
     let mut counts: HashMap<Criterion, usize> = HashMap::new();
     for title in titles {
@@ -96,8 +101,9 @@ pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
     values.sort_by_cached_key(|(criterion, count)| {
         (criterion.facet(), Reverse(criterion.rank()), Reverse(*count), format!("{criterion:?}"))
     });
-    let groups = values.chunk_by(|(a, _), (b, _)| a.facet() == b.facet());
-    groups.map(|group| (group[0].0.facet(), group.to_vec())).collect()
+    let groups =
+        values.chunk_by(|(a, _), (b, _)| a.facet() == b.facet()).map(|group| (group[0].0.facet(), group.to_vec()));
+    groups.filter(|(facet, values)| *facet != Facet::Type || values.len() > 1).collect()
 }
 
 /// Whether `title` has one of the `chosen` values of every facet that has any.
@@ -110,15 +116,29 @@ pub fn fits(title: &Title, chosen: &[Criterion]) -> bool {
 }
 
 fn criteria_of(title: &Title) -> Vec<Criterion> {
-    let mut criteria = vec![Criterion::Watched(title.is_watched())];
+    let kind = match &title.row {
+        TitleRow::Movie(_) => Criterion::Movie,
+        TitleRow::Show(_) => Criterion::Show,
+    };
+    let mut criteria = vec![kind, Criterion::Watched(title.is_watched())];
     criteria.extend(title.genres().iter().cloned().map(Criterion::Genre));
     criteria.extend(title.tags().iter().cloned().map(Criterion::Tag));
     criteria.extend(title.year().map(|year| Criterion::Decade(year / 10 * 10)));
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 to 10")]
     let points = title.rating().map(|rating| rating.clamp(0., 9.) as u8);
     criteria.extend(points.map(|points| Criterion::Rating(if points < 5 { 0 } else { points })));
+    let mut resolutions = match &title.row {
+        TitleRow::Movie(row) => row.resolution.into_iter().collect(),
+        TitleRow::Show(row) => row.resolutions.clone(),
+    };
+    for resolution in &mut resolutions {
+        if *resolution < Resolution::P720 {
+            *resolution = Resolution::Sd;
+        }
+    }
+    resolutions.dedup();
+    criteria.extend(resolutions.into_iter().map(Criterion::Resolution));
     if let TitleRow::Movie(row) = &title.row {
-        criteria.extend(row.resolution.map(Criterion::Resolution));
         criteria.extend(row.source.map(Criterion::Source));
         criteria.extend(row.video_codec.clone().map(Criterion::Codec));
         criteria.extend(row.hdr.iter().copied().map(Criterion::Hdr));
@@ -156,5 +176,29 @@ mod tests {
         assert_eq!(values(Facet::Resolution)[0].0, Criterion::Resolution(Resolution::P2160));
         assert_eq!(values(Facet::Watched).iter().map(|(_, count)| count).sum::<usize>(), titles.len());
         assert!(!facets.iter().any(|(facet, _)| *facet == Facet::Files), "nothing to filter by");
+    }
+
+    #[test]
+    fn the_type_is_offered_only_where_there_are_both() {
+        let mut titles = demo::movies();
+        let first = |titles: &[Title]| facets(titles).remove(0);
+        assert_eq!(first(&titles).0, Facet::Watched);
+        let count = titles.len();
+        titles.push(demo::show());
+        assert_eq!(first(&titles), (Facet::Type, vec![(Criterion::Movie, count), (Criterion::Show, 1)]));
+        assert_eq!(titles.iter().filter(|title| fits(title, &[Criterion::Show])).count(), 1);
+    }
+
+    #[test]
+    fn a_show_has_the_resolutions_of_all_episodes_and_small_ones_are_one_value() {
+        let mut title = demo::show();
+        let TitleRow::Show(row) = &mut title.row else { panic!("a show") };
+        row.resolutions = vec![Resolution::Sd, Resolution::P576, Resolution::P1080];
+        let titles = [title];
+        let facets = facets(&titles);
+        let (_, values) = facets.iter().find(|(facet, _)| *facet == Facet::Resolution).unwrap();
+        let value = Criterion::Resolution;
+        assert_eq!(values[..], [(value(Resolution::P1080), 1), (value(Resolution::Sd), 1)]);
+        assert!(fits(&titles[0], &[value(Resolution::Sd)]) && !fits(&titles[0], &[value(Resolution::P720)]));
     }
 }

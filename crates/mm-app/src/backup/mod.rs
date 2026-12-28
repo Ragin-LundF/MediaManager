@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 
 use mm_domain::jobs::ErrorCode;
 use mm_domain::settings::Settings;
+use mm_store::Store;
 use mm_store::backup::{open_backup, settle};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 
-use crate::{App, Error, Reply, Result, lock};
+use crate::{App, Error, FileChangeKind, Reply, Result, lock};
 pub(crate) use restore::restore;
 
 /// How libraries are shown, beside the database.
@@ -27,6 +28,8 @@ const CHECKED: &str = "restore.new";
 const ACCEPTED: &str = "restore";
 /// The last backup that could not take the place of the data.
 const REFUSED: &str = "restore.failed";
+/// Begins the names of folders for [`place_for_copy`].
+const COPY_PREFIX: &str = ".copy-";
 /// Far more than any library needs: 5,000 movies are about 50 MB.
 const LARGEST: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -61,13 +64,16 @@ impl App {
                 return Err(Error::File(ErrorCode::InvalidPath));
             }
             // SQLite does not get along with every drive.
-            let copy = tempfile::tempdir_in(&core.folder).map_err(Error::DataFolder)?;
+            let copy = place_for_copy(&core.folder)?;
             let copy = copy.path().join(DATABASE);
             core.store.back_up(&copy, Some(&looks_of(&core.folder)))?;
+            let kind = FileChangeKind::of_write(&target);
             hand_over(&copy, &folder, &target).map_err(|error| {
                 tracing::warn!(%error, "the backup cannot be written");
                 Error::File(crate::error::io_code(&error))
-            })
+            })?;
+            core.note_file(&folder, Path::new(target.file_name().unwrap_or_default()), kind);
+            Ok(())
         })
     }
 
@@ -112,8 +118,24 @@ fn accept(data: &Path) -> Result<()> {
     fs::rename(data.join(CHECKED), accepted).map_err(Error::DataFolder)
 }
 
-fn looks_of(folder: &Path) -> String {
+pub(crate) fn looks_of(folder: &Path) -> String {
     fs::read_to_string(folder.join(LOOKS_FILE)).unwrap_or_default()
+}
+
+/// For a copy of the database that is needed for a moment.
+pub(crate) fn place_for_copy(data: &Path) -> Result<TempDir> {
+    tempfile::Builder::new().prefix(COPY_PREFIX).tempdir_in(data).map_err(Error::DataFolder)
+}
+
+/// Copies that a crash left. To be called while this process alone works with the data.
+pub(crate) fn remove_copies(data: &Path) {
+    for entry in fs::read_dir(data).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(COPY_PREFIX)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            remove(&entry.path());
+        }
+    }
 }
 
 fn hand_over(copy: &Path, folder: &Path, target: &Path) -> io::Result<()> {
@@ -124,20 +146,26 @@ fn hand_over(copy: &Path, folder: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn read(source: &Path, checked: &Path, now: &Settings) -> Result<BackupFacts> {
+/// Copies a database that somebody could have changed into the folder `checked`, and opens the copy.
+pub(crate) fn copy_in(source: &Path, checked: &Path) -> Result<(Store, Option<String>)> {
     // Before it is opened: a pipe would never end.
     let is_file = fs::metadata(source).map_err(|error| Error::File(crate::error::io_code(&error)))?.is_file();
     if !is_file {
         return Err(Error::UnusableBackup);
     }
-    fs::create_dir(checked).map_err(Error::DataFolder)?;
     let database = checked.join(DATABASE);
     let mut content = File::open(source).map_err(|error| Error::File(crate::error::io_code(&error)))?.take(LARGEST);
     io::copy(&mut content, &mut File::create(&database).map_err(Error::DataFolder)?).map_err(Error::DataFolder)?;
     if content.limit() == 0 {
         return Err(Error::UnusableBackup);
     }
-    let (store, looks) = open_backup(&database)?;
+    Ok(open_backup(&database)?)
+}
+
+fn read(source: &Path, checked: &Path, now: &Settings) -> Result<BackupFacts> {
+    fs::create_dir(checked).map_err(Error::DataFolder)?;
+    let database = checked.join(DATABASE);
+    let (store, looks) = copy_in(source, checked)?;
     // Reading everything a start needs shows that the app can live with it.
     let unusable = |error| {
         tracing::warn!(%error, "a backup cannot be read");
@@ -166,11 +194,12 @@ fn read(source: &Path, checked: &Path, now: &Settings) -> Result<BackupFacts> {
 }
 
 /// A backup from somebody else must not start programs here, nor lead the app to send its servers a key or the paths of
-/// this computer. Its commands are not allowed anyway: see `consent`.
+/// this computer, nor choose a folder that is written to. Its commands are not allowed anyway: see `consent`.
 fn distrust(settings: &mut Settings, now: &Settings) {
     settings.scan.ffprobe_path.clone_from(&now.scan.ffprobe_path);
     settings.trailers.ytdlp_path.clone_from(&now.trailers.ytdlp_path);
     settings.servers.clone_from(&now.servers);
+    settings.offline.clone_from(&now.offline);
 }
 
 fn remove(folder: &Path) {

@@ -278,6 +278,40 @@ fn a_real_library_is_added_changed_and_removed(cx: &mut TestAppContext) {
     assert_eq!(cx.foreground_executor.block_test(app.libraries()).unwrap(), []);
 }
 
+#[gpui_kit::test]
+fn a_movie_library_takes_series_too(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    let films = temp.join("Films");
+    movie(&films, "Salt Road (1998)");
+    fs::create_dir_all(films.join("Tidewater")).unwrap();
+    fs::write(films.join("Tidewater/Tidewater S01E01.mkv"), b"not a video").unwrap();
+    let (_, main) = start_real(&temp.join("data"), cx);
+    let (view, cx) = open(main);
+    click("PushButton add-library", cx);
+    choose(&films, cx);
+    wait_for("new library", cx);
+    cx.simulate_keystrokes("enter");
+    let shows = |cx: &gpui_kit::App| {
+        let library = LibraryData::global(cx).libraries().first()?;
+        let titles = &LibraryData::global(cx).shelf(library.id)?.titles;
+        Some((titles.len(), titles.iter().filter(|title| title.item().is_of_show()).count()))
+    };
+    wait(cx, "it was scanned", move |_, cx| shows(cx) == Some((2, 0)));
+    let id = cx.update(|_, cx| LibraryData::global(cx).libraries()[0].id);
+
+    view.update_in(cx, |view, window, cx| view.open_library(id, window, cx));
+    click("PushButton mix", cx);
+    assert_eq!(library(id, cx).kind, LibraryKind::Movies, "asks first");
+    let question = cx.debug_bounds("dialog-0").expect("the question");
+    let confirm = question.bottom_right() - gpui_kit::point(gpui_kit::px(50.), gpui_kit::px(32.));
+    cx.simulate_click(confirm, Modifiers::none());
+    wait(cx, "it is mixed", move |_, cx| LibraryData::global(cx).libraries()[0].kind == LibraryKind::Mixed);
+    assert_eq!(cx.update(|_, cx| shows(cx)), Some((2, 0)), "no title changes");
+    assert_eq!(library(id, cx).kind, LibraryKind::Mixed);
+    assert!(cx.debug_bounds("PushButton mix").is_none(), "there is no way back");
+}
+
 #[track_caller]
 pub fn wait_for(selector: &'static str, cx: &mut VisualTestContext) {
     for _ in 0..500 {

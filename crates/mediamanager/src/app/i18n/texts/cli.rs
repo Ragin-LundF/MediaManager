@@ -9,6 +9,7 @@ pub const TEXTS: &[Text] = &[
   MediaManager scan   (--all | --library <name>...)
   MediaManager match  (--all | --library <name>...) [--write]
   MediaManager rename (--all | --library <name>...) [--write] [--trash]
+  MediaManager --offline <folder>
 
   scan      finds new, changed and missing files; media folders stay as they are
   match     gets the metadata of titles that have none yet
@@ -25,6 +26,7 @@ pub const TEXTS: &[Text] = &[
                      Trailers and own commands follow if you have switched that on in the settings
   --trash            with rename: also move unwanted files to the Trash, as the rename templates
                      say. Without it they stay, and their number is shown
+  --offline <folder> opens a window with the offline library in this folder, only to look at
   -h, --help         this text
   -V, --version      the version
 
@@ -42,6 +44,7 @@ Exit codes:
   MediaManager scan   (--all | --library <Name>...)
   MediaManager match  (--all | --library <Name>...) [--write]
   MediaManager rename (--all | --library <Name>...) [--write] [--trash]
+  MediaManager --offline <Ordner>
 
   scan      findet neue, geänderte und fehlende Dateien; Medienordner bleiben, wie sie sind
   match     holt die Metadaten von Titeln, die noch keine haben
@@ -59,6 +62,7 @@ Exit codes:
                      hast
   --trash            bei rename: auch unerwünschte Dateien in den Papierkorb legen, wie es die
                      Umbenennungsvorlagen sagen. Ohne das bleiben sie, und ihre Zahl wird genannt
+  --offline <Ordner> öffnet ein Fenster mit der Offline-Bibliothek in diesem Ordner, nur zum Ansehen
   -h, --help         dieser Text
   -V, --version      die Version
 
@@ -80,6 +84,7 @@ Exit-Codes:
         "Say for which libraries: either --all or --library <name>.",
         "Sage, für welche Bibliotheken: entweder --all oder --library <Name>.",
     ),
+    ("cli.folder_missing", "After --offline comes a folder.", "Nach --offline kommt ein Ordner."),
     ("cli.name_missing", "After --library comes a name.", "Nach --library kommt ein Name."),
     (
         "cli.scan_writes_nothing",

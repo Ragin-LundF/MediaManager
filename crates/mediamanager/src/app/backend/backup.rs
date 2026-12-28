@@ -9,7 +9,7 @@ use mm_app::{BackupFacts, Error, Restored, Result};
 use super::{Backend, saving};
 use crate::app::i18n::t;
 use crate::app::settings_model::SettingsModel;
-use crate::ui::widgets::toast_anywhere;
+use crate::ui::widgets::{problem_anywhere, toast_anywhere};
 
 /// Also with changes that are not saved yet.
 pub fn back_up(target: PathBuf, cx: &mut App) -> Task<Result<()>> {
@@ -38,7 +38,7 @@ pub fn tell_restored(cx: &mut App) {
     let restored = Backend::app(cx).and_then(|app| Arc::as_ref(&app).restored());
     match restored {
         Some(Restored::Done) => toast_anywhere(t("backup.restored"), cx),
-        Some(Restored::Failed) => toast_anywhere(t("backup.not_restored"), cx),
+        Some(Restored::Failed) => problem_anywhere(t("backup.not_restored"), cx),
         None => {}
     }
 }

@@ -14,7 +14,7 @@ use super::queue::{Entry, Fate};
 use crate::app::backend::{self, Decision, Stored, code_text, error_text};
 use crate::app::i18n::{t, tr};
 use crate::ui::confirm::{Asked, Question, choose};
-use crate::ui::widgets::{toast, toast_anywhere, undo_anywhere};
+use crate::ui::widgets::{problem_anywhere, toast, undo_anywhere};
 
 const HOLD: Duration = Duration::from_secs(5);
 /// How long quitting waits for the last matches.
@@ -129,7 +129,7 @@ impl MatchPage {
             self.save(index, cx);
         } else if let Err(error) = &result {
             let problem = error_text(error);
-            toast_anywhere(failure(entry, &problem), cx);
+            problem_anywhere(failure(entry, &problem), cx);
             self.queue.reopen(index, problem.into());
             self.prefetch(cx);
             // Whoever wants to quit should see this first.
@@ -215,7 +215,7 @@ impl MatchPage {
                 // The decision after it has the last word.
                 None if result.is_ok() && !stored.is_last() => {}
                 None => match result {
-                    Err(error) => toast_anywhere(failure(&entry, &error_text(&error)), cx),
+                    Err(error) => problem_anywhere(failure(&entry, &error_text(&error)), cx),
                     Ok(problems) if problems.is_empty() => offer_undo(&entry, stored, cx),
                     result => report_files(&entry, result, cx),
                 },
@@ -244,7 +244,7 @@ fn offer_undo(entry: &Entry, stored: Stored, cx: &mut App) {
             };
             if let Err(error) = undone.await {
                 let values: [(&str, &dyn std::fmt::Display); 2] = [("name", &name), ("cause", &error_text(&error))];
-                cx.update(|cx| toast_anywhere(tr("match.not_undone", &values), cx));
+                cx.update(|cx| problem_anywhere(tr("match.not_undone", &values), cx));
             }
         })
         .detach();
@@ -267,6 +267,6 @@ fn report_files(entry: &Entry, result: mm_app::Result<Vec<ItemError>>, cx: &mut 
     if let Some(problem) = result.ok().and_then(|problems| problems.into_iter().next()) {
         let values: [(&str, &dyn std::fmt::Display); 2] =
             [("name", &entry.title.name()), ("cause", &code_text(problem.code))];
-        toast_anywhere(tr("match.files_not_written", &values), cx);
+        problem_anywhere(tr("match.files_not_written", &values), cx);
     }
 }

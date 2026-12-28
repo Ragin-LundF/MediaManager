@@ -181,3 +181,18 @@ fn thumbnails_per_second() {
         pass("from cache");
     }
 }
+
+#[test]
+fn content_for_elsewhere_is_not_kept_and_a_file_that_is_away_is_not_touched() {
+    let (temp, cache) = cache(PLENTY);
+    let file = temp.path().join("poster.jpg");
+    fs::write(&file, poster(1000, 1500)).unwrap();
+    let content = |is_away| cache.content_of(&file, Timestamp(1), ThumbnailWidth::W320, is_away);
+
+    assert!(matches!(content(true), Err(ImageError::Io(_))));
+    let made = content(false).unwrap();
+    assert!(matches!(content(true), Err(ImageError::Io(_))), "not in the cache");
+    cache.of_file(&file, 0, Timestamp(1), ThumbnailWidth::W320).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(content(true).unwrap(), made);
+}

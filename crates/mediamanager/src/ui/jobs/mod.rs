@@ -7,13 +7,13 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::{Anchor, App, Context, Styled as _, px};
 use mm_domain::jobs::{JobKind, JobState};
 
-use crate::app::i18n::tr;
+use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::{Job, LibraryData};
 use crate::ui::shell::Workspace;
 use crate::ui::theme::theme;
 use button::JobButton;
 use list::activity;
-pub use list::open as open_item;
+pub use list::{cause_text, open as open_item};
 
 /// The leader with the job that runs now. `None` while there are no jobs to show.
 pub fn indicator(open: bool, wide: bool, cx: &mut Context<Workspace>) -> Option<Popover> {
@@ -23,7 +23,7 @@ pub fn indicator(open: bool, wide: bool, cx: &mut Context<Workspace>) -> Option<
         return None;
     }
     let label = current.map(|job| job_text(job, cx));
-    let trigger = JobButton { percent: current.map(percent), label, wide, open };
+    let trigger = JobButton { percent: current.and_then(percent), label, wide, open };
     let workspace = cx.entity();
     let theme = theme(cx);
     let popover = Popover::new("activity")
@@ -44,7 +44,7 @@ pub fn indicator(open: bool, wide: bool, cx: &mut Context<Workspace>) -> Option<
 
 /// What a job does, with the name of its library.
 pub fn job_text(job: &Job, cx: &App) -> String {
-    let name = job.library.and_then(|id| LibraryData::global(cx).library(id)).map_or("", |library| &library.name);
+    let name = job.library.map_or("", |id| LibraryData::global(cx).name_of(id));
     let key = match job.progress.kind {
         JobKind::Scan => "job.scan",
         JobKind::Probe => "job.probe",
@@ -60,12 +60,31 @@ pub fn job_text(job: &Job, cx: &App) -> String {
         JobKind::UndoRename => "job.undo_rename",
         JobKind::Sync => "job.sync",
         JobKind::ServerRefresh => "job.server_refresh",
+        JobKind::Offline => "job.offline",
         JobKind::Command => "job.command",
     };
     tr(key, &[("name", &name)])
 }
 
-fn percent(job: &Job) -> u32 {
-    let total = u64::from(job.progress.total.unwrap_or_default().max(1));
-    u32::try_from(u64::from(job.progress.done) * 100 / total).unwrap_or(100).min(100)
+/// `None` while nobody knows how much there is to do.
+pub fn percent(job: &Job) -> Option<u32> {
+    let total = u64::from(job.progress.total?.max(1));
+    Some(u32::try_from(u64::from(job.progress.done) * 100 / total).unwrap_or(100).min(100))
+}
+
+/// How far a job is, in words.
+pub fn state_text(job: &Job) -> String {
+    let progress = &job.progress;
+    let done = number(progress.done as usize);
+    match progress.state {
+        JobState::Running => match progress.total {
+            Some(total) => tr("common.of", &[("a", &done), ("b", &number(total as usize))]),
+            None if progress.kind == JobKind::Scan => tr("job.files_found", &[("n", &done)]),
+            None => done,
+        },
+        JobState::Queued => t("job.queued").to_owned(),
+        JobState::Done => t("job.done").to_owned(),
+        JobState::Cancelled => t("job.cancelled").to_owned(),
+        JobState::Failed => t("job.failed").to_owned(),
+    }
 }

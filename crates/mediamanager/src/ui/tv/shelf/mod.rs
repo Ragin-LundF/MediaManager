@@ -27,6 +27,7 @@ use super::{library_color, season_name};
 use crate::app::i18n::{decimal, number, t, tr};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
+use crate::ui::widgets::copyable;
 use crate::ui::widgets::shelf::{board, poster_or_sleeve};
 use crate::ui::{RAIL_WIDTH, images};
 use block::{Look, block};
@@ -145,7 +146,7 @@ impl ShowPage {
             .min_w_0()
             .h_full()
             .overflow_hidden()
-            .child(div().flex().child(title))
+            .child(copyable("copy-title", title, shown.title.name().to_owned()))
             .child(self.facts(shown, cx))
             .children(plot.map(|plot| {
                 div()

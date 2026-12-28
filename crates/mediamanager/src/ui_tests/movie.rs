@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use gpui_kit::{App, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{App, Entity, Modifiers, TestAppContext, VisualTestContext, Window, point, px};
 use mm_app::{BulkChange, WordList};
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, RootId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
@@ -12,8 +12,8 @@ use mm_domain::movies::Movie;
 
 use super::harness::{ask_before_writing, start, start_real, wait};
 use crate::app::arrange::{Filter, arrange};
-use crate::app::backend::Backend;
-use crate::app::commands::{Command, obstacle, run};
+use crate::app::backend::{Backend, has_ended};
+use crate::app::commands::{Command, obstacle, other_kind, run};
 use crate::app::criteria::Criterion;
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::Order;
@@ -286,6 +286,51 @@ fn a_hidden_movie_shows_only_to_who_asks_for_it(cx: &mut TestAppContext) {
 
     cx.update(|window, cx| run(Command::Hide(vec![item], false), window, cx));
     wait(cx, "both are there again", move |_, cx| count(cx) == 2);
+}
+
+/// Clicks the main button of a question.
+fn agree(cx: &mut VisualTestContext) {
+    wait_for("dialog-0", cx);
+    let question = cx.debug_bounds("dialog-0").unwrap();
+    cx.simulate_click(question.bottom_right() - point(px(60.), px(35.)), Modifiers::none());
+}
+
+#[gpui_kit::test]
+fn a_title_of_a_mixed_library_can_be_made_the_other_kind(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, cx) = real_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let item = ItemRef::Movie(movie_named(library, "Tin Moon", cx));
+    let kind = |item, cx: &mut VisualTestContext| cx.update(|_, cx| other_kind(library, &[item], cx));
+    assert_eq!(kind(item, cx), None, "there are only movies");
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+    let mut stored = cx.update(|_, cx| LibraryData::global(cx).library(library).cloned()).unwrap();
+    stored.kind = LibraryKind::Mixed;
+    cx.foreground_executor.block_test(app.save_library(stored)).unwrap();
+    wait(cx, "it is mixed", move |_, cx| other_kind(library, &[item], cx) == Some(LibraryKind::Tv));
+
+    go(&workspace, Route::Movie(movie_named(library, "Tin Moon", cx)), cx);
+    let show = |cx: &App| titles(library, cx).iter().map(Title::item).find(|item| item.is_of_show());
+    cx.update(|window, cx| run(Command::ChangeKind(library, vec![item]), window, cx));
+    wait_for("dialog-0", cx);
+    assert_eq!(cx.update(|_, cx| show(cx)), None, "asks first");
+    agree(cx);
+    wait(cx, "it is a series", move |_, cx| show(cx).is_some() && titles(library, cx).len() == 2);
+
+    let show = cx.update(|_, cx| show(cx)).unwrap();
+    assert_eq!(kind(show, cx), Some(LibraryKind::Movies));
+    cx.update(|window, cx| run(Command::ChangeKind(library, vec![show]), window, cx));
+    agree(cx);
+    wait(cx, "it is a movie again", move |_, cx| {
+        titles(library, cx).iter().filter(|title| !title.item().is_of_show()).count() == 2
+    });
+}
+
+/// The job that reads the video details starts by itself, and its entry and message move others.
+pub fn wait_for_video_details(cx: &mut VisualTestContext) {
+    wait(cx, "the video details are read", |_, cx| {
+        let mut jobs = LibraryData::global(cx).jobs().iter();
+        jobs.any(|job| job.progress.kind == mm_domain::jobs::JobKind::Probe && has_ended(job))
+    });
 }
 
 pub fn wait_for(selector: &'static str, cx: &mut VisualTestContext) {

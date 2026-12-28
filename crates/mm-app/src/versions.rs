@@ -53,6 +53,7 @@ impl App {
     ) -> JobId {
         let core = Arc::clone(&self.core);
         self.core.jobs.start(JobKind::Change, Some(library), move |job: &JobContext| {
+            let core = core.for_job(job);
             job.set_progress(0, Some(1), String::new);
             let label = label_of(&core.store, ItemRef::Movie(movie));
             let changes = core.change_items();

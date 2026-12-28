@@ -17,12 +17,14 @@ use super::super::seasons::{State, state_of};
 use super::super::{code, writes_nfo};
 use super::{buttons, heading, padding, paragraph, side_width, title};
 use crate::app::actions::Play;
+use crate::app::commands;
 use crate::app::edit_values::{date_text, names, provider_name};
 use crate::app::i18n::{decimal, t, tr};
 use crate::app::route::Route;
 use crate::ui::images;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, focus_ring, icon, segments};
+use crate::ui::widgets::copyable;
 use crate::ui::widgets::media::{Fact, facts, file_list, stream_facts, version_names, versions};
 use crate::ui::widgets::shelf::hole;
 
@@ -44,7 +46,11 @@ impl ShowPage {
         let muted = theme(cx).colors.text_muted;
         let state = state_of(row, self.today);
         let episode = self.episode(id);
-        let name = if row.title.is_empty() { t("tv.no_title") } else { &row.title };
+        let heading = if row.title.is_empty() {
+            title(t("tv.no_title"), cx)
+        } else {
+            copyable("copy-side-title", title(&row.title, cx), row.title.clone())
+        };
         let parts = (episodes.len() > 1).then(|| Self::parts(episodes, id, cx));
         let plot =
             episode.and_then(|episode| episode.metadata.plot.clone().or_else(|| episode.metadata.outline.clone()));
@@ -52,12 +58,13 @@ impl ShowPage {
             .child(still(row, state, is_wide, window, cx))
             .children(parts)
             .child(div().text_color(muted).child(code(row.number)))
-            .child(title(name, cx).mt(px(3.)).mb(px(12.)));
+            .child(heading.mt(px(3.)).mb(px(12.)));
         let items: Vec<ItemRef> = episodes.iter().map(|row| ItemRef::Episode(row.id)).collect();
         let target = self.target(shown.library, items, format!("{} {}", code(row.number), row.title));
         let edit = PushButton::new("edit", t("bulk.edit"))
             .with_icon("pencil")
             .when(is_wide, |button| button.key("E"))
+            .hint(commands::read_only(cx))
             .on_click(move |_, window, cx| go(Route::Edit(ItemRef::Episode(id)), window, cx));
 
         if state != State::Present {
@@ -89,6 +96,7 @@ impl ShowPage {
             .quiet()
             .with_icon("play")
             .when(is_wide, |button| button.key("P"))
+            .hint(commands::read_only(cx))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Play), cx));
         column
             .children(plot.map(|plot| paragraph(plot).mb(px(14.))))

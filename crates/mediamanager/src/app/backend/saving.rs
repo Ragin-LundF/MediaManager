@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::{Backend, error_text};
 use crate::app::library_look::Looks;
 use crate::app::settings_model::SettingsModel;
-use crate::ui::widgets::toast_anywhere;
+use crate::ui::widgets::problem_anywhere;
 
 /// A slider changes many times in a row.
 const PAUSE: Duration = Duration::from_millis(300);
@@ -60,13 +60,14 @@ pub fn observe(cx: &mut App) -> [Subscription; 2] {
 }
 
 fn save_settings(cx: &mut App) {
-    let Some(app) = Backend::app(cx) else { return };
+    // Those of an offline library count until it is closed.
+    let Some(app) = Backend::app(cx).filter(|app| app.offline_since().is_none()) else { return };
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(PAUSE).await;
         let settings = cx.update(|cx| cx.global::<SettingsModel>().0.clone());
         if let Err(error) = app.save_settings(settings).await {
             tracing::error!(%error, "settings not saved");
-            cx.update(|cx| toast_anywhere(error_text(&error), cx));
+            cx.update(|cx| problem_anywhere(error_text(&error), cx));
         }
     });
     // Replaces one that still waits.

@@ -41,6 +41,18 @@ impl Selection {
         self.anchor = None;
     }
 
+    /// Takes `items` out when all of them are selected, else adds the missing ones.
+    pub fn toggle_all(&mut self, items: &[ItemRef]) {
+        if items.iter().all(|item| self.items.contains(item)) {
+            for item in items {
+                self.items.remove(item);
+            }
+        } else {
+            self.items.extend(items);
+        }
+        self.anchor = None;
+    }
+
     /// The next range starts at the cursor again.
     pub fn forget_anchor(&mut self) {
         self.anchor = None;

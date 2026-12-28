@@ -30,7 +30,7 @@ use rayon::prelude::*;
 
 pub(crate) use ratings::start as start_ratings;
 pub(crate) use shows::{add_missing, add_seasons, find_episode};
-pub(crate) use sources::{Sources, Wanted};
+pub(crate) use sources::{JobSources, Sources, Wanted};
 pub(crate) use suggestions::Suggestions;
 pub(crate) use undo::Matches;
 
@@ -115,7 +115,7 @@ impl App {
                 return Err(Error::Locked);
             }
             let scope = Scope::load(&core.store, library)?;
-            let sources = Sources::new(core, &scope);
+            let sources = Sources::new(core, &scope, item);
             let answer = files.answer(|| Answer::ask(core, &sources, item, &id, options.artwork))?;
             let applied = with_files(core, &files, item, |core| {
                 let applied = answer.apply(core, &scope, &options)?.map_err(|code| match code {
@@ -249,6 +249,7 @@ pub(crate) fn start(
     let task = Task::Scrape(library, items.clone(), options.clone(), files.clone());
     let shared = Arc::clone(core);
     let id = core.jobs.start(JobKind::Scrape, Some(library), move |job| {
+        let shared = shared.for_job(job);
         let members = retry::members(&items, failed.as_deref().unwrap_or_default());
         run(&shared, library, &retry::only(&shared.store, items, failed)?, &options, &files, job)?;
         if members.is_empty() { Ok(()) } else { sets::write_members(&shared, &members, &files, job) }
@@ -275,7 +276,7 @@ fn run(
         tracing::error!(%error, "no threads for scraping");
         Stop::failed("", ErrorCode::Internal)
     })?;
-    let sources = Sources::new(core, &scope);
+    let sources = JobSources::new(core, &scope, &targets);
     let scrape = Scrape { core, scope: &scope, options, files, job, connection: Connection::new(job), sources };
     let orders = std::sync::Mutex::new(Vec::new());
     let matched = std::sync::Mutex::new(Vec::new());
@@ -331,7 +332,7 @@ struct Scrape<'a> {
     files: &'a Files,
     job: &'a JobContext,
     connection: Connection<'a>,
-    sources: Sources,
+    sources: JobSources<'a>,
 }
 
 impl Scrape<'_> {
@@ -393,10 +394,14 @@ impl Scrape<'_> {
             Title::Movie(movie) => (&movie.metadata.ids, identify::movie_query(movie)),
             Title::Show(series) => (&series.show.metadata.ids, identify::show_query(&series.show)),
         };
-        let source = self.sources.main()?;
+        let sources = self.sources.of(item);
+        let source = match sources.main() {
+            Ok(source) => source,
+            Err(error) => return self.failed(item, label, error).map(|()| None),
+        };
         let find = || async {
-            Ok(match source.find(ids, &query, self.sources.locale()).await? {
-                Match::Found(found) => Match::Found(self.sources.complete(found, ids, self.options.artwork).await),
+            Ok(match source.find(ids, &query, sources.locale()).await? {
+                Match::Found(found) => Match::Found(sources.complete(found, ids, self.options.artwork).await),
                 unclear @ Match::Unclear(_) => unclear,
             })
         };
@@ -432,7 +437,7 @@ impl Scrape<'_> {
         let Some(order) = show.alternative.as_ref().filter(|_| !is_other) else { return Ok(Some(fetched)) };
         let ask = || async {
             let mut numbered = (**found).clone();
-            self.sources.renumber(&mut numbered, order).await.map(|()| numbered)
+            self.sources.of(item).renumber(&mut numbered, order).await.map(|()| numbered)
         };
         match self.connection.ask(ask, is_offline)? {
             Ok(numbered) => Ok(Some(Fetched::Show(Box::new(numbered)))),
@@ -444,9 +449,9 @@ impl Scrape<'_> {
         }
     }
 
-    /// Without a key, the other items would fail too.
+    /// Without a key, the other items of its kind would fail too.
     fn failed(&self, item: ItemRef, label: &str, error: ProviderError) -> std::result::Result<(), Stop> {
-        if matches!(error, ProviderError::MissingKey | ProviderError::RejectedKey) {
+        if matches!(error, ProviderError::MissingKey | ProviderError::RejectedKey) && !self.sources.has_other_main() {
             return Err(Stop::failed(label, error.code()));
         }
         self.job.report(problem(item, label, error.code()));
@@ -461,11 +466,11 @@ impl Scrape<'_> {
         if set.locked.all {
             return Ok(None);
         }
-        let provider = self.core.set_provider()?;
+        let (provider, sources) = (self.core.set_provider()?, self.sources.of(item));
         let find = || async {
-            let mut found = sets::find(&*provider, &set, self.sources.locale()).await?;
+            let mut found = sets::find(&*provider, &set, sources.locale()).await?;
             if let Some(found) = found.as_mut().filter(|_| self.options.artwork) {
-                self.sources.add_set_images(found).await;
+                sources.add_set_images(found).await;
             }
             Ok(found)
         };

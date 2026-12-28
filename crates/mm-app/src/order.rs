@@ -75,7 +75,7 @@ impl App {
             if show.metadata.ids.is_empty() {
                 return Ok(Vec::new());
             }
-            let sources = Sources::new(core, &Scope::load(&core.store, show.library_id)?);
+            let sources = Sources::new(core, &Scope::load(&core.store, show.library_id)?, ItemRef::Show(show.id));
             let orders = sources.main()?.orders(&show.metadata.ids, sources.locale());
             Ok(core.jobs.runtime().block_on(orders)?)
         })
@@ -186,7 +186,7 @@ fn ask(core: &Core, show: ShowId, alternative: Option<&AlternativeOrder>) -> Res
     if ids.is_empty() && alternative.is_none() {
         return Ok(empty);
     }
-    let sources = Sources::new(core, &Scope::load(&core.store, show.library_id)?);
+    let sources = Sources::new(core, &Scope::load(&core.store, show.library_id)?, ItemRef::Show(show.id));
     let main = match sources.main() {
         Err(ProviderError::MissingKey) if alternative.is_none() && show.alternative.is_none() => return Ok(empty),
         main => main?,

@@ -93,8 +93,9 @@ impl LibraryView {
                     .on_click(cx.listener(move |view, _, _, cx| view.toggle_criterion(&criterion, cx)))
             })
             .collect();
-        let total = LibraryData::global(cx).shelf(self.library).map_or(0, Shelf::count).max(self.arranged.shown.len());
-        let count = tr("library.count", &[("a", &number(self.arranged.shown.len())), ("b", &number(total))]);
+        let total =
+            LibraryData::global(cx).shelf(self.library).map_or(0, Shelf::count).max(self.arranged.fitting().len());
+        let count = tr("library.count", &[("a", &number(self.arranged.fitting().len())), ("b", &number(total))]);
         let clear = PushButton::new("clear-filters", t("filter.clear")).quiet().on_click(
             cx.listener(|view, _, _, cx| view.set_filter(Filter { gap: view.filter.gap, ..Filter::default() }, cx)),
         );

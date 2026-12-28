@@ -1,9 +1,11 @@
 //! Which titles of a library a list shows, and in which order.
 
+use mm_domain::library::LibraryRoot;
 use serde::{Deserialize, Serialize};
 
 use super::criteria::{Criterion, fits};
 use super::field::Field;
+use super::folders::{self, Level, Place};
 use super::library_look::Order;
 use super::title::{Gap, Title, fold};
 
@@ -38,10 +40,27 @@ impl Filter {
 /// What a list shows.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Arranged {
-    /// Indices into the titles.
+    /// Indices into the titles that are listed one by one.
     pub shown: Vec<usize>,
     /// The first position in `shown` of every letter, when sorted by title.
     pub letters: Vec<(char, usize)>,
+    /// The open folder, when the titles are shown by folder.
+    pub level: Option<Level>,
+}
+
+impl Arranged {
+    /// All titles that fit the filter, also those in the folders on the page.
+    pub fn fitting(&self) -> &[usize] {
+        self.level.as_ref().map_or(&self.shown, |level| &level.below)
+    }
+
+    /// Of these only what is in the folder at `place`, sorted into its folders.
+    pub fn in_folder(self, titles: &[Title], filter: &Filter, roots: &[LibraryRoot], place: &Place) -> Self {
+        let mut level = folders::level(titles, &self.shown, roots, place, filter);
+        let shown = std::mem::take(&mut level.listed);
+        let letters = if self.letters.is_empty() { Vec::new() } else { letters(titles, &shown) };
+        Self { shown, letters, level: Some(level) }
+    }
 }
 
 /// `titles` are newest first. Hidden ones show only when the filter asks for them, then alone. Takes a few milliseconds for 5,000 titles, so run it on a worker.
@@ -61,16 +80,19 @@ pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
         .collect();
     let high_first = order.by.starts_high() != order.reversed;
     shown.sort_by(|a, b| order.by.compare(&titles[*a], &titles[*b], high_first));
+    let letters = if order.by == Field::Title { letters(titles, &shown) } else { Vec::new() };
+    Arranged { shown, letters, level: None }
+}
+
+fn letters(titles: &[Title], shown: &[usize]) -> Vec<(char, usize)> {
     let mut letters: Vec<(char, usize)> = Vec::new();
-    if order.by == Field::Title {
-        for (position, index) in shown.iter().enumerate() {
-            let letter = titles[*index].letter();
-            if letters.iter().all(|(known, _)| *known != letter) {
-                letters.push((letter, position));
-            }
+    for (position, index) in shown.iter().enumerate() {
+        let letter = titles[*index].letter();
+        if letters.iter().all(|(known, _)| *known != letter) {
+            letters.push((letter, position));
         }
     }
-    Arranged { shown, letters }
+    letters
 }
 
 /// Up to `limit` titles that are not hidden and whose name contains `text`, and how many there are in all.

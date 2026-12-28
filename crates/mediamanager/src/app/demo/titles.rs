@@ -1,9 +1,11 @@
 //! Invented titles, the same on every start.
 
+use std::path::PathBuf;
+
 use gpui_kit::rgb;
-use mm_domain::ids::{LibraryId, MediaFileId, MovieId, ShowId, Timestamp};
+use mm_domain::ids::{LibraryId, MediaFileId, MovieId, RootId, ShowId, Timestamp};
 use mm_domain::release::{MediaSource, Resolution};
-use mm_domain::rows::{AttentionFlag, ImageRef, MovieRow, ShowRow};
+use mm_domain::rows::{AttentionFlag, Home, ImageRef, MovieRow, ShowRow};
 use mm_domain::streams::HdrFormat;
 use mm_domain::tv::ShowStatus;
 
@@ -158,6 +160,7 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                     .iter()
                     .map(|code| (*code).to_owned())
                     .collect(),
+                home: fact.home(library),
                 file_name: format!("{} ({}).mkv", fact.title, fact.year),
                 name_differs: false,
                 size: fact.size,
@@ -200,6 +203,8 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 episode_count,
                 watched_count: episode_count * u32::from(fact.index % 5 == 0),
                 missing_count: fact.missing_episodes,
+                resolutions: vec![fact.resolution],
+                home: fact.home(library),
                 folder_name: format!("{} ({})", fact.title, fact.year),
                 name_differs: false,
                 added: fact.added(),
@@ -261,6 +266,14 @@ impl Facts {
         let first = self.index * 7 % GENRES.len();
         let second = (first + 1 + self.index % 3) % GENRES.len();
         [first, second].into_iter().take(1 + self.index % 2).map(|genre| GENRES[genre].to_owned()).collect()
+    }
+
+    /// Most lie in a folder of their genre, every tenth directly in the root.
+    fn home(&self, library: LibraryId) -> Home {
+        let own = format!("{} ({})", self.title, self.year);
+        let folder = if self.index % 10 == 9 { own.into() } else { PathBuf::from(&self.genres()[0]).join(own) };
+        // The root has the id of its library.
+        Home { root: RootId(library.0), folder, is_shared: false }
     }
 
     fn tags(&self) -> Vec<String> {

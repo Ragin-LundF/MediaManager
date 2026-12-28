@@ -58,6 +58,8 @@ struct State {
     offline: usize,
     trash: Vec<PathBuf>,
     is_trash_full: bool,
+    is_write_broken: bool,
+    has_no_trash: bool,
     /// Where Trakt is.
     trakt: Option<String>,
     /// Where OpenSubtitles is.
@@ -321,6 +323,16 @@ impl World {
         self.0.lock().unwrap().downloads.clone()
     }
 
+    /// The files are on a network drive without a trash.
+    pub fn lose_trash(&self) {
+        self.0.lock().unwrap().has_no_trash = true;
+    }
+
+    /// Files that are replaced go to the trash, but the new ones do not get there.
+    pub fn break_writes(&self) {
+        self.0.lock().unwrap().is_write_broken = true;
+    }
+
     /// The trash takes nothing any more.
     pub fn fill_trash(&self) {
         self.0.lock().unwrap().is_trash_full = true;
@@ -389,6 +401,13 @@ impl Services for World {
     }
 
     fn write(&self, root: &LibraryRoot, path: &Path, content: &[u8]) -> Result<(), FileError> {
+        if self.0.lock().unwrap().has_no_trash && root.resolve(path)?.exists() {
+            return Err(FileError::NoTrash("test".to_owned()));
+        }
+        if self.0.lock().unwrap().is_write_broken {
+            self.move_to_trash(root, path)?;
+            return Err(FileError::TargetExists);
+        }
         root.write(path, content, Existing::Replace)
     }
 
@@ -401,6 +420,9 @@ impl Services for World {
         let path = root.resolve(path)?;
         if self.0.lock().unwrap().is_trash_full {
             return Err(FileError::Trash("full".to_owned()));
+        }
+        if self.0.lock().unwrap().has_no_trash {
+            return Err(FileError::NoTrash("test".to_owned()));
         }
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.is_dir() {

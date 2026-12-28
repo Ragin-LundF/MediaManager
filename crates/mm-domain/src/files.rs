@@ -66,3 +66,12 @@ pub struct KnownFile {
     /// Several for a file with several episodes.
     pub owners: Vec<ItemRef>,
 }
+
+/// What a mixed library knows of a folder: it is that of a show, or the user said what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownFolder {
+    pub root_id: RootId,
+    /// Relative to the root.
+    pub folder: PathBuf,
+    pub is_show: bool,
+}

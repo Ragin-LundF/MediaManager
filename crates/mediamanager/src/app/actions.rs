@@ -3,6 +3,7 @@
 use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, actions};
 use mm_domain::settings::{ColorMode, UiLanguage};
 
+use super::commands::read_only;
 use super::i18n::{t, tr};
 use super::library_data::LibraryData;
 use super::route::Route;
@@ -20,6 +21,7 @@ actions!(
         /// The search field with titles and commands.
         OpenPalette,
         ToggleActivity,
+        ShowLog,
         /// Clears the selection or the filter, or returns to the page before.
         Back,
         ShowSets,
@@ -31,6 +33,7 @@ actions!(
         ShowPosters,
         ShowShelf,
         ShowTable,
+        ShowFolders,
         LargerCovers,
         SmallerCovers,
         SwitchMode,
@@ -47,6 +50,8 @@ actions!(
         ExtendRight,
         ExtendUp,
         ExtendDown,
+        /// The folder above, when folders are shown.
+        FolderUp,
         OpenFilter,
         AddLibrary,
         /// Reads the folders of the current library again.
@@ -115,6 +120,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-right", ExtendRight, PAGE),
         KeyBinding::new("shift-up", ExtendUp, PAGE),
         KeyBinding::new("shift-down", ExtendDown, PAGE),
+        KeyBinding::new("backspace", FolderUp, PAGE),
+        KeyBinding::new("cmd-up", FolderUp, PAGE),
         KeyBinding::new("f", OpenFilter, PAGE),
         KeyBinding::new("cmd-r", ScanLibrary, Some("Workspace")),
         KeyBinding::new("e", EditTitle, PAGE),
@@ -197,17 +204,28 @@ pub fn set_menus(cx: &mut App) {
         .enumerate()
         .map(|(place, library)| MenuItem::action(library.name.clone(), OpenLibrary(place)))
         .collect();
+    let can_change = read_only(cx).is_none();
+    go.push(MenuItem::separator());
+    if can_change {
+        go.extend([
+            MenuItem::action(t("menu.scan"), ScanLibrary),
+            MenuItem::action(t("menu.ratings"), UpdateRatings),
+            MenuItem::action(t("menu.add_library"), AddLibrary),
+        ]);
+    }
     go.extend([
-        MenuItem::separator(),
-        MenuItem::action(t("menu.scan"), ScanLibrary),
-        MenuItem::action(t("menu.ratings"), UpdateRatings),
         MenuItem::action(t("menu.export"), ExportList),
-        MenuItem::action(t("menu.add_library"), AddLibrary),
         MenuItem::separator(),
         MenuItem::action(t("menu.sets"), ShowSets),
-        MenuItem::action(t("menu.match"), ShowMatch),
-        MenuItem::action(t("menu.rename"), ShowRename),
-        MenuItem::action(t("menu.history"), ShowHistory),
+    ]);
+    if can_change {
+        go.extend([
+            MenuItem::action(t("menu.match"), ShowMatch),
+            MenuItem::action(t("menu.rename"), ShowRename),
+            MenuItem::action(t("menu.history"), ShowHistory),
+        ]);
+    }
+    go.extend([
         MenuItem::action(t("menu.duplicates"), ShowDuplicates),
         MenuItem::separator(),
         MenuItem::action(t("menu.back"), Back),
@@ -226,10 +244,12 @@ pub fn set_menus(cx: &mut App) {
             vec![
                 MenuItem::action(t("menu.search"), OpenPalette),
                 MenuItem::action(t("menu.activity"), ToggleActivity),
+                MenuItem::action(t("menu.log"), ShowLog),
                 MenuItem::separator(),
                 MenuItem::action(t("menu.layout_posters"), ShowPosters),
                 MenuItem::action(t("menu.layout_shelf"), ShowShelf),
                 MenuItem::action(t("menu.layout_table"), ShowTable),
+                MenuItem::action(t("menu.layout_folders"), ShowFolders),
                 MenuItem::separator(),
                 MenuItem::action(t("menu.larger"), LargerCovers),
                 MenuItem::action(t("menu.smaller"), SmallerCovers),

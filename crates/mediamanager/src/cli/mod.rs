@@ -7,6 +7,7 @@ mod tests;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use gpui_kit::block_on;
@@ -19,9 +20,12 @@ use crate::app::{backend, log, settings_model};
 use arguments::{Call, Request, Wrong, parse};
 use run::{Console, End, run};
 
-/// `None` when the arguments ask for the window.
-pub fn start(arguments: impl IntoIterator<Item = OsString>) -> Option<ExitCode> {
-    let call = parse(arguments)?;
+/// Gives the folder if the window shall show an offline library.
+///
+/// # Errors
+/// The code to end with, when the arguments ask for no window.
+pub fn start(arguments: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, ExitCode> {
+    let Some(call) = parse(arguments) else { return Ok(None) };
     settings_model::use_language(UiLanguage::System);
     // Whoever reads the output may stop reading; the work goes on.
     let mut output = io::stdout();
@@ -35,12 +39,13 @@ pub fn start(arguments: impl IntoIterator<Item = OsString>) -> Option<ExitCode> 
             End::Fine
         }
         Ok(Call::Work(request)) => work(&request),
+        Ok(Call::Offline(folder)) => return Ok(Some(folder)),
         Err(wrong) => {
             let _ = writeln!(io::stderr(), "{}\n{}", text_of(&wrong), t("cli.see_help"));
             End::Misused
         }
     };
-    Some(end.code())
+    Err(end.code())
 }
 
 fn work(request: &Request) -> End {
@@ -80,6 +85,7 @@ fn text_of(wrong: &Wrong) -> String {
         Wrong::Unknown(argument) => tr("cli.unknown", &[("argument", argument)]),
         Wrong::NoCommand => t("cli.no_command").to_owned(),
         Wrong::NoLibrary => t("cli.no_library").to_owned(),
+        Wrong::FolderMissing => t("cli.folder_missing").to_owned(),
         Wrong::NameMissing => t("cli.name_missing").to_owned(),
         Wrong::OnlyRenameTrashes => t("cli.only_rename_trashes").to_owned(),
         Wrong::ScanWritesNothing => t("cli.scan_writes_nothing").to_owned(),

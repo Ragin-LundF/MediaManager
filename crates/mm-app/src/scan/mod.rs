@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use mm_domain::ids::{ItemRef, JobId, LibraryId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
-use mm_domain::library::{Library, LibraryRoot};
+use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::profile::Profile;
 use mm_domain::settings::Settings;
 use mm_scan::{FileChange, ScanError, ScanRequest, scan_root};
@@ -96,10 +96,13 @@ fn scan(
     job: &JobContext,
 ) -> Result<Option<ErrorCode>, Stop> {
     let known = core.store.known_files(library.id)?;
+    let is_mixed = library.kind == LibraryKind::Mixed;
+    let folders = if is_mixed { core.store.known_folders(library.id)? } else { Vec::new() };
     let request = ScanRequest {
         kind: library.kind,
         root,
         known: &known,
+        folders: &folders,
         bad_words: &settings.scan.bad_words,
         skipped_folders: &settings.scan.skipped_folders,
     };

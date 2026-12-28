@@ -4,11 +4,11 @@
 //! are asked with the ids known by then, one after the other, and fill what is still empty. Nothing but the main source can
 //! make a title fail.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mm_domain::artwork::ArtworkCandidate;
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ItemError;
-use mm_domain::library::LibraryKind;
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::{ExternalId, Provider, Rating};
 use mm_domain::scraped::{ScrapedMovie, ScrapedMovieSet, ScrapedSeason, ScrapedShow};
@@ -21,12 +21,12 @@ use super::identify::Source;
 use super::outages::{Answers, Outages};
 use super::{Fetched, is_other_title};
 use crate::app::Core;
-use crate::items::Scope;
+use crate::items::{Scope, Target};
 use crate::{Error, Result};
 
-/// The sources for one library, for one title or for all of a job.
+/// The sources for one title, or for all of a job that are of its kind.
 pub(crate) struct Sources {
-    kind: LibraryKind,
+    for_shows: bool,
     /// The main one first.
     all: Vec<Named>,
     omdb: Option<Arc<dyn RatingProvider>>,
@@ -55,23 +55,61 @@ pub(crate) enum Wanted {
     Ratings,
 }
 
+/// The sources for a job: it can have movies and shows.
+pub(crate) struct JobSources<'a> {
+    core: &'a Core,
+    scope: &'a Scope,
+    movies: OnceLock<Sources>,
+    shows: OnceLock<Sources>,
+    has_both_kinds: bool,
+}
+
+impl<'a> JobSources<'a> {
+    pub fn new(core: &'a Core, scope: &'a Scope, targets: &[Target]) -> Self {
+        let shows = targets.iter().filter(|target| target.item().is_of_show()).count();
+        let has_both_kinds = (1..targets.len()).contains(&shows);
+        Self { core, scope, movies: OnceLock::new(), shows: OnceLock::new(), has_both_kinds }
+    }
+
+    pub fn of(&self, item: ItemRef) -> &Sources {
+        let sources = if item.is_of_show() { &self.shows } else { &self.movies };
+        sources.get_or_init(|| Sources::new(self.core, self.scope, item))
+    }
+
+    /// Whether titles of the other kind can still get an answer after the main source of one refused its key.
+    pub fn has_other_main(&self) -> bool {
+        let scrape = &self.scope.settings.scrape;
+        self.has_both_kinds && scrape.movie_providers.first() != scrape.tv_providers.first()
+    }
+
+    /// One problem for each source that failed.
+    pub fn problems(&self) -> Vec<ItemError> {
+        let all = [&self.movies, &self.shows].into_iter().filter_map(OnceLock::get);
+        let mut problems: Vec<ItemError> = Vec::new();
+        for problem in all.flat_map(|sources| sources.outages.problems()) {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        problems
+    }
+}
+
 impl Sources {
-    pub fn new(core: &Core, scope: &Scope) -> Self {
+    pub fn new(core: &Core, scope: &Scope, item: ItemRef) -> Self {
         let settings = scope.settings.scrape.clone();
-        let kind = scope.library.kind;
-        let metadata = match kind {
-            LibraryKind::Movies => &settings.movie_providers,
-            LibraryKind::Tv => &settings.tv_providers,
-        };
+        let for_shows = item.is_of_show();
+        let metadata = if for_shows { &settings.tv_providers } else { &settings.movie_providers };
         let mut all: Vec<Named> = Vec::new();
         for provider in metadata.iter().chain(&settings.text_provider).chain(&settings.artwork_providers) {
             if all.iter().any(|known| known.provider == *provider) {
                 continue;
             }
             let key = core.key_of(provider);
-            let titles = match kind {
-                LibraryKind::Movies => core.services.movies(provider, key.as_deref()).map(Source::Movies),
-                LibraryKind::Tv => core.services.shows(provider, key.as_deref()).map(Source::Shows),
+            let titles = if for_shows {
+                core.services.shows(provider, key.as_deref()).map(Source::Shows)
+            } else {
+                core.services.movies(provider, key.as_deref()).map(Source::Movies)
             };
             let images = || core.services.artwork(provider, key.as_deref()).map(Kind::Images);
             if let Some(source) = titles.map(Kind::Titles).or_else(images) {
@@ -79,7 +117,7 @@ impl Sources {
             }
         }
         Self {
-            kind,
+            for_shows,
             all,
             omdb: core.services.ratings(&Provider::Omdb, core.key_of(&Provider::Omdb).as_deref()),
             locale: ScrapeLocale::new(&scope.library.metadata_language, &settings),
@@ -147,10 +185,7 @@ impl Sources {
 
     /// Asks all sources for a title that is identified. Fails when none of them knows it.
     pub async fn all_of(&self, known: &[ExternalId], wanted: Wanted) -> Result<Fetched> {
-        let mut empty = match self.kind {
-            LibraryKind::Movies => Fetched::Movie(Box::default()),
-            LibraryKind::Tv => Fetched::Show(Box::default()),
-        };
+        let mut empty = if self.for_shows { Fetched::Show(Box::default()) } else { Fetched::Movie(Box::default()) };
         self.add(&mut empty, known, None, wanted).await?;
         Ok(empty)
     }
@@ -214,11 +249,6 @@ impl Sources {
         }
     }
 
-    /// One problem for each source that failed.
-    pub fn problems(&self) -> Vec<ItemError> {
-        self.outages.problems()
-    }
-
     fn gives_images(&self, named: &Named) -> bool {
         named.has_metadata || self.settings.artwork_providers.contains(&named.provider)
     }
@@ -240,12 +270,11 @@ impl Sources {
                 return source.by_ids(ids, &locale).await;
             }
         };
-        Ok(match self.kind {
-            LibraryKind::Movies => {
-                let artwork = images.movie_artwork(ids, &self.locale).await?;
-                Fetched::Movie(Box::new(ScrapedMovie { artwork, ..ScrapedMovie::default() }))
-            }
-            LibraryKind::Tv => Fetched::Show(Box::new(images.show_artwork(ids, &self.locale).await?)),
+        Ok(if self.for_shows {
+            Fetched::Show(Box::new(images.show_artwork(ids, &self.locale).await?))
+        } else {
+            let artwork = images.movie_artwork(ids, &self.locale).await?;
+            Fetched::Movie(Box::new(ScrapedMovie { artwork, ..ScrapedMovie::default() }))
         })
     }
 
@@ -260,10 +289,10 @@ impl Sources {
             let answer = answers.ask(&named.provider, async {
                 match &named.source {
                     Kind::Titles(source) => source.images(ids, target, &self.locale).await,
-                    Kind::Images(images) if self.kind == LibraryKind::Movies => {
-                        images.movie_artwork(ids, &self.locale).await
+                    Kind::Images(images) if self.for_shows => {
+                        Ok(of_target(images.show_artwork(ids, &self.locale).await?, target))
                     }
-                    Kind::Images(images) => Ok(of_target(images.show_artwork(ids, &self.locale).await?, target)),
+                    Kind::Images(images) => images.movie_artwork(ids, &self.locale).await,
                 }
             });
             if let Some(images) = answer.await {

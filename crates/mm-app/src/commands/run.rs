@@ -122,7 +122,7 @@ mod tests {
         // The inner one ignores the friendly signal.
         let script =
             format!("sh -c 'trap \"\" TERM; while :; do echo x >> \"{}\"; sleep 0.05; done' & wait", mark.display());
-        assert_eq!(shell(&script, Duration::from_millis(300), &AtomicBool::new(false)).0, End::TimedOut);
+        assert_eq!(shell(&script, Duration::from_secs(1), &AtomicBool::new(false)).0, End::TimedOut);
         let size = std::fs::metadata(&mark).unwrap().len();
         thread::sleep(Duration::from_millis(300));
         assert_eq!(std::fs::metadata(&mark).unwrap().len(), size);

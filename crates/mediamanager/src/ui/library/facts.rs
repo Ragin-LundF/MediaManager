@@ -1,5 +1,7 @@
 //! Words for the facts of a title: filter values and table cells.
 
+use mm_domain::release::Resolution;
+
 use crate::app::criteria::{Criterion, Facet};
 use crate::app::field::Field;
 use crate::app::i18n::{self, decimal, t, tr};
@@ -8,6 +10,7 @@ use crate::ui::widgets::media::{codec_text, hdr_text, resolution_text, source_te
 
 pub fn facet_text(facet: Facet) -> &'static str {
     match facet {
+        Facet::Type => t("facet.type"),
         Facet::Watched => t("facet.watched"),
         Facet::Genre => t("facet.genre"),
         Facet::Year => t("sort.year"),
@@ -24,6 +27,8 @@ pub fn facet_text(facet: Facet) -> &'static str {
 
 pub fn criterion_text(criterion: &Criterion) -> String {
     match criterion {
+        Criterion::Movie => t("settings.movie").to_owned(),
+        Criterion::Show => t("settings.show").to_owned(),
         Criterion::Watched(true) => t("facet.is_watched").to_owned(),
         Criterion::Watched(false) => t("facet.not_watched").to_owned(),
         Criterion::Genre(name) | Criterion::Tag(name) => name.clone(),
@@ -34,6 +39,7 @@ pub fn criterion_text(criterion: &Criterion) -> String {
             let from = f32::from(*points);
             format!("{}–{}", decimal(from), decimal(from + 0.9))
         }
+        Criterion::Resolution(Resolution::Sd) => "< 720p".to_owned(),
         Criterion::Resolution(resolution) => resolution_text(*resolution).to_owned(),
         Criterion::Hdr(format) => hdr_text(*format).to_owned(),
         Criterion::Codec(codec) => codec_text(codec),

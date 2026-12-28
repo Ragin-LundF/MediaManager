@@ -3,7 +3,7 @@
 use gpui_kit::SharedString;
 use mm_domain::ids::{ItemRef, Timestamp};
 use mm_domain::release::Resolution;
-use mm_domain::rows::{AttentionFlag, ImageRef, MovieRow, ShowRow};
+use mm_domain::rows::{AttentionFlag, Home, ImageRef, MovieRow, ShowRow};
 use serde::{Deserialize, Serialize};
 
 use super::spine::SpineColors;
@@ -102,6 +102,10 @@ impl Title {
 
     pub fn poster(&self) -> Option<ImageRef> {
         *shared!(self, poster)
+    }
+
+    pub fn home(&self) -> &Home {
+        shared!(self, home)
     }
 
     pub fn rating(&self) -> Option<f32> {

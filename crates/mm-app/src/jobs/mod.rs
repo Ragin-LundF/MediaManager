@@ -41,6 +41,9 @@ impl Stop {
         let code = match error {
             Error::Provider(error) => error.code(),
             Error::Keychain => ErrorCode::PermissionDenied,
+            Error::File(code) => *code,
+            Error::DataFolder(error) => crate::error::io_code(error),
+            Error::RootOverlaps { .. } => ErrorCode::InvalidPath,
             Error::UnconfirmedServer => ErrorCode::UnconfirmedServer,
             _ => ErrorCode::Internal,
         };

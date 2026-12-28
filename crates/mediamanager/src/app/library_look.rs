@@ -19,6 +19,7 @@ pub enum Layout {
     Posters,
     Shelf,
     Table,
+    Folders,
 }
 
 impl Layout {
@@ -26,7 +27,8 @@ impl Layout {
         match self {
             Self::Posters => Self::Shelf,
             Self::Shelf => Self::Table,
-            Self::Table => Self::Posters,
+            Self::Table => Self::Folders,
+            Self::Folders => Self::Posters,
         }
     }
 }
@@ -167,7 +169,7 @@ mod tests {
     fn looks_survive_a_restart() {
         let mut looks = Looks { cover_width: 200., ..Default::default() };
         let look = LibraryLook {
-            layout: Layout::Table,
+            layout: Layout::Folders,
             order: Order::default().choose(Field::Year).choose(Field::Year),
             columns: Some(vec![Field::Size, Field::Year]),
         };
@@ -182,6 +184,7 @@ mod tests {
         let json = serde_json::to_string(&looks).unwrap();
         assert_eq!(serde_json::from_str::<Looks>(&json).unwrap(), looks);
     }
+
     #[test]
     fn columns_nobody_knows_do_not_cost_the_looks() {
         let json = r#"{

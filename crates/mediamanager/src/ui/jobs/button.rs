@@ -12,8 +12,10 @@ use crate::ui::widgets::leader;
 /// Opens the activity list. Without a running job it shows a check mark.
 #[derive(IntoElement)]
 pub struct JobButton {
-    pub percent: Option<u32>,
+    /// The running job.
     pub label: Option<String>,
+    /// `None` also while the running job does not know how much there is to do.
+    pub percent: Option<u32>,
     /// Narrow windows show the leader alone.
     pub wide: bool,
     pub open: bool,
@@ -33,9 +35,10 @@ impl Selectable for JobButton {
 impl RenderOnce for JobButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
-        let mark = match self.percent {
-            Some(percent) => leader(percent, cx).into_any_element(),
-            None => icon("circle-check", px(16.)).into_any_element(),
+        let mark = if self.label.is_some() {
+            leader(self.percent, cx).into_any_element()
+        } else {
+            icon("circle-check", px(16.)).into_any_element()
         };
         Button::new("activity-button")
             .accessibility_label(self.label.clone().unwrap_or_else(|| t("activity.title").to_owned()))

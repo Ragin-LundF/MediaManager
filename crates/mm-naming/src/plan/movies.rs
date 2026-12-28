@@ -34,6 +34,7 @@ pub fn unit_of(input: &MovieToRename, templates: &Templates, tree: &Tree) -> Opt
             unit.conflict(&movie.folder, ConflictReason::EmptyName);
             return Some(unit);
         }
+        let folder = if input.stays_beside_others { folder_beside_others(movie, folder) } else { folder };
         if is_same_spelling(&folder, &movie.folder) { movie.folder.clone() } else { folder }
     };
     let is_moved = folder != movie.folder;
@@ -84,6 +85,18 @@ pub fn unit_of(input: &MovieToRename, templates: &Templates, tree: &Tree) -> Opt
         unit.conflict(&video.path, ConflictReason::SourceMissing);
     }
     Some(unit)
+}
+
+/// `name`: the folder the movie gets.
+fn folder_beside_others(movie: &Movie, name: PathBuf) -> PathBuf {
+    // Several movies can share a folder with this name; it does not get another one inside.
+    let has_name = movie.folder.file_name().is_some_and(|folder| path_key(Path::new(folder)) == path_key(&name));
+    let around = if movie.layout == MovieLayout::SharedFolder && !has_name {
+        Some(movie.folder.as_path())
+    } else {
+        movie.folder.parent()
+    };
+    around.map(|around| around.join(&name)).unwrap_or(name)
 }
 
 /// What decides where each file goes.

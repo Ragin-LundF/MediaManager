@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use mm_domain::parsed::ParsedName;
-use regex::Regex;
+use regex::{Captures, Regex};
 use time::{Date, Month};
 
 use crate::episode_numbers::{Found, blank, find_marked, find_season, find_unmarked, without_season};
@@ -36,6 +36,23 @@ pub fn season_folder(name: &str) -> Option<u32> {
     }
     let captures = SEASON_FOLDER.captures(name)?;
     captures.get(1).or(captures.get(2))?.as_str().parse().ok()
+}
+
+/// Films, not episodes: `4x4 (2019)`, `10x10 (2018)`.
+static CROSSED_FILM: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)^([0-9]{1,2})x([0-9]{1,2})(?-u:\b)[ ._]*([(\[]?(?:19|20)[0-9]{2}(?-u:\b))?"));
+
+/// Whether a file or folder name says both season and episode, like `S01E02` or `1x02`. A bare number, a part or a year
+/// says neither.
+#[must_use]
+pub fn names_an_episode(name: &str) -> bool {
+    let is_film = |film: Captures| film[2].len() == 1 || film[1] == film[2] && film.get(3).is_some();
+    if CROSSED_FILM.captures(name).is_some_and(is_film) {
+        return false;
+    }
+    names_of(name)
+        .last()
+        .is_some_and(|name| find_marked(name).is_some_and(|found| found.season.or_else(|| find_season(name)).is_some()))
 }
 
 /// Reads an episode from its path below the show folder, e.g. `Season 1/Dark.S01E01.Geheimnisse.mkv`.
@@ -161,4 +178,32 @@ fn read_title(name: &str, marker_end: Option<usize>, bad_words: &[String], parse
     let end = words.title_end(start, None).max(start);
     parsed.episode_title = words.title(start, end);
     facts::read(&words, end..words.tokens.len(), parsed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_season_with_an_episode_names_an_episode() {
+        for name in
+            ["Dark.S01E02.mkv", "Dark 1x02 - Lies.mkv", "Staffel 1 Folge 2.mkv", "Show.S02E10.1080p.WEB-GRP", "1x01"]
+        {
+            assert!(names_an_episode(name), "{name}");
+        }
+        let films = [
+            "Apollo 13.mkv",
+            "Ocean's 11.mkv",
+            "1917.mkv",
+            "Fargo (1996).mkv",
+            "Dune Part 1.mkv",
+            "102.mkv",
+            "4x4 (2019).mkv",
+            "10x10.2018.mkv",
+        ];
+        for name in films.into_iter().chain(["Star Wars Episode 4.mkv", "Heat 5.1x264.mkv", "Up 1920x800.mkv", "a CD1"])
+        {
+            assert!(!names_an_episode(name), "{name}");
+        }
+    }
 }

@@ -72,6 +72,16 @@ pub const TEXTS: &[Text] = &[
         "Dieses Programm läuft mit deinen Rechten und kann Dateien ändern oder löschen. Es bekommt jede dieser Zeilen als \
          ein Argument:",
     ),
+    (
+        "command.allow_after_match",
+        "It also runs by itself after every match.",
+        "Er läuft auch von selbst nach jedem Zuordnen.",
+    ),
+    (
+        "command.allow_after_rename",
+        "It also runs by itself after every rename.",
+        "Er läuft auch von selbst nach jedem Umbenennen.",
+    ),
     ("command.no_arguments", "No arguments", "Keine Argumente"),
     ("command.allow", "Allow", "Erlauben"),
     ("command.no_output", "The command has written nothing.", "Der Befehl hat nichts geschrieben."),
@@ -79,11 +89,7 @@ pub const TEXTS: &[Text] = &[
     ("job.output", "Show output", "Ausgabe anzeigen"),
     ("job.output_title", "Output", "Ausgabe"),
     ("error.command_failed", "The command reported an error.", "Der Befehl hat einen Fehler gemeldet."),
-    (
-        "error.timed_out",
-        "The command took too long and was stopped.",
-        "Der Befehl hat zu lange gebraucht und wurde beendet.",
-    ),
+    ("error.timed_out", "It took too long and was stopped.", "Es hat zu lange gedauert und wurde beendet."),
     (
         "error.looks_like_option",
         "Left out: the name begins with “-”, and the command could take it for an option. Put the argument -- before it \

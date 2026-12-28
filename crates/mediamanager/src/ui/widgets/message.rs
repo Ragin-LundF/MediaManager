@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use crate::app::i18n::t;
+use crate::app::logbook::Logbook;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 
@@ -22,24 +23,34 @@ struct Toast;
 pub type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    show(text.into(), None, window, cx);
+    show(text.into(), false, None, window, cx);
+}
+
+/// [`toast`] for what did not work: the log marks it as a problem.
+pub fn toast_problem(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    show(text.into(), true, None, window, cx);
 }
 
 /// For news that belong to no click: shows them in the main window.
 pub fn toast_anywhere(text: impl Into<SharedString>, cx: &mut App) {
-    show_anywhere(text.into(), None, cx);
+    show_anywhere(text.into(), false, None, cx);
+}
+
+/// [`toast_problem`] for news that belong to no click.
+pub fn problem_anywhere(text: impl Into<SharedString>, cx: &mut App) {
+    show_anywhere(text.into(), true, None, cx);
 }
 
 /// [`toast_with_undo`] for work that outlived its page.
 pub fn undo_anywhere(text: impl Into<SharedString>, on_undo: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
-    show_anywhere(text.into(), Some(Rc::new(on_undo)), cx);
+    show_anywhere(text.into(), false, Some(Rc::new(on_undo)), cx);
 }
 
-fn show_anywhere(text: SharedString, on_undo: Option<OnClick>, cx: &mut App) {
+fn show_anywhere(text: SharedString, is_problem: bool, on_undo: Option<OnClick>, cx: &mut App) {
     // Deferred: a window may be in use right now.
     cx.defer(move |cx| {
         if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, cx| show(text, on_undo, window, cx));
+            let _ = window.update(cx, |_, window, cx| show(text, is_problem, on_undo, window, cx));
         }
     });
 }
@@ -51,10 +62,11 @@ pub fn toast_with_undo(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show(text.into(), Some(Rc::new(on_undo)), window, cx);
+    show(text.into(), false, Some(Rc::new(on_undo)), window, cx);
 }
 
-fn show(text: SharedString, on_undo: Option<OnClick>, window: &mut Window, cx: &mut App) {
+fn show(text: SharedString, is_problem: bool, on_undo: Option<OnClick>, window: &mut Window, cx: &mut App) {
+    Logbook::note(text.to_string(), is_problem, cx);
     let theme = theme(cx);
     let note = Notification::new()
         .id::<Toast>()
@@ -85,7 +97,8 @@ fn show(text: SharedString, on_undo: Option<OnClick>, window: &mut Window, cx: &
                 .items_center()
                 .gap(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .child(text.clone())
+                // Long texts wrap.
+                .child(div().flex_1().min_w_0().child(text.clone()))
                 .children(undo)
                 .into_any_element()
         });

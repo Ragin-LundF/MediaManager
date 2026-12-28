@@ -8,8 +8,8 @@ use gpui_kit::{
 use mm_domain::ids::{ItemRef, JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobState};
 
-use super::{job_text, percent};
-use crate::app::actions::Go;
+use super::{job_text, percent, state_text};
+use crate::app::actions::{Go, ShowLog};
 use crate::app::backend::{self, Backend, code_text, has_ended};
 use crate::app::commands::{self, Command};
 use crate::app::demo;
@@ -34,6 +34,9 @@ pub fn activity(cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
             .quiet()
             .on_click(move |_, _, cx| commands::dismiss_jobs(&ended, cx))
     });
+    let log = PushButton::new("show-log", t("activity.log"))
+        .quiet()
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowLog), cx));
     div()
         .id("activity")
         .debug_selector(|| "activity".into())
@@ -54,7 +57,7 @@ pub fn activity(cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
                         .text_size(theme.text.h3 * theme.title_scale)
                         .child(theme.title_case(t("activity.title"))),
                 )
-                .children(clear),
+                .child(div().flex().children(clear).child(log)),
         )
         .when(jobs.is_empty(), |list| list.child(div().py(px(10.)).child(t("activity.none"))))
         .children(jobs.iter().enumerate().map(|(index, job)| {
@@ -66,21 +69,13 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
     let theme = theme(cx);
     let progress = &job.progress;
     let mark = match progress.state {
-        JobState::Running | JobState::Queued => leader(percent(job), cx).into_any_element(),
+        JobState::Running => leader(percent(job), cx).into_any_element(),
+        JobState::Queued => leader(Some(0), cx).into_any_element(),
         JobState::Failed => icon("circle-alert", px(16.)).text_color(theme.colors.error).into_any_element(),
         JobState::Done => icon("circle-check", px(16.)).text_color(theme.colors.ok).into_any_element(),
         JobState::Cancelled => icon("x", px(16.)).text_color(theme.colors.text_muted).into_any_element(),
     };
-    let state = match progress.state {
-        JobState::Running => match progress.total {
-            Some(total) => tr("common.of", &[("a", &number(progress.done as usize)), ("b", &number(total as usize))]),
-            None => number(progress.done as usize),
-        },
-        JobState::Queued => t("job.queued").to_owned(),
-        JobState::Done => t("job.done").to_owned(),
-        JobState::Cancelled => t("job.cancelled").to_owned(),
-        JobState::Failed => t("job.failed").to_owned(),
-    };
+    let state = state_text(job);
     // One trailer takes long enough to show how far it is.
     let current = progress.current.as_ref();
     let current = current.filter(|_| progress.kind == JobKind::Trailers && progress.state == JobState::Running);
@@ -149,7 +144,7 @@ fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
     let library = job.library;
     let label = if error.label.is_empty() { job_text(job, cx) } else { error.label.clone() };
     let link = error.item.filter(|item| !matches!(item, ItemRef::MovieSet(_)) || library.is_some());
-    let cause = if is_damaged_nfo(job, error) { t("job.nfo_damaged") } else { code_text(error.code) };
+    let cause = cause_text(job, error);
     let name = match link {
         Some(item) => PushButton::new(
             ("problem", u64::try_from(job.progress.id.0).unwrap_or_default() * 1000 + index as u64),
@@ -224,6 +219,11 @@ fn look_again(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
     let button = PushButton::new(("retry", u64::try_from(job.progress.id.0).unwrap_or_default()), t("job.retry"));
     let button = button.hint(commands::obstacle(&command, job.library?, cx));
     Some(button.on_click(move |_, window, cx| commands::run(command.clone(), window, cx)))
+}
+
+/// What went wrong, in words.
+pub fn cause_text(job: &Job, error: &ItemError) -> &'static str {
+    if is_damaged_nfo(job, error) { t("job.nfo_damaged") } else { code_text(error.code) }
 }
 
 /// These jobs read nothing but the old NFO files.

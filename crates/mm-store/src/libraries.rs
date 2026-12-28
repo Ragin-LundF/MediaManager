@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use mm_domain::ids::{LibraryId, RootId};
-use mm_domain::library::{Library, LibraryRoot};
+use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use rusqlite::{Connection, named_params, params};
 
 use crate::sql::{Json, json, path, path_text};
@@ -34,7 +34,7 @@ impl Store {
     }
 
     /// Creates or updates a library. A root keeps its items when its path changes and loses them, in the database only,
-    /// when it is left out. The kind of an existing library never changes.
+    /// when it is left out. An existing library can become a mixed one; other than that its kind never changes.
     ///
     /// # Errors
     /// [`Error::RootOverlaps`] when a root is used twice or lies in another one. Paths are compared as text, so the
@@ -101,19 +101,20 @@ fn save_library_row(tx: &Connection, library: &Library) -> Result<LibraryId> {
         ":profile": library.profile.as_ref().map(Json),
         ":rename_profile": library.rename_profile,
     };
+    let kind = Json(library.kind);
     if library.id == LibraryId::NEW {
         tx.execute(
             "INSERT INTO libraries (name, kind, color, icon, metadata_language, set_info_folder, profile, rename_profile)
              VALUES (:name, :kind, :color, :icon, :language, :set_info_folder, :profile, :rename_profile)",
-            [values, named_params! { ":kind": Json(library.kind) }].concat().as_slice(),
+            [values, named_params! { ":kind": kind }].concat().as_slice(),
         )?;
         return Ok(LibraryId(tx.last_insert_rowid()));
     }
     let changed = tx.execute(
         "UPDATE libraries SET name = :name, color = :color, icon = :icon, metadata_language = :language,
-             set_info_folder = :set_info_folder, profile = :profile, rename_profile = :rename_profile
+             kind = CASE :kind WHEN :mixed THEN :mixed ELSE kind END, set_info_folder = :set_info_folder, profile = :profile, rename_profile = :rename_profile
          WHERE id = :id",
-        [values, named_params! { ":id": library.id.0 }].concat().as_slice(),
+        [values, named_params! { ":id": library.id.0, ":kind": kind, ":mixed": Json(LibraryKind::Mixed) }].concat().as_slice(),
     )?;
     if changed == 0 { Err(Error::LibraryNotFound(library.id)) } else { Ok(library.id) }
 }

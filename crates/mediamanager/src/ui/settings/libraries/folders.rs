@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext as _, PathPromptOptions, Task};
+use mm_app::{classify, names_an_episode};
+use mm_domain::files::FileRole;
 use mm_domain::library::{LibraryKind, LibraryRoot};
 
 use crate::app::i18n::t;
@@ -22,17 +24,42 @@ pub fn choose_folder(cx: &App) -> Task<Option<PathBuf>> {
     cx.background_spawn(async move { chosen.await.ok()?.ok()??.into_iter().next() })
 }
 
-/// Series have season folders, or lie in a folder that says so. Reads the disk.
+/// Series have season folders, or lie in a folder that says so. The same goes for movies, which have none. Reads the disk.
 pub fn guess_kind(folder: &Path) -> LibraryKind {
-    const NAMES: [&str; 6] = ["series", "serien", "shows", "tv", "anime", "episodes"];
+    const SERIES: [&str; 6] = ["series", "serien", "shows", "tv", "anime", "episodes"];
+    const MOVIES: [&str; 6] = ["movie", "movies", "film", "films", "filme", "spielfilme"];
+    let has_seasons = |title: &Path| subfolders(title).take(PROBES).any(|folder| is_season(&folder));
+    let says_series = says(folder, &SERIES);
+    let (mut has_movies, mut has_series) = (says(folder, &MOVIES), says_series);
+    for title in subfolders(folder).take(PROBES) {
+        if has_seasons(&title) {
+            has_series = true;
+        } else if holds_movie(&title) {
+            // Or episodes without numbers, where the name already said series.
+            has_movies |= !says_series;
+        } else {
+            has_series |= says(&title, &SERIES);
+            has_movies |= says(&title, &MOVIES);
+        }
+    }
+    match (has_movies, has_series) {
+        (true, true) => LibraryKind::Mixed,
+        (false, true) => LibraryKind::Tv,
+        _ => LibraryKind::Movies,
+    }
+}
+
+fn says(folder: &Path, names: &[&str]) -> bool {
     let name = folder.file_name().map_or_default(|name| name.to_string_lossy().to_lowercase());
-    let says_series = name
-        .split(|character: char| !character.is_alphanumeric())
-        .any(|word| NAMES.contains(&word) || word.ends_with("serien"));
-    let has_seasons = || {
-        subfolders(folder).take(PROBES).any(|title| subfolders(&title).take(PROBES).any(|folder| is_season(&folder)))
-    };
-    if says_series || has_seasons() { LibraryKind::Tv } else { LibraryKind::Movies }
+    name.split(|character: char| !character.is_alphanumeric())
+        .any(|word| names.contains(&word) || names.contains(&"serien") && word.ends_with("serien"))
+}
+
+/// Whether a video that is no episode lies right in the folder.
+fn holds_movie(folder: &Path) -> bool {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().take(PROBES);
+    let mut names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    names.any(|name| classify(&name, LibraryKind::Movies) == FileRole::Video && !names_an_episode(&name))
 }
 
 fn is_season(folder: &Path) -> bool {
@@ -73,6 +100,19 @@ mod tests {
         assert_eq!(guess_kind(&folder("Kinderserien")), LibraryKind::Tv);
         assert_eq!(guess_kind(&folder("Kids TV")), LibraryKind::Tv);
         assert_eq!(guess_kind(&folder("Atvidaberg")), LibraryKind::Movies);
+
+        folder("video/movie/Comedy");
+        folder("video/TV show/Shows");
+        assert_eq!(guess_kind(&temp.path().join("video")), LibraryKind::Mixed);
+        let film = folder("Archive/The TV Set (2006)");
+        std::fs::write(film.join("The TV Set.mkv"), "").unwrap();
+        assert_eq!(guess_kind(&temp.path().join("Archive")), LibraryKind::Mixed);
+        let (episode, film) = (folder("Flat/Tidewater"), folder("Films/The TV Set (2006)"));
+        std::fs::write(episode.join("Tidewater S01E01.mkv"), "").unwrap();
+        std::fs::write(film.join("The TV Set.mkv"), "").unwrap();
+        folder("Flat/Moss Hollow/Season 1");
+        assert_eq!(guess_kind(&temp.path().join("Flat")), LibraryKind::Tv);
+        assert_eq!(guess_kind(&temp.path().join("Films")), LibraryKind::Movies);
     }
 
     #[test]

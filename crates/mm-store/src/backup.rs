@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::{Error, Result, Store, migrations};
@@ -22,6 +24,35 @@ impl Store {
     /// text of the app that goes along.
     pub fn back_up(&self, target: &Path, looks: Option<&str>) -> Result<()> {
         copy(&self.path, target, looks)
+    }
+
+    /// Changes with everything in the database but the settings and the history of renames.
+    pub fn fingerprint(&self) -> Result<u64> {
+        self.read(|tx| {
+            let mut names = tx.prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> 'settings'
+                 AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'rename_*' ORDER BY name",
+            )?;
+            let names: Vec<String> = names.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let mut hasher = DefaultHasher::new();
+            for name in names {
+                name.hash(&mut hasher);
+                let mut statement = tx.prepare(&format!("SELECT * FROM {name}"))?;
+                let columns = statement.column_count();
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    for column in 0..columns {
+                        match row.get_ref(column)? {
+                            ValueRef::Null => 0_u8.hash(&mut hasher),
+                            ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
+                            ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
+                            ValueRef::Text(value) | ValueRef::Blob(value) => (3_u8, value).hash(&mut hasher),
+                        }
+                    }
+                }
+            }
+            Ok(hasher.finish())
+        })
     }
 }
 
@@ -182,6 +213,22 @@ mod tests {
         drop(old);
         let (store, looks) = open_backup(&copy).unwrap();
         assert_eq!((store.movie_sets().unwrap().len(), looks), (1, None));
+    }
+
+    #[test]
+    fn a_library_from_before_the_kinds_of_folders_opens_and_restores() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("library.db");
+        migrations::fill(&path, 12);
+        let insert = "INSERT INTO libraries (name, kind, color, icon, metadata_language)
+                      VALUES ('Films', '\"movies\"', 'teal', 'film', 'de')";
+        Connection::open(&path).unwrap().execute_batch(insert).unwrap();
+        drop(Store::open(&path).unwrap());
+        let (restored, _) = open_backup(&folder.path().join(FOLDER).join("before-update-v012.db")).unwrap();
+        for store in [Store::open(&path).unwrap(), restored] {
+            let library = store.libraries().unwrap().remove(0);
+            assert_eq!((library.name.as_str(), store.known_folders(library.id).unwrap()), ("Films", vec![]));
+        }
     }
 
     #[test]

@@ -15,8 +15,10 @@ mod form;
 mod jobs;
 mod library;
 mod lists;
+mod logbook;
 mod media;
 mod movie;
+mod offline;
 mod rename;
 mod scrape;
 mod sets;
@@ -41,8 +43,10 @@ pub const ALL: &[&[Text]] = &[
     jobs::TEXTS,
     library::TEXTS,
     lists::TEXTS,
+    logbook::TEXTS,
     media::TEXTS,
     movie::TEXTS,
+    offline::TEXTS,
     rename::TEXTS,
     scrape::TEXTS,
     sets::TEXTS,

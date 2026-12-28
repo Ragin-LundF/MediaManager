@@ -1,4 +1,4 @@
-//! The menu of a right click on a title or on the header of a column.
+//! The menu of a right click on a title, a folder or on the header of a column.
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{App, Entity, px};
@@ -6,6 +6,7 @@ use gpui_kit::{App, Entity, px};
 use super::LibraryView;
 use super::bar::Bulk;
 use super::columns;
+use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::title::Title;
 use crate::ui::user_commands;
@@ -17,12 +18,18 @@ pub fn fill(menu: PopupMenu, view: &Entity<LibraryView>, cx: &App) -> PopupMenu 
     if let Some((column, library)) = column.zip(LibraryData::global(cx).library(view.read(cx).library)) {
         return columns::fill(menu, column, library, cx);
     }
+    if let Some(place) = view.read(cx).menu_folder.clone() {
+        let view = view.clone();
+        let item = PopupMenuItem::new(t("folders.select")).icon(icon("list-checks", px(16.)));
+        return menu.item(item.on_click(move |_, _, cx| view.update(cx, |view, cx| view.select_folder(&place, cx))));
+    }
     if view.read(cx).selection.is_empty() {
         return menu;
     }
     let of_hidden = view.read(cx).selected_titles().all(Title::is_hidden);
     let can_merge = view.read(cx).can_merge();
-    let menu = Bulk::menu(of_hidden, can_merge).fold(menu, |menu, bulk| {
+    let kind = view.read(cx).other_kind(cx);
+    let menu = Bulk::menu(of_hidden, can_merge, kind).fold(menu, |menu, bulk| {
         let obstacle = view.read(cx).bulk_obstacle(bulk, cx);
         let label = obstacle.map_or(bulk.text().to_owned(), |reason| format!("{} ({reason})", bulk.text()));
         let view = view.clone();

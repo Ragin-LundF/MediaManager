@@ -86,11 +86,20 @@ impl Render for LibrariesPane {
     }
 }
 
+fn kind_text(kind: LibraryKind) -> &'static str {
+    t(match kind {
+        LibraryKind::Movies => "settings.movies",
+        LibraryKind::Tv => "settings.series",
+        LibraryKind::Mixed => "settings.mixed",
+    })
+}
+
 /// "5,214 movies, scanned today 14:20, own rules"
 fn content_text(library: &Library, cx: &App) -> String {
     let (one, many) = match library.kind {
         LibraryKind::Movies => ("settings.one_movie", "settings.count_movies"),
         LibraryKind::Tv => ("settings.one_series", "settings.count_series"),
+        LibraryKind::Mixed => ("settings.one_title", "settings.count_titles"),
     };
     let count = LibraryData::global(cx).shelf(library.id).map(Shelf::count);
     let count = count.map(|count| tr(if count == 1 { one } else { many }, &[("n", &number(count))]));

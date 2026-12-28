@@ -166,6 +166,16 @@ pub struct SubtitleSettings {
     pub languages: Vec<String>,
 }
 
+/// A copy of the library that can be read without this computer or its drives.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfflineSettings {
+    /// Where the copy is kept up to date. `None` when there is none.
+    pub folder: Option<PathBuf>,
+    /// The copy that was looked at last, to offer it again.
+    pub last_opened: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -173,6 +183,9 @@ pub struct Settings {
     pub lock_edited_fields: bool,
     /// Shows what would happen to files in media folders before it happens.
     pub ask_before_writing: bool,
+    /// Replaced and removed files are deleted for good on a network drive that has neither a trash nor a recycle bin.
+    /// Otherwise they stay, and the change fails.
+    pub delete_without_trash: bool,
     pub appearance: AppearanceSettings,
     pub default_profile: Profile,
     /// Libraries can choose one of them for the names of their files.
@@ -186,6 +199,7 @@ pub struct Settings {
     pub trakt_direction: SyncDirection,
     /// Programs the user can run on titles.
     pub commands: Vec<UserCommand>,
+    pub offline: OfflineSettings,
 }
 
 impl Default for Settings {
@@ -193,6 +207,7 @@ impl Default for Settings {
         Self {
             lock_edited_fields: true,
             ask_before_writing: true,
+            delete_without_trash: false,
             appearance: AppearanceSettings::default(),
             default_profile: Profile::default(),
             rename_profiles: Vec::new(),
@@ -203,6 +218,7 @@ impl Default for Settings {
             servers: BTreeMap::new(),
             trakt_direction: SyncDirection::default(),
             commands: Vec::new(),
+            offline: OfflineSettings::default(),
         }
     }
 }

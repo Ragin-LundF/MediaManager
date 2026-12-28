@@ -44,3 +44,11 @@ pub enum ItemRef {
     Season(SeasonId),
     Episode(EpisodeId),
 }
+
+impl ItemRef {
+    /// A show or a part of one.
+    #[must_use]
+    pub fn is_of_show(self) -> bool {
+        matches!(self, Self::Show(_) | Self::Season(_) | Self::Episode(_))
+    }
+}

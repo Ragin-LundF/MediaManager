@@ -42,15 +42,9 @@ pub fn ask_to_allow(
     cx: &mut App,
 ) {
     let command = command.clone();
-    // With quotes, and signs that cannot be seen spelled out.
-    let mut lines = vec![t("command.allow_text").to_owned(), format!("{:?}", command.program)];
-    lines.extend(command.arguments.iter().map(|argument| format!("{argument:?}")));
-    if command.arguments.is_empty() {
-        lines.push(t("command.no_arguments").to_owned());
-    }
     confirm(
         tr("command.allow_title", &[("name", &command.name)]),
-        lines.join("\n"),
+        what_is_allowed(&command),
         t("command.allow"),
         false,
         move |window, cx| {
@@ -69,11 +63,47 @@ pub fn ask_to_allow(
     );
 }
 
+/// All that the permission counts for.
+#[expect(clippy::unnecessary_debug_formatting, reason = "signs that cannot be seen are spelled out")]
+fn what_is_allowed(command: &UserCommand) -> String {
+    let mut lines = Vec::new();
+    if command.after_match {
+        lines.push(t("command.allow_after_match").to_owned());
+    }
+    if command.after_rename {
+        lines.push(t("command.allow_after_rename").to_owned());
+    }
+    // With quotes, and signs that cannot be seen spelled out.
+    lines.extend([t("command.allow_text").to_owned(), format!("{:?}", command.program)]);
+    lines.extend(command.arguments.iter().map(|argument| format!("{argument:?}")));
+    if command.arguments.is_empty() {
+        lines.push(t("command.no_arguments").to_owned());
+    }
+    lines.join("\n")
+}
+
 pub fn problem_text(problem: &CommandProblem) -> String {
     match problem {
         CommandProblem::NoProgram => t("command.no_program").to_owned(),
         CommandProblem::UnknownPlaceholder(name) => tr("command.unknown_stand_in", &[("name", name)]),
         CommandProblem::NotAlone(name) => tr("command.not_alone", &[("name", name)]),
         CommandProblem::TitlesAsCode => t("command.titles_as_code").to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_says_when_a_command_runs_by_itself() {
+        let command = UserCommand { program: "/bin/a".into(), ..UserCommand::default() };
+        let (after_match, after_rename) = (t("command.allow_after_match"), t("command.allow_after_rename"));
+        let text = what_is_allowed(&command);
+        assert!(!text.contains(after_match) && !text.contains(after_rename));
+        let text = what_is_allowed(&UserCommand { after_match: true, ..command.clone() });
+        assert!(text.contains(after_match) && !text.contains(after_rename));
+        let text = what_is_allowed(&UserCommand { after_rename: true, ..command });
+        assert!(!text.contains(after_match) && text.contains(after_rename));
     }
 }

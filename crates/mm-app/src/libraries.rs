@@ -17,13 +17,14 @@ impl App {
         self.run(|core| Ok(core.store.libraries()?))
     }
 
-    /// Root folders the last scan could not reach.
+    /// Root folders the last scan could not reach. An offline library needs none of them.
     pub fn offline_roots(&self) -> Reply<HashSet<RootId>> {
-        self.run(|core| Ok(core.store.offline_roots()?))
+        self.run(|core| Ok(if core.offline.is_some() { HashSet::new() } else { core.store.offline_roots()? }))
     }
 
     /// Creates or updates a library and gives its id. New folders are stored with links resolved. A root keeps its items
-    /// when its path changes, and loses them, in the database only, when it is left out. Does not scan.
+    /// when its path changes, and loses them, in the database only, when it is left out. A library can become a mixed one,
+    /// nothing else. Does not scan.
     ///
     /// Fails with [`Error::NoRoots`], [`Error::RootUnreachable`] or [`Error::RootOverlaps`].
     pub fn save_library(&self, library: Library) -> Reply<LibraryId> {
@@ -48,14 +49,15 @@ fn save(core: &Core, mut library: Library) -> Result<LibraryId> {
     }
     let _changes = core.change_items();
     let stored = core.store.libraries()?.into_iter().find(|stored| stored.id == library.id);
+    let becomes_mixed = stored.as_ref().is_some_and(|stored| stored.kind != library.kind);
     let old_roots: Vec<LibraryRoot> = stored.map_or_default(|stored| stored.roots);
     // A folder that is offline can stay.
     for root in library.roots.iter_mut().filter(|root| !old_roots.contains(root)) {
         root.path = real_folder(&root.path)?;
     }
     let id = core.store.save_library(&library)?;
-    if old_roots.iter().any(|old| !library.roots.contains(old)) {
-        // Running jobs still work with the old folders.
+    if becomes_mixed || old_roots.iter().any(|old| !library.roots.contains(old)) {
+        // Running jobs still work with the old kind or folders.
         core.jobs.cancel_library(id);
     }
     core.events.send(AppEvent::LibrariesChanged);

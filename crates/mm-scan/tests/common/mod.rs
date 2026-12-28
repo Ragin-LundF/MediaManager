@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use mm_domain::files::{FileRole, KnownFile};
+use mm_domain::files::{FileRole, KnownFile, KnownFolder};
 use mm_domain::ids::{MediaFileId, RootId};
 use mm_domain::library::{LibraryKind, LibraryRoot};
 use mm_scan::{MovieGroup, RootScan, ScanError, ScanRequest, ScannedFile, ShowGroup, scan_root};
@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 pub struct Library {
     _temp: TempDir,
-    kind: LibraryKind,
+    pub kind: LibraryKind,
     pub root: LibraryRoot,
 }
 
@@ -40,8 +40,17 @@ impl Library {
     }
 
     pub fn try_scan(&self, known: &[KnownFile]) -> Result<RootScan, ScanError> {
-        let request = ScanRequest { kind: self.kind, root: &self.root, known, bad_words: &[], skipped_folders: &[] };
+        self.try_scan_with(known, &[])
+    }
+
+    fn try_scan_with(&self, known: &[KnownFile], folders: &[KnownFolder]) -> Result<RootScan, ScanError> {
+        let (kind, root) = (self.kind, &self.root);
+        let request = ScanRequest { kind, root, known, folders, bad_words: &[], skipped_folders: &[] };
         scan_root(&request, &AtomicBool::new(false), &|_| {})
+    }
+
+    pub fn scan_with(&self, known: &[KnownFile], folders: &[KnownFolder]) -> RootScan {
+        self.try_scan_with(known, folders).unwrap()
     }
 
     pub fn scan(&self, known: &[KnownFile]) -> RootScan {

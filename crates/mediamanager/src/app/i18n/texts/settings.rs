@@ -19,6 +19,18 @@ pub const TEXTS: &[Text] = &[
     ("settings.count_movies", "{n} movies", "{n} Filme"),
     ("settings.one_series", "{n} series", "{n} Serie"),
     ("settings.count_series", "{n} series", "{n} Serien"),
+    ("settings.mixed", "Movies and series", "Filme und Serien"),
+    ("settings.one_title", "{n} title", "{n} Titel"),
+    ("settings.count_titles", "{n} titles", "{n} Titel"),
+    ("settings.mix", "Add the other kind", "Andere Art dazunehmen"),
+    ("settings.mix_title", "Keep movies and series in this library?", "Filme und Serien in dieser Bibliothek führen?"),
+    (
+        "settings.mix_text",
+        "From now on, scans look for both in new folders. The titles in the library stay as they are. If one is of the \
+         wrong kind, its menu can change that. You cannot go back to one kind.",
+        "Ab jetzt sucht das Einlesen in neuen Ordnern nach beidem. Die Titel in der Bibliothek bleiben, wie sie sind. Hat \
+         einer die falsche Art, kannst du das in seinem Menü ändern. Zurück zu nur einer Art geht es nicht.",
+    ),
     ("settings.scanned", "scanned {when}", "eingelesen {when}"),
     ("settings.series", "Series", "Serien"),
     ("settings.movie", "Movie", "Film"),
@@ -40,8 +52,8 @@ pub const TEXTS: &[Text] = &[
     ("settings.content", "Content", "Inhalt"),
     (
         "settings.kind_hint",
-        "Guessed from the folder. It cannot be changed later.",
-        "Aus dem Ordner erraten. Das lässt sich später nicht ändern.",
+        "Guessed from the folder. Later you can only add the other kind.",
+        "Aus dem Ordner erraten. Später lässt sich nur noch die andere Art dazunehmen.",
     ),
     ("settings.with_own_rules", "own rules", "eigene Regeln"),
     ("settings.name", "Name", "Name"),
@@ -336,7 +348,7 @@ pub const TEXTS: &[Text] = &[
     ("shortcut.library", "First library (up to 9)", "Erste Bibliothek (bis 9)"),
     ("shortcut.scan", "Scan library", "Bibliothek einlesen"),
     ("shortcut.settings", "Settings", "Einstellungen"),
-    ("shortcut.view", "Posters, shelf or table", "Poster, Regal oder Tabelle"),
+    ("shortcut.view", "Posters, shelf, table or folders", "Poster, Regal, Tabelle oder Ordner"),
     ("shortcut.larger", "Larger posters", "Größere Poster"),
     ("shortcut.smaller", "Smaller posters", "Kleinere Poster"),
     ("shortcut.filter", "Filter", "Filter"),
@@ -345,6 +357,7 @@ pub const TEXTS: &[Text] = &[
     ("shortcut.select_all", "Select all", "Alles auswählen"),
     ("shortcut.primary", "Main button of the page", "Hauptknopf der Seite"),
     ("shortcut.back", "Back", "Zurück"),
+    ("shortcut.folder_up", "Folder above", "Übergeordneter Ordner"),
     // System
     ("settings.scanning", "Scanning", "Einlesen"),
     ("settings.media_files", "Media files", "Mediendateien"),
@@ -355,6 +368,13 @@ pub const TEXTS: &[Text] = &[
         "Zeigt, welche Dateien sich in den Medienordnern ändern und was sich in NFO-Dateien ändert. Der Papierkorb fragt immer.",
     ),
     ("settings.words_ask", "confirm preview diff save nfo", "bestätigen vorschau unterschiede speichern nfo"),
+    ("settings.delete_without_trash", "Delete for good where there is no Trash", "Ohne Papierkorb endgültig löschen"),
+    (
+        "settings.delete_without_trash_detail",
+        "Only for network drives. Replaced and removed files go to the recycle bin of the NAS. If it has none, they stay, or with this switch they are deleted for good.",
+        "Nur für Netzlaufwerke. Ersetzte und entfernte Dateien kommen in den Papierkorb des NAS. Hat es keinen, bleiben sie, oder mit diesem Schalter werden sie endgültig gelöscht.",
+    ),
+    ("settings.words_delete", "nas recycle bin replace remove", "nas papierkorb ersetzen entfernen"),
     ("settings.scan_at_start", "Scan when the app starts", "Beim Start einlesen"),
     (
         "settings.scan_at_start_detail",

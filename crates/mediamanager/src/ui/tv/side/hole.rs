@@ -18,7 +18,7 @@ use crate::app::i18n::{t, tr};
 use crate::ui::confirm::{Question, ask};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
-use crate::ui::widgets::toast_anywhere;
+use crate::ui::widgets::{problem_anywhere, toast_anywhere};
 
 type NamedFile = (EpisodeId, String);
 
@@ -118,18 +118,17 @@ fn assign(hole: EpisodeId, from: EpisodeId, window: &Window, cx: &App) {
     let assigned = ask(question, assign, window, cx);
     cx.spawn(async move |cx| {
         let Some(assigned) = assigned.await else { return };
-        let text = match assigned {
-            Err(error) => error_text(&error),
+        cx.update(|cx| match assigned {
+            Err(error) => problem_anywhere(error_text(&error), cx),
             Ok(problems) => match problems.first() {
-                None => t("tv.assigned").to_owned(),
+                None => toast_anywhere(t("tv.assigned"), cx),
                 Some(first) => {
                     let values: [(&str, &dyn std::fmt::Display); 2] =
                         [("n", &problems.len()), ("cause", &code_text(first.code))];
-                    tr("form.saved_without_files", &values)
+                    problem_anywhere(tr("form.saved_without_files", &values), cx);
                 }
             },
-        };
-        cx.update(|cx| toast_anywhere(text, cx));
+        });
     })
     .detach();
 }

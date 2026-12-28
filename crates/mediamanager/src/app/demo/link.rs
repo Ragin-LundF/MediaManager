@@ -64,6 +64,7 @@ impl Link {
             layout: match value("layout") {
                 Some("shelf") => Layout::Shelf,
                 Some("table") => Layout::Table,
+                Some("folders") => Layout::Folders,
                 _ => Layout::Posters,
             },
             sort: match value("sort") {
@@ -129,6 +130,7 @@ fn route(path: &str, show: Show) -> Route {
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
         "rename" => Route::Rename(library, None),
         "duplicates" => Route::Duplicates,
+        "log" => Route::Log,
         "history" => Route::RenameHistory,
         "welcome" => Route::FirstRun,
         _ => Route::Library { id: library, show: Some(show) },

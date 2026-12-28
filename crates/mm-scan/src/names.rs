@@ -12,6 +12,7 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 const IGNORED: &[&str] = &[
     "$recycle.bin",
+    "#recycle",
     "recycler",
     "system volume information",
     "certificate",

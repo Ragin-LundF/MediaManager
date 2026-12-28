@@ -5,17 +5,20 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use mm_domain::jobs::JobKind;
 use mm_domain::library::Library;
 
 use super::LibraryView;
 use crate::app::arrange::Filter;
+use crate::app::backend::{self, has_ended};
 use crate::app::commands::{self, Command};
 use crate::app::i18n::{t, tr};
-use crate::app::library_data::{LibraryData, Trouble};
+use crate::app::library_data::{Job, LibraryData, Trouble};
 use crate::app::title::Gap;
+use crate::ui::jobs::{job_text, percent, state_text};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
-use crate::ui::widgets::empty;
+use crate::ui::widgets::{empty, leader};
 
 impl LibraryView {
     /// A line above the titles when they are shown, but cannot be changed.
@@ -47,7 +50,10 @@ impl LibraryView {
 
     pub(super) fn nothing(&self, library: &Library, cx: &mut Context<Self>) -> AnyElement {
         let data = LibraryData::global(cx);
-        let name: &str = &library.name;
+        // The filter speaks for the open folder only.
+        let open = self.open_folder().filter(|open| open.path(&library.roots).len() > 1);
+        let open = open.and_then(|open| open.name(&library.roots));
+        let name: &str = open.as_deref().unwrap_or(&library.name);
         if data.shelf(self.library).is_none() {
             return match data.trouble(self.library) {
                 Some(Trouble::NotLoaded) => {
@@ -62,6 +68,21 @@ impl LibraryView {
             return div().flex_1().into_any_element();
         }
         if self.titles.is_empty() {
+            let is_scan = |job: &&Job| job.progress.kind == JobKind::Scan && job.library == Some(self.library);
+            if let Some(scan) = data.jobs().iter().filter(is_scan).find(|job| !has_ended(job)) {
+                let progress = div()
+                    .debug_selector(|| "reading".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(leader(percent(scan), cx))
+                    .child(state_text(scan))
+                    .into_any_element();
+                return empty(&job_text(scan, cx), t("library.reading"), true, vec![progress], cx).into_any_element();
+            }
+            if backend::has_news(self.library, cx) {
+                return empty(t("library.loading"), "", true, Vec::new(), cx).into_any_element();
+            }
             let folders: Vec<String> = library.roots.iter().map(|root| root.path.display().to_string()).collect();
             let text = tr("library.empty_text", &[("path", &folders.join(", "))]);
             let scan = self.scan_button("empty-scan", t("library.scan"), true, cx);

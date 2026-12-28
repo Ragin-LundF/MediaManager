@@ -12,6 +12,7 @@ use mm_domain::ids::LibraryId;
 use mm_domain::library::Library;
 
 use crate::app::actions::{AddLibrary, Go, library_shortcut};
+use crate::app::commands;
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::{LibraryData, Shelf, Trouble};
 use crate::app::route::Route;
@@ -62,22 +63,24 @@ pub fn rail(current: Option<LibraryId>, window: &mut Window, cx: &mut App) -> im
         .pl(px(8.))
         .bg(theme.colors.rail)
         .children(spines)
-        .child(
-            Button::new("add-library")
-                .accessibility_label(t("shell.add_library"))
-                .flex_none()
-                .size(px(ADD))
-                .border(px(1.5))
-                .border_dashed()
-                .border_color(theme.colors.on_rail)
-                .rounded(theme.radius_case)
-                .text_color(theme.colors.on_rail)
-                .hover(|style| style.bg(theme.colors.hover))
-                .focus_visible(|style| style.bg(theme.colors.hover).border_color(theme.colors.focus))
-                .tooltip(|window, cx| Tooltip::new(t("shell.add_library")).build(window, cx))
-                .child(icon("plus", px(16.)))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(AddLibrary), cx)),
-        )
+        .when(commands::read_only(cx).is_none(), |rail| {
+            rail.child(
+                Button::new("add-library")
+                    .accessibility_label(t("shell.add_library"))
+                    .flex_none()
+                    .size(px(ADD))
+                    .border(px(1.5))
+                    .border_dashed()
+                    .border_color(theme.colors.on_rail)
+                    .rounded(theme.radius_case)
+                    .text_color(theme.colors.on_rail)
+                    .hover(|style| style.bg(theme.colors.hover))
+                    .focus_visible(|style| style.bg(theme.colors.hover).border_color(theme.colors.focus))
+                    .tooltip(|window, cx| Tooltip::new(t("shell.add_library")).build(window, cx))
+                    .child(icon("plus", px(16.)))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(AddLibrary), cx)),
+            )
+        })
 }
 
 fn library_spine(

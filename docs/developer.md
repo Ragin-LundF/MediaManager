@@ -72,12 +72,42 @@ cannot be opened goes to `backups/damaged-…` with its `-wal` and `-shm`; a bac
 `restore.failed`. A new setting that starts a program or sends a secret somewhere belongs in `distrust`
 (`mm-app/src/backup/mod.rs`) and in `consent.rs`.
 
+## Offline library
+
+`mm-app/src/offline/`. The chosen folder holds `library.mmoffline`, a backup with reduced settings (appearance and default
+profile only) and, in the text of its looks, the time it was written, and `images/0012/12034-1735400000.jpg`: file id /
+1000, file id, time of change. The name follows from the `ImageRef`, so there is no index.
+
+File ids mean nothing in another database. So the data folder has a random id (`offline.id`), which a restore removes, and
+the offline folder has a copy of it in `library.id` (`offline/id.rs`). Updates and the image fallback use only a folder with
+the own id. When a folder of another library is taken over, the id is written last. Its second line is a fingerprint of
+what was copied as a whole; as long as it is the same, there is no update.
+
+`JobKind::Offline` adds missing images, replaces the database in one step and then removes images nobody refers to. Only
+files with exactly such names, and unfinished writes older than an hour, are ever removed, and links are not followed.
+Folders of libraries that do not answer within 5 seconds count as away; their images come from the thumbnail cache only. It writes only when `library.mmoffline` is
+there: an unmounted drive must not be filled at its mount point. `keep.rs` starts it when nothing has changed for a while.
+
+`App::open_offline` works on a copy in a temporary folder and never writes to the chosen one. Reading only does not depend
+on the UI: the store refuses writes (`Store::read_only`), the job queue is closed, the disk is `Disk::Keep`, and there are no
+keys, providers or servers. What the UI blocks goes through `commands::read_only` or `commands::locked`; pages that are
+there for changes are listed in `Route::is_for_changes`. `MediaManager --offline <folder>` opens it in a process of its
+own, which does not touch the data folder and its lock or log.
+
 ## Without a window
 
 `src/cli/` parses the arguments by hand and calls the same functions of `mm_app::App` as the pages. A preview of a match is a
 scrape job with `Files::Preview`: it asks the sources and works on a copy of the database. `App::stop_on_signals` turns
 INT, TERM and HUP into the end of all jobs, so that no program of the user outlives the call. A trailer job follows a match
 as in the window: only when the setting for it is on. `nohup` has no effect, because HUP is handled.
+
+## Titles by folder
+
+`app/folders.rs` works out one level of the folder view from `MovieRow::home` and `ShowRow::home`; nothing there reads the
+drive. It runs on the worker right after `arrange`, and `Arranged` holds the result: `shown` are the titles listed one by one,
+`fitting()` also those in the folders on the page. **Actions on all titles use `fitting()`**, the keyboard and Select All
+use `shown`. Positions on the page count the folders first (`LibraryView::title` returns `None` for them). A folder with one title
+is no level, unless the scan stored `MovieLayout::SharedFolder` for it or another title lies in it.
 
 ## Commands of the user
 
@@ -116,6 +146,19 @@ takes the first number that is free on the disk.
 An artwork job never replaces a file the library does not know (`ErrorCode::Changed`), and after another match it only
 trashes extra backdrops whose names the app gives itself, and only when it has new ones.
 
+## The log on screen
+
+`App::take_records` gives what happened since the last call: jobs that ended, with problems and files, and files that
+changed outside of jobs (`mm-app/src/record.rs`). `disk.rs` and the renames note a file after it changed, never for a
+preview. A use case that runs as a job must work on `Core::for_job`, or its files stand alone in the log. The files of a
+job come with its end, so thousands of them make no events; `AppEvent::FilesChanged` only says that there is something to
+take. Not noted: folders that are only created, removed when empty or changed in letter case, the images of the offline
+library, and what the user's own commands do.
+
+`app/logbook.rs` keeps the entries in memory: the latest 2,000, with 500 problems and 500 files per job. Every message at the bottom left
+goes there by itself. Use `toast_problem` or `problem_anywhere` for what did not work, or the log does not show it as a
+problem. `MEDIAMANAGER_DEMO=log` shows the page. It has nothing to do with the log file, which is written by `tracing`.
+
 ## Renames
 
 `mm-naming` plans the names from what the library knows, `mm-app/src/rename/unwanted.rs` adds the unwanted files it finds on
@@ -142,6 +185,30 @@ wins for each field, a tie goes to the single one, and what only the other has i
 it fills gaps of the library with what it never read of it (`take_unread` in `mm-app/src/nfo/shows.rs`), but never locked
 fields, what this very save changed, or what the user noted (watched, rating). One with an old episode number goes
 to the Trash. All of this needs the setting, except for the reading.
+
+## Libraries with movies and series
+
+`LibraryKind::Mixed` has both. Whoever needs to know what a title is asks the title (`ItemRef::is_of_show`, `TitleRow`),
+never the library; `LibraryKind::has_movies` and `has_shows` only say what a library can have. A job can work on both
+kinds, so it takes its sources per title from `scrape::JobSources`.
+
+`mm-scan/src/mixed.rs` splits the folders of a root, and `movies::group` and `shows::group_shows` do the rest as in a
+library of one kind. **A scan never changes the kind of a title it knows**, also when its files were missing or have another
+path now (same size and time). So a known show makes its folder a show, and a folder with a known movie is none; a movie
+inside the folder of a show stays a movie. What nobody owns goes by signs, from the top:
+
+- `tvshow.nfo`, or a season or episode folder with a video. Such a folder is still none when shows with an NFO file or
+  seasons of their own lie beside it.
+- More than half of the videos have season and episode in their names, and nothing else with videos lies below. Loose
+  episodes beside other titles are unassigned, as those in the root.
+- Everything else is a movie.
+
+The user corrects the kind (`mm-app/src/kinds.rs`): the answer goes into `folder_kinds`, before every sign, the titles in the
+folder are removed from the database, and a scan finds the files again. A library of one kind can become mixed
+(`App::save_library`), but not the other way.
+
+A movie folder template without `/` and `${parent}` leaves a movie of a mixed library beside its neighbours
+(`MovieToRename::stays_beside_others`); every other template builds the path from the root, as in a library of movies.
 
 ## Versions the user sorted
 
@@ -253,7 +320,11 @@ cargo test -p mm-probe -- --ignored                             # the real ffpro
 
 ## Build the app
 
-`scripts/package-app.sh` writes `target/release/MediaManager.app`, signed ad hoc: the first start needs
+Run `scripts/make-signing-cert.sh` once: it makes a certificate of your own, "MediaManager Local Signing", in the login
+keychain, and macOS asks for your password to trust it. Builds that are signed with it count as the same app, so macOS keeps
+the permissions for folders and network drives. Without it the app is signed ad hoc.
+
+`scripts/package-app.sh` writes `target/release/MediaManager.app`. It is not notarized: on another Mac the first start needs
 right-click > Open. It needs `cargo install --locked cargo-about`, which collects the licences of all libraries; a licence
 that is not in `scripts/licenses/about.toml` stops it. After changing the icon, `crates/mediamanager/assets/icon/AppIcon.svg`, run
 `scripts/make-icon.sh` (needs Inkscape).

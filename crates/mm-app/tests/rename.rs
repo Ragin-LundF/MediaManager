@@ -388,7 +388,7 @@ fn more_backdrops_and_actors_move_with_their_title() {
         let before = fixture.files("Media");
         let items = match kind {
             LibraryKind::Movies => all_movies(&fixture, library),
-            LibraryKind::Tv => vec![ItemRef::Show(wait(fixture.app.shows(None)).unwrap()[0].id)],
+            _ => vec![ItemRef::Show(wait(fixture.app.shows(None)).unwrap()[0].id)],
         };
 
         let plan = wait(fixture.app.preview_rename(library, items)).unwrap();

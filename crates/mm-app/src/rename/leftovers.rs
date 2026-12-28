@@ -8,8 +8,9 @@ use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{RootId, Timestamp};
 use mm_domain::rename::{JournaledOperation, RenameOperation};
 use mm_files::LibraryRoot;
-use mm_store::Store;
 
+use crate::FileChangeKind;
+use crate::app::Core;
 use crate::items::others_in;
 
 pub struct Undone<'a> {
@@ -32,7 +33,7 @@ struct Way<'a> {
 impl Undone<'_> {
     /// Gives newer files the place and name that go with their video. Returns whether some stayed, because it is not
     /// clear where they belong or something is there already.
-    pub fn bring_along(&self, store: &Store) -> mm_store::Result<bool> {
+    pub fn bring_along(&self, core: &Core) -> mm_store::Result<bool> {
         let ways: Vec<Way> = self
             .before
             .iter()
@@ -50,7 +51,10 @@ impl Undone<'_> {
             }
             match self.target(file, &ways) {
                 Some(Ok(target)) => match self.move_file(&file.path, &target) {
-                    Ok(()) => store.move_file(self.root_id, &file.path, &target)?,
+                    Ok(()) => {
+                        core.note_file(self.root.path(), &target, FileChangeKind::Moved(file.path.clone()));
+                        core.store.move_file(self.root_id, &file.path, &target)?;
+                    }
                     Err(error) => {
                         tracing::warn!(%error, path = %file.path.display(), "stays under its new name");
                         has_left = true;

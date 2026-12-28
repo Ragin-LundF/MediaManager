@@ -1,7 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use mm_domain::ids::{EpisodeId, LibraryId, ShowId, Timestamp};
-use mm_domain::rows::{AttentionFlag, EpisodeRow, ShowRow};
+use mm_domain::ids::{EpisodeId, LibraryId, RootId, ShowId, Timestamp};
+use mm_domain::release::Resolution;
+use mm_domain::rows::{AttentionFlag, EpisodeRow, Home, ShowRow};
 use mm_domain::tv::{EpisodeNumbers, EpisodeOrder};
 use rusqlite::{Connection, OptionalExtension, Row};
 
@@ -22,7 +23,7 @@ impl Store {
             let mut statement = tx.prepare_cached(
                 "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
                         s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, s.hidden,
-                        s.folder, r.offline
+                        s.root_id, s.folder, r.offline
                  FROM shows s JOIN library_roots r ON r.id = s.root_id
                  WHERE ?1 IS NULL OR s.library_id = ?1",
             )?;
@@ -75,16 +76,21 @@ struct EpisodeCounts {
     watched: u32,
     missing: u32,
     without_number: bool,
+    resolutions: BTreeSet<Resolution>,
 }
 
 fn count_episodes(tx: &Connection, library: Option<i64>) -> Result<HashMap<i64, EpisodeCounts>> {
-    let with_video: HashSet<i64> = tx
-        .prepare_cached(
-            "SELECT l.episode_id FROM media_files f JOIN episode_files l ON l.file_id = f.id
+    let mut with_video: HashMap<i64, Vec<Resolution>> = HashMap::new();
+    let mut statement = tx.prepare_cached(
+        "SELECT l.episode_id, f.width, f.height FROM media_files f JOIN episode_files l ON l.file_id = f.id
              WHERE f.role = ?1 AND f.missing = 0",
-        )?
-        .query_map([VIDEO], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    )?;
+    let mut rows = statement.query([VIDEO])?;
+    while let Some(row) = rows.next()? {
+        let size = row.get::<_, Option<u32>>("width")?.zip(row.get("height")?);
+        let resolution = size.map(|(width, height)| Resolution::from_dimensions(width, height));
+        with_video.entry(row.get("episode_id")?).or_default().extend(resolution);
+    }
     let mut statement = tx.prepare_cached(
         "SELECT e.show_id, s.episode_order, e.id, e.numbers, e.watched, e.not_collecting,
                 e.first_aired <= date('now') AS aired
@@ -97,7 +103,8 @@ fn count_episodes(tx: &Connection, library: Option<i64>) -> Result<HashMap<i64, 
         let number = json::<EpisodeNumbers>(row, "numbers")?.in_order(json(row, "episode_order")?);
         let season = number.map(|number| number.season);
         let show = counts.entry(row.get("show_id")?).or_default();
-        if with_video.contains(&row.get("id")?) {
+        if let Some(resolutions) = with_video.get(&row.get("id")?) {
+            show.resolutions.extend(resolutions);
             show.with_video += 1;
             show.watched += u32::from(row.get::<_, bool>("watched")?);
             show.without_number |= season.is_none();
@@ -114,6 +121,7 @@ fn count_episodes(tx: &Connection, library: Option<i64>) -> Result<HashMap<i64, 
 
 fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rusqlite::Result<ShowRow> {
     let hidden = row.get("hidden")?;
+    let home = Home { root: RootId(row.get("root_id")?), folder: path(row, "folder")?, is_shared: false };
     let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
@@ -144,7 +152,9 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         episode_count: episodes.with_video,
         watched_count: episodes.watched,
         missing_count: episodes.missing,
-        folder_name: super::name_of(&path(row, "folder")?),
+        resolutions: episodes.resolutions.iter().copied().collect(),
+        folder_name: super::name_of(&home.folder),
+        home,
         name_differs: false,
         added: Timestamp(row.get("added")?),
         hidden,

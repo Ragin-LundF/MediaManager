@@ -5,7 +5,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, div, px, relative,
 };
-use mm_domain::library::{Library, LibraryKind};
+use mm_domain::library::Library;
 
 use super::{WIDE, Workspace};
 use crate::app::actions::{Go, OpenPalette, OpenSettings};
@@ -79,7 +79,7 @@ fn heading(library: &Library, route: &Route, cx: &gpui_kit::App) -> Div {
     let theme = theme(cx);
     let id = library.id;
     let on_sets = matches!(route, Route::Sets(_));
-    let has_sets = library.kind == LibraryKind::Movies && matches!(route, Route::Sets(_) | Route::Library { .. });
+    let has_sets = library.kind.has_movies() && matches!(route, Route::Sets(_) | Route::Library { .. });
     let go = |route: Route| {
         move |window: &mut Window, cx: &mut gpui_kit::App| window.dispatch_action(Box::new(Go(route.clone())), cx)
     };

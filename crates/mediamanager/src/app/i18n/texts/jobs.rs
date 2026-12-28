@@ -20,6 +20,8 @@ pub const TEXTS: &[Text] = &[
     ("job.undo_rename", "Undoing names of {name}", "Namen von {name} zurücksetzen"),
     ("job.sync", "Syncing what you watched", "Gesehenes abgleichen"),
     ("job.server_refresh", "Telling media servers about changes", "Medienserver über Änderungen informieren"),
+    ("job.offline", "Updating the offline library", "Offline-Bibliothek aktualisieren"),
+    ("job.files_found", "{n} files found so far", "Bisher {n} Dateien gefunden"),
     ("job.queued", "Waiting", "Wartet"),
     ("job.done", "Done", "Fertig"),
     ("job.cancelled", "Stopped", "Angehalten"),

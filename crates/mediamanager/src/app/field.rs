@@ -57,6 +57,21 @@ impl Field {
                 Self::Gaps,
                 Self::File,
             ],
+            LibraryKind::Mixed => &[
+                Self::Year,
+                Self::Runtime,
+                Self::Seasons,
+                Self::Episodes,
+                Self::Resolution,
+                Self::Codec,
+                Self::Genres,
+                Self::Rating,
+                Self::Watched,
+                Self::Added,
+                Self::Gaps,
+                Self::File,
+                Self::Size,
+            ],
         }
     }
 

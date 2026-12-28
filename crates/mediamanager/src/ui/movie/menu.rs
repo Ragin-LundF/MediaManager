@@ -73,7 +73,7 @@ impl MoviePage {
                         let reveal = Box::new(move |window: &mut Window, cx: &mut App| {
                             open_file(&file, false, window, cx);
                         });
-                        menu.item(entry("movie.reveal", "folder-open", None, reveal))
+                        menu.item(entry("movie.reveal", "folder-open", commands::read_only(cx), reveal))
                     }
                     None => menu,
                 };
@@ -82,6 +82,9 @@ impl MoviePage {
                     (commands::obstacle(&remove, library, cx), commands::obstacle(&trash, library, cx));
                 let (blocked, trailer_of, subtitle_of) =
                     (commands::no_changes(library, cx), name.clone(), name.clone());
+                let is_series = commands::other_kind(library, &[item], cx).map(|_| -> OnClick {
+                    Box::new(move |window, cx| commands::change_kind(library, vec![item], leave, window, cx))
+                });
                 let menu = menu
                     .item(run(watched_text, watched_icon, change(BulkChange::Watched(!watched))))
                     .item(run(lock_text, lock_icon, change(BulkChange::Lock(!locked))))
@@ -102,10 +105,11 @@ impl MoviePage {
                     .item(entry(
                         "bulk.rename",
                         "text-cursor-input",
-                        None,
+                        commands::read_only(cx),
                         Box::new(move |window, cx| go(rename.clone(), window, cx)),
                     ))
                     .when_some(versions, |menu, open| menu.item(entry("versions.edit", "clapperboard", None, open)))
+                    .when_some(is_series, |menu, ask| menu.item(entry("kind.series", "clapperboard", blocked, ask)))
                     .separator()
                     .item(run(hide_text, hide_icon, Command::Hide(vec![item], !hidden)))
                     .item(entry("movie.remove", "x", remove_obstacle, ask_remove(&name, item)))

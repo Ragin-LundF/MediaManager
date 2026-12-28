@@ -18,12 +18,14 @@ pub enum Failure {
     Refused(Refused),
     /// The library in this folder cannot be opened.
     Unopened(Error, PathBuf),
+    Offline(Error),
 }
 
 impl Failure {
     fn title(&self) -> &'static str {
         match self {
             Self::Refused(Refused::Unconfirmed(_)) => t("portable.title"),
+            Self::Offline(_) => t("offline.not_opened"),
             _ => t("start.failed"),
         }
     }
@@ -35,7 +37,7 @@ impl Failure {
             Self::Unopened(error, _) if self.way_out().is_some() => {
                 format!("{}\n\n{}", error_text(error), t("start.restore_detail"))
             }
-            Self::Unopened(error, _) => error_text(error),
+            Self::Unopened(error, _) | Self::Offline(error) => error_text(error),
         }
     }
 
@@ -53,6 +55,7 @@ impl Failure {
             Self::Refused(Refused::Unconfirmed(folder) | Refused::Foreign(folder)) => {
                 Some(backend::confirm_folder(folder))
             }
+            Self::Offline(_) => None,
             Self::Unopened(_, data) => {
                 let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
                 let chosen = cx.update(|cx| cx.prompt_for_paths(options)).await.ok()?.ok()??;

@@ -7,8 +7,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::{file, fixture, library, movie, saved_library};
-use mm_domain::files::{FileRole, MediaFile};
+use common::{file, fixture, library, movie, saved_library, show};
+use mm_domain::files::{FileRole, KnownFolder, MediaFile};
 use mm_domain::ids::{ItemRef, MovieId, RootId, Timestamp};
 use mm_domain::library::LibraryKind;
 use mm_domain::movies::Movie;
@@ -65,6 +65,46 @@ fn an_edited_library_keeps_the_items_of_the_roots_that_stay() {
     assert_eq!(store.libraries().unwrap(), [saved]);
     let titles: Vec<String> = store.movie_rows(None).unwrap().into_iter().map(|row| row.title).collect();
     assert_eq!(titles, ["Second"]);
+}
+
+#[test]
+fn a_library_can_become_mixed_but_not_change_back() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let mut library = saved_library(store, "Movies", LibraryKind::Movies);
+    for (wanted, stored) in [
+        (LibraryKind::Tv, LibraryKind::Movies),
+        (LibraryKind::Mixed, LibraryKind::Mixed),
+        (LibraryKind::Movies, LibraryKind::Mixed),
+    ] {
+        library.kind = wanted;
+        store.save_library(&library).unwrap();
+        assert_eq!(store.libraries().unwrap()[0].kind, stored);
+    }
+}
+
+#[test]
+fn what_the_user_said_about_a_folder_replaces_what_is_below() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let library = saved_library(store, "All", LibraryKind::Mixed);
+    let root_id = library.roots[0].id;
+    let folder = |folder: &str, is_show| KnownFolder { root_id, folder: folder.into(), is_show };
+    store.save_shows(&[show(&library, "Dark", vec![])]).unwrap();
+    let films = store.save_movies(&[movie(&library, "Heat", vec![]), movie(&library, "Up", vec![])]).unwrap();
+    store.set_folder_kinds(&[folder("TV", true), folder("TV/Lost", false), folder("TV 2", false)], &[]).unwrap();
+    let known = || {
+        let mut known = store.known_folders(library.id).unwrap();
+        known.sort_by(|a, b| a.folder.cmp(&b.folder));
+        known
+    };
+    let dark = known().remove(0);
+    assert!(dark.is_show && dark.folder.ends_with("Dark"));
+    assert_eq!(known()[1..], [folder("TV", true), folder("TV/Lost", false), folder("TV 2", false)]);
+
+    store.set_folder_kinds(&[folder("TV", false)], &[ItemRef::Movie(films[0])]).unwrap();
+    assert_eq!(known()[1..], [folder("TV", false), folder("TV 2", false)]);
+    assert_eq!((store.movie(films[0]).unwrap(), store.movie(films[1]).unwrap().is_some()), (None, true));
 }
 
 #[test]

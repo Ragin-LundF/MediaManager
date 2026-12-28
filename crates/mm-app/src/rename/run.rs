@@ -26,7 +26,8 @@ use crate::app::{Core, now};
 use crate::commands::{After, follow};
 use crate::items::{Scope, label_of, problem, videos};
 use crate::jobs::{JobContext, Stop};
-use crate::{Error, scan};
+use crate::record::Moves;
+use crate::{Error, FileChangeKind, scan};
 
 /// Long enough for a waiting call to get its turn between two items.
 const PAUSE: Duration = Duration::from_micros(100);
@@ -63,8 +64,14 @@ pub fn rename(core: &Arc<Core>, library: LibraryId, mut plan: RenamePlan, job: &
     plan.items = ready;
     let run = core.store.begin_rename(&plan, now())?;
     let operations = core.store.rename_operations(run)?;
-    let mut observer =
-        Observer::new(core, job, &roots, roots.keys().map(|root| (*root, library)).collect(), Way::There(prints));
+    let mut observer = Observer::new(
+        core,
+        job,
+        &roots,
+        &operations,
+        roots.keys().map(|root| (*root, library)).collect(),
+        Way::There(prints),
+    );
     execute_rename(&operations, &roots, &mut observer, job.cancel_flag());
     announce(core, &operations, &roots);
     let renamed = std::mem::take(&mut observer.renamed);
@@ -94,7 +101,7 @@ pub fn undo(core: &Arc<Core>, run: RenameRunId, job: &JobContext) -> Result<(), 
     let mut files = core.store.files_before_rename(run)?;
     before::follow(&mut files, &operations);
     let way = Way::Back { started: known.started, operations: &operations, folders, files };
-    let mut observer = Observer::new(core, job, &roots, libraries, way);
+    let mut observer = Observer::new(core, job, &roots, &operations, libraries, way);
     if is_interrupted {
         // A scan may have found files under names the journal does not know of.
         let touched = operations.iter().filter_map(|operation| observer.libraries.get(&operation.root_id));
@@ -151,14 +158,49 @@ pub fn keep(core: &Core, run: RenameRunId) -> Result<Vec<String>, Error> {
     let libraries = core.store.libraries()?.into_iter().flat_map(|library| library.roots);
     let mut roots: HashMap<_, _> = libraries.map(|root| (root.id, root.path)).collect();
     drop_offline(&mut roots, &operations);
-    let missing = settle_detours(&operations, &roots, &mut |operation, is_done| {
+    // Where the files are that wait under a hidden name.
+    let hidden: Vec<_> = operations.iter().filter(|operation| is_hidden(operation, &roots)).collect();
+    let settled = settle_detours(&operations, &roots, &mut |operation, is_done| {
         Ok(core.store.note_rename_operation(operation, is_done)?)
-    })?;
+    });
+    note_settled(core, &roots, &hidden, &core.store.rename_operations(run)?);
+    let missing = settled?;
     for operation in missing {
         core.store.note_missing_file(operation)?;
     }
     core.store.set_rename_run_state(run, RenameRunState::Kept)?;
     Ok(missing_names(&core.store.rename_operations(run)?))
+}
+
+/// Whether a file waits under a hidden name.
+fn is_hidden(operation: &JournaledOperation, roots: &HashMap<RootId, PathBuf>) -> bool {
+    match (&operation.operation, roots.get(&operation.root_id)) {
+        (RenameOperation::Move { to, .. }, Some(root)) if operation.operation.is_detour() => {
+            root.join(to).symlink_metadata().is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// `hidden` waited under hidden names; `operations` are those of the journal afterwards.
+fn note_settled(
+    core: &Core,
+    roots: &HashMap<RootId, PathBuf>,
+    hidden: &[&JournaledOperation],
+    operations: &[JournaledOperation],
+) {
+    for operation in hidden.iter().filter(|operation| !is_hidden(operation, roots)) {
+        let RenameOperation::Move { from, to: waited } = &operation.operation else { continue };
+        let has_gone_on = operations.iter().any(|now| now.id == operation.id && now.done);
+        let onwards = operations.iter().filter(|now| has_gone_on && now.root_id == operation.root_id);
+        let target = onwards.filter(|now| now.done).find_map(|next| match &next.operation {
+            RenameOperation::Move { from, to } if from == waited => Some(to),
+            _ => None,
+        });
+        if let Some(root) = roots.get(&operation.root_id) {
+            core.note_file(root, target.unwrap_or(from), FileChangeKind::Moved(waited.clone()));
+        }
+    }
 }
 
 /// A drive can be away although its folder is there. Files under a hidden name do not count for a scan, so the names of
@@ -204,6 +246,10 @@ struct Observer<'a> {
     core: &'a Arc<Core>,
     job: &'a JobContext,
     roots: &'a HashMap<RootId, PathBuf>,
+    /// Old and new place of each move.
+    places: HashMap<RenameOperationId, (&'a Path, &'a Path)>,
+    /// Where the files of the item in work are now.
+    moves: Moves,
     libraries: HashMap<RootId, LibraryId>,
     way: Way<'a>,
     /// The item in work, and those that are renamed with it.
@@ -227,13 +273,20 @@ impl<'a> Observer<'a> {
         core: &'a Arc<Core>,
         job: &'a JobContext,
         roots: &'a HashMap<RootId, PathBuf>,
+        operations: &'a [JournaledOperation],
         libraries: HashMap<RootId, LibraryId>,
         way: Way<'a>,
     ) -> Self {
+        let places = operations.iter().filter_map(|operation| match &operation.operation {
+            RenameOperation::Move { from, to } => Some((operation.id, (from.as_path(), to.as_path()))),
+            _ => None,
+        });
         Self {
             core,
             job,
             roots,
+            places: places.collect(),
+            moves: Moves::default(),
             libraries,
             way,
             owners: Vec::new(),
@@ -293,7 +346,7 @@ impl<'a> Observer<'a> {
             before: &self.files,
             now: &now.files,
         };
-        undone.bring_along(&self.core.store)
+        undone.bring_along(self.core)
     }
 }
 
@@ -345,7 +398,14 @@ impl RenameObserver for Observer<'_> {
     }
 
     fn after(&mut self, operation: RenameOperationId, is_done: bool) -> Result<(), JournalError> {
+        if is_done && let Some((from, to)) = self.places.get(&operation) {
+            self.moves.add(from, to);
+        }
         Ok(self.core.store.note_rename_operation(operation, is_done)?)
+    }
+
+    fn moved_back(&mut self, from: &Path, to: &Path) {
+        self.moves.add(from, to);
     }
 
     fn missing(&mut self, operation: RenameOperationId) -> Result<(), JournalError> {
@@ -363,6 +423,11 @@ impl RenameObserver for Observer<'_> {
             let is_renamed = outcome.state == ItemState::Done && matches!(self.way, Way::There(_));
             let code = if is_renamed { ErrorCode::NotTrashed } else { failure.error.code() };
             self.job.report(problem(outcome.item, &label, code));
+        }
+        if let Some(root) = self.roots.get(&outcome.root_id) {
+            for (from, to) in self.moves.take() {
+                self.core.note_file(root, &to, FileChangeKind::Moved(from));
+            }
         }
         let library = self.libraries.get(&outcome.root_id).copied();
         if outcome.state == ItemState::Partial {
