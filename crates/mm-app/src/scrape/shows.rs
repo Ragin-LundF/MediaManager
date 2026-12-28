@@ -33,6 +33,9 @@ pub fn apply(
         return Ok(Err(ErrorCode::ChangedMeanwhile));
     }
     let mut series = before.clone();
+    // Other ids by now: a job matched another title meanwhile, and nothing of that belongs to the picked one.
+    let is_rematched = is_picked && before.show.metadata.ids != asked.show.metadata.ids;
+    let asked = if is_rematched { &before } else { asked };
     let parts = Parts::new(asked, &before, options);
     let mut locks = options.locks(&series.show.locked);
     locks.fields.extend(series.show.metadata.changed_since(&asked.show.metadata));
@@ -65,13 +68,14 @@ pub fn apply(
         .collect();
     core.store.remove_items(&gone)?;
     let problems = series.save(core, scope, Some(&before), NfoMode::Auto, &Picked::default())?;
-    let item = ItemRef::Show(asked.show.id);
+    let show = before.show.id;
+    let item = ItemRef::Show(show);
     if is_picked {
         core.matches.remember(core, item, Title::Show(Box::new(before)))?;
     }
     identify::set_review(core, item, false)?;
     core.suggestions.forget(item);
-    let orders = match Series::load(&core.store, asked.show.id)?.filter(|_| options.artwork) {
+    let orders = match Series::load(&core.store, show)?.filter(|_| options.artwork) {
         // New seasons have their ids now.
         Some(series) => artwork::for_series(scope, &series, &series.resolve(picked), &scraped, None, replaces),
         None => Vec::new(),

@@ -29,6 +29,8 @@ pub fn apply(
         return Ok(Err(ErrorCode::ChangedMeanwhile));
     }
     let before = is_picked.then(|| movie.clone());
+    // Other ids by now: a job matched another title meanwhile, and nothing of that belongs to the picked one.
+    let asked = before.as_ref().filter(|now| now.metadata.ids != asked.metadata.ids).unwrap_or(asked);
     let mut locks = options.locks(&movie.locked);
     locks.fields.extend(movie.metadata.changed_since(&asked.metadata));
     if is_picked {

@@ -47,7 +47,7 @@ pub struct Fixture {
 }
 
 pub fn fixture() -> Fixture {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let secrets = Secrets::default();
     let world = World::default();
     let data = folder.path().join("data");

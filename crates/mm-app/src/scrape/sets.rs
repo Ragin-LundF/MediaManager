@@ -46,6 +46,8 @@ pub fn apply(
         return Ok(Err(ErrorCode::ChangedMeanwhile));
     }
     let locks = options.locks(&set.locked);
+    // Other ids by now: a job matched another title meanwhile, and nothing of that belongs to the picked one.
+    let asked = if is_picked && set.ids != asked.ids { &set.clone() } else { asked };
     let is_free = |is_empty: bool| is_empty || !options.only_empty;
     if is_free(set.name.is_empty())
         && set.name == asked.name

@@ -34,6 +34,53 @@ fn a_picked_movie_wins_over_a_running_job() {
 }
 
 #[test]
+fn a_picked_movie_keeps_nothing_of_what_a_job_wrote_meanwhile() {
+    let (fixture, library) = movies_in(&[("Heat (1995)/Heat.mkv", "video")]);
+    let mut wrong = movie("949", "Heat", 1995);
+    wrong.metadata.plot = Some("Of the wrong movie".to_owned());
+    fixture.world.add_movie(wrong);
+    fixture.world.add_movie(movie("111", "Heat Wave", 1986));
+    let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
+    fixture.world.hold_title("111");
+    let pick = fixture.app.apply_match(item, id(Provider::Tmdb, "111"), ScrapeOptions::default());
+    fixture.world.wait_for_title("111");
+
+    scrape(&fixture, library, "Heat");
+    assert_eq!(fixture.movie(library, "Heat").metadata.ids, [id(Provider::Tmdb, "949")]);
+    fixture.world.let_go();
+    wait(pick).unwrap();
+
+    let metadata = fixture.movie(library, "Heat Wave").metadata;
+    assert_eq!((metadata.ids, metadata.year), (vec![id(Provider::Tmdb, "111")], Some(1986)));
+    assert_ne!(metadata.plot.as_deref(), Some("Of the wrong movie"));
+}
+
+#[test]
+fn a_picked_show_keeps_nothing_of_what_a_job_wrote_meanwhile() {
+    let fixture = fixture();
+    fixture.write("Series/Dark (2017)/Dark.S01E01.mkv", "one");
+    fixture.write("Series/Dark (2017)/Dark.S01E02.mkv", "two!");
+    let library = fixture.add_library("Series", LibraryKind::Tv);
+    fixture.scan(library);
+    let wrong = show(id(Provider::Tvmaze, "1"), "Dark", 2017, &[(1, 1, "Secrets"), (1, 2, "Lies")]);
+    fixture.world.add_tvmaze_show(wrong);
+    fixture.world.add_tvmaze_show(show(id(Provider::Tvmaze, "2"), "Dark Matter", 2015, &[(1, 1, "Pilot")]));
+    let show = wait(fixture.app.shows(Some(library))).unwrap()[0].id;
+    fixture.world.hold_title("2");
+    let pick = fixture.app.apply_match(ItemRef::Show(show), id(Provider::Tvmaze, "2"), ScrapeOptions::default());
+    fixture.world.wait_for_title("2");
+
+    fixture.finish(fixture.app.start_scrape(library, vec![ItemRef::Show(show)], ScrapeOptions::default()));
+    assert_eq!(wait(fixture.app.episodes(show)).unwrap()[0].title, "Secrets");
+    fixture.world.let_go();
+    wait(pick).unwrap();
+
+    assert_eq!(wait(fixture.app.shows(Some(library))).unwrap()[0].title, "Dark Matter");
+    let episodes = wait(fixture.app.episodes(show)).unwrap();
+    assert_eq!(episodes.iter().map(|episode| episode.title.as_str()).collect::<Vec<_>>(), ["Pilot", ""]);
+}
+
+#[test]
 fn a_late_question_does_not_mark_a_picked_movie() {
     let (fixture, library) = movies_in(&[("Heat/Heat.mkv", "video")]);
     fixture.world.add_movie(movie("949", "Heat", 1995));
