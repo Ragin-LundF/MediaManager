@@ -1,6 +1,6 @@
 use mm_domain::ids::{EpisodeId, ItemRef, ShowId, Timestamp};
 use mm_domain::tv::Episode;
-use rusqlite::{OptionalExtension, Row, Transaction, named_params};
+use rusqlite::{OptionalExtension, Row, Transaction, named_params, params};
 
 use crate::sql::{Json, json, user_state};
 use crate::{Result, Store, files, items};
@@ -38,6 +38,17 @@ impl Store {
     /// Stores episodes with their files and returns their ids in the same order.
     pub fn save_episodes(&self, episodes: &[Episode]) -> Result<Vec<EpisodeId>> {
         self.write(|tx| episodes.iter().map(|episode| save_episode(tx, episode)).collect())
+    }
+
+    /// Marks episodes the user does not want to have, so that they do not count as missing, or clears the mark.
+    pub fn set_episodes_not_collecting(&self, episodes: &[EpisodeId], not_collecting: bool) -> Result<()> {
+        self.write(|tx| {
+            let mut statement = tx.prepare_cached("UPDATE episodes SET not_collecting = ?1 WHERE id = ?2")?;
+            for episode in episodes {
+                statement.execute(params![not_collecting, episode.0])?;
+            }
+            Ok(())
+        })
     }
 }
 

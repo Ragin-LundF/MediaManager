@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use gpui_kit::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{App, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
 use mm_app::BulkChange;
 use mm_domain::ids::{ItemRef, LibraryId, MovieId, RootId};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
@@ -11,12 +11,16 @@ use mm_domain::locks::LockableField;
 use mm_domain::movies::Movie;
 
 use super::harness::{start, start_real, wait};
+use crate::app::arrange::{Filter, arrange};
 use crate::app::backend::Backend;
-use crate::app::commands::{Command, obstacle};
+use crate::app::commands::{Command, obstacle, run};
+use crate::app::criteria::Criterion;
 use crate::app::library_data::LibraryData;
+use crate::app::library_look::Order;
 use crate::app::route::Route;
-use crate::app::title::Title;
+use crate::app::title::{Gap, Title};
 use crate::ui::shell::Workspace;
+use crate::ui::widgets::ask_to_remove;
 
 pub fn click(selector: &'static str, cx: &mut VisualTestContext) {
     let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not there"));
@@ -141,9 +145,11 @@ fn an_edited_movie_is_checked_saved_and_locked(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("e");
     wait_for("field-title", cx);
 
-    cx.simulate_keystrokes("cmd-a backspace cmd-s");
+    cx.simulate_keystrokes("cmd-a backspace");
     cx.run_until_parked();
     assert!(cx.debug_bounds("problem-title").is_some(), "a movie needs a title");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
     assert!(matches!(route(&workspace, cx), Route::Edit(_)));
 
     cx.simulate_input("The Salt Road");
@@ -187,6 +193,34 @@ fn several_movies_change_together(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-s");
     wait(cx, "both have the tag", move |_, cx| titles(library, cx).iter().all(|title| title.tags() == ["Seaside"]));
     assert!(matches!(route(&workspace, cx), Route::Library { .. }));
+}
+
+#[gpui_kit::test]
+fn a_hidden_movie_shows_only_to_who_asks_for_it(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, cx) = real_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let shown = |criteria: Vec<Criterion>, cx: &mut VisualTestContext| {
+        let filter = Filter { criteria, ..Filter::default() };
+        cx.update(|_, cx| arrange(&titles(library, cx), &filter, Order::default()).shown.len())
+    };
+    let count = move |cx: &App| LibraryData::global(cx).shelf(library).unwrap().count();
+    go(&workspace, Route::Movie(movie_named(library, "Salt Road", cx)), cx);
+
+    // Removed, it would be back after the next scan. The question says so and offers more.
+    let item = ItemRef::Movie(movie_named(library, "Salt Road", cx));
+    cx.update(|window, cx| {
+        let hide = move |window: &mut Window, cx: &mut App| run(Command::Hide(vec![item], true), window, cx);
+        ask_to_remove("Remove?", |_, _| panic!("not chosen"), hide, window, cx);
+    });
+    cx.run_until_parked();
+    click("PushButton hide", cx);
+    wait(cx, "one is hidden", move |_, cx| count(cx) == 1);
+    assert_eq!((shown(Vec::new(), cx), shown(vec![Criterion::Hidden], cx)), (1, 1));
+    let gaps = cx.update(|_, cx| titles(library, cx).iter().filter(|title| title.has(Gap::Match)).count());
+    assert_eq!(gaps, 1);
+
+    cx.update(|window, cx| run(Command::Hide(vec![item], false), window, cx));
+    wait(cx, "both are there again", move |_, cx| count(cx) == 2);
 }
 
 pub fn wait_for(selector: &'static str, cx: &mut VisualTestContext) {

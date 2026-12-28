@@ -7,7 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 /// Asset path and bytes; the files live in `crates/mediamanager/assets/`.
 const OWN: &[(&str, &[u8])] = &[
-    ("icon/app.svg", include_bytes!("../assets/icon/app.svg")),
+    ("icon/app.svg", include_bytes!("../assets/icon/AppIcon.svg")),
     ("icons/box-set.svg", include_bytes!("../assets/icons/box-set.svg")),
     ("icons/case.svg", include_bytes!("../assets/icons/case.svg")),
     ("icons/gap.svg", include_bytes!("../assets/icons/gap.svg")),

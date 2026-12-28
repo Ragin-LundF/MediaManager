@@ -35,14 +35,16 @@ pub struct Arranged {
     pub letters: Vec<(char, usize)>,
 }
 
-/// `titles` are newest first. Takes a few milliseconds for 5,000 titles, so run it on a worker.
+/// `titles` are newest first. Hidden ones show only when the filter asks for them, then alone. Takes a few milliseconds for 5,000 titles, so run it on a worker.
 pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
     let text = fold(&filter.text);
+    let of_hidden = filter.criteria.contains(&Criterion::Hidden);
     let mut shown: Vec<usize> = titles
         .iter()
         .enumerate()
         .filter(|(_, title)| {
-            filter.gap.is_none_or(|gap| title.has(gap))
+            title.is_hidden() == of_hidden
+                && filter.gap.is_none_or(|gap| title.has(gap))
                 && title.search_text.contains(&text)
                 && (filter.criteria.is_empty() || fits(title, &filter.criteria))
         })
@@ -62,12 +64,12 @@ pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
     Arranged { shown, letters }
 }
 
-/// Up to `limit` titles whose name contains `text`, and how many there are in all.
+/// Up to `limit` titles that are not hidden and whose name contains `text`, and how many there are in all.
 pub fn search<'a>(titles: impl Iterator<Item = &'a Title>, text: &str, limit: usize) -> (Vec<&'a Title>, usize) {
     let text = fold(text);
     let mut found = Vec::new();
     let mut count = 0;
-    for title in titles.filter(|title| title.search_text.contains(&text)) {
+    for title in titles.filter(|title| !title.is_hidden() && title.search_text.contains(&text)) {
         count += 1;
         if found.len() < limit {
             found.push(title);

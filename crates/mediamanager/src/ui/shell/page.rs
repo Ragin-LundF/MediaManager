@@ -2,13 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div,
-};
-
-use crate::app::i18n::t;
-use crate::ui::widgets::{crumb, empty};
+use gpui_kit::{AnyView, App, Entity, FocusHandle, Focusable, Render, Window};
 
 /// A view that fills the main window below the title bar. Its root element must `track_focus` the handle of its
 /// `Focusable`, or no shortcut reaches it. It handles the actions it needs with `on_action`; `Back`
@@ -36,36 +30,5 @@ impl Page {
     pub fn guarded(mut self, may_leave: impl Fn(GoOn, &mut Window, &mut App) -> bool + 'static) -> Self {
         self.guard = Some(Rc::new(may_leave));
         self
-    }
-}
-
-struct Placeholder {
-    title: &'static str,
-    focus: FocusHandle,
-}
-
-/// Stands in for a page that is not built yet; `title` is a text key.
-pub fn placeholder(title: &'static str, cx: &mut App) -> Page {
-    let view = cx.new(|cx| Placeholder { title, focus: cx.focus_handle() });
-    Page::new(&view, cx)
-}
-
-impl Focusable for Placeholder {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Render for Placeholder {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.title;
-        div()
-            .debug_selector(|| format!("page {title}"))
-            .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(crumb(t("common.back")))
-            .child(empty(t(title), t("common.not_built"), true, Vec::new(), cx))
     }
 }

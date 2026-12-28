@@ -43,7 +43,7 @@ fn seasons_and_episodes_have_images_too(cx: &mut TestAppContext) {
     let detail = cx.foreground_executor.block_test(detail).unwrap().unwrap();
     let rows = cx.update(|_, cx| crate::app::demo::tv::episodes(show, cx));
     let season = ItemRef::Season(detail.seasons.last().unwrap().id);
-    let episode = ItemRef::Episode(rows.iter().find(|row| row.has_video).unwrap().id);
+    let episode = ItemRef::Episode(rows.iter().find(|row| row.has_video()).unwrap().id);
     go(&workspace, Route::Artwork(season, ArtworkKind::Poster), cx);
     assert!(cx.debug_bounds("image-0").is_some());
     go(&workspace, Route::Artwork(episode, ArtworkKind::Thumb), cx);

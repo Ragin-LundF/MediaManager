@@ -17,6 +17,9 @@ pub use counter::{counter, counter_text, counter_with};
 pub use crumb::{crumb, crumb_with};
 pub use empty::empty;
 pub use leader::leader;
-pub use message::{ask_to_save, confirm, toast, toast_anywhere, toast_with_undo};
+pub use message::{
+    OnClick, ask_to_remove, ask_to_save, choice, choices, confirm, toast, toast_anywhere, toast_with_undo,
+    undo_anywhere,
+};
 pub use table::{Column, ROW_HEIGHT, cell, table_header, table_row};
 pub use turned::Turned;

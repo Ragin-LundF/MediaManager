@@ -23,7 +23,7 @@ use crate::events::Events;
 use crate::jobs::{JobQueue, JobStatus};
 use crate::rename::{WrongNames, open_runs};
 use crate::scan::Unassigned;
-use crate::scrape::Suggestions;
+use crate::scrape::{Matches, Suggestions};
 use crate::services::{Online, Services};
 use crate::settings::{Keychain, SecretStore};
 use crate::{AppEvent, Error, Result};
@@ -50,6 +50,7 @@ pub(crate) struct Core {
     pub services: Box<dyn Services>,
     pub unassigned: Unassigned,
     pub suggestions: Suggestions,
+    pub matches: Matches,
     pub wrong_names: WrongNames,
     /// Renames the app did not finish before it was started.
     pub interrupted_renames: HashSet<RenameRunId>,
@@ -120,6 +121,7 @@ impl App {
             services,
             unassigned: Unassigned::default(),
             suggestions: Suggestions::default(),
+            matches: Matches::default(),
             wrong_names: WrongNames::default(),
             interrupted_renames,
             item_changes: Mutex::new(()),
@@ -172,6 +174,11 @@ impl App {
     /// Stops a job after the item in work. What it has done stays.
     pub fn cancel_job(&self, job: JobId) {
         self.core.jobs.cancel(job);
+    }
+
+    /// Takes a job that has ended off the list, with its errors.
+    pub fn dismiss_job(&self, job: JobId) {
+        self.core.jobs.dismiss(job);
     }
 }
 

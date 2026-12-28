@@ -91,13 +91,16 @@ fn unknown_sleeve(file_name: &SharedString, library: Hsla, width: Pixels, theme:
 
 /// The sleeve of a known title without a poster.
 fn blank_sleeve(name: &str, year: Option<u16>, width: Pixels, theme: &Theme) -> Div {
+    let longest = name.split_whitespace().map(|word| word.chars().count()).max().unwrap_or_default();
+    // So that a long word fits on its line and is not broken anywhere.
+    let size = (0.82 / (0.58 * f32::from(u8::try_from(longest + 1).unwrap_or(u8::MAX)))).clamp(0.08, 0.15);
     sleeve(width, theme)
         .child(
             div()
                 .mt(width * 0.05)
                 .font_family(theme.font_title.clone())
                 .font_weight(theme.title_weight)
-                .text_size(width * 0.15 * theme.title_scale)
+                .text_size(width * size * theme.title_scale)
                 .line_height(relative(1.08))
                 .child(theme.title_case(name)),
         )

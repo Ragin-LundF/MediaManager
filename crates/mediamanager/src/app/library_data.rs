@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, BorrowAppContext as _, Global};
 pub use mm_app::JobStatus as Job;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::{ItemRef, JobId, LibraryId};
 use mm_domain::library::Library;
 use mm_domain::rows::ImageRef;
 
@@ -34,6 +34,8 @@ pub struct Shelf {
     /// What the titles can be filtered by.
     pub facets: Vec<FacetValues>,
     gaps: HashMap<Gap, usize>,
+    /// Without the hidden ones.
+    count: usize,
 }
 
 impl Shelf {
@@ -44,7 +46,13 @@ impl Shelf {
         for gap in Gap::ALL {
             gaps.insert(gap, titles.iter().filter(|title| title.has(gap)).count());
         }
-        Self { facets: facets(&titles), titles: titles.into(), gaps }
+        let count = titles.iter().filter(|title| !title.is_hidden()).count();
+        Self { facets: facets(&titles), titles: titles.into(), gaps, count }
+    }
+
+    /// How many titles there are, without the hidden ones.
+    pub fn count(&self) -> usize {
+        self.count
     }
 
     pub fn gap_count(&self, gap: Gap) -> usize {
@@ -107,6 +115,10 @@ impl LibraryData {
 
     pub fn set_jobs(&mut self, jobs: Vec<Job>) {
         self.jobs = jobs;
+    }
+
+    pub fn forget_jobs(&mut self, jobs: &[JobId]) {
+        self.jobs.retain(|job| !jobs.contains(&job.progress.id));
     }
 
     pub fn libraries(&self) -> &[Library] {

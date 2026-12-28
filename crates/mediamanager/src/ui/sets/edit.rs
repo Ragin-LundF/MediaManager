@@ -50,7 +50,7 @@ fn setup(library: LibraryId, set: MovieSet) -> Setup {
         Field::new(id, label, kind, Some(lock), Some(Value::Text(text.unwrap_or_default().to_owned())))
     };
     let fields = vec![
-        field("name", "column.name", Kind::Line, LockableField::Title, Some(&set.name)),
+        field("name", "column.name", Kind::Line, LockableField::Title, Some(&set.name)).required("sets.no_name"),
         field("sort_name", "field.sort_title", Kind::Line, LockableField::SortTitle, set.sort_name.as_deref()),
         field("plot", "field.plot", Kind::Text, LockableField::Plot, set.plot.as_deref()),
     ];

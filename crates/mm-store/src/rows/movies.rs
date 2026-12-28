@@ -19,7 +19,7 @@ impl Store {
             let mut statement = tx.prepare_cached(
                 "SELECT m.id, m.library_id, m.set_id, m.title, m.original_title, m.sort_title, m.year, m.genres, m.tags,
                         m.certification, m.rating, m.runtime_minutes, m.edition, m.source, m.watched, m.added,
-                        m.identified, m.needs_review, m.folder, r.offline
+                        m.identified, m.needs_review, m.hidden, m.folder, r.offline
                  FROM movies m JOIN library_roots r ON r.id = m.root_id
                  WHERE ?1 IS NULL OR m.library_id = ?1",
             )?;
@@ -33,7 +33,8 @@ impl Store {
 }
 
 fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
-    let attention = flags([
+    let hidden = row.get("hidden")?;
+    let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
         (AttentionFlag::MissingNfo, !files.has_nfo),
@@ -41,6 +42,9 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         (AttentionFlag::MissingFanart, !files.has_fanart),
         (AttentionFlag::MissingVideo, !files.has_video || row.get("offline")?),
     ]);
+    if hidden {
+        attention.clear();
+    }
     Ok(MovieRow {
         id: MovieId(row.get("id")?),
         library_id: LibraryId(row.get("library_id")?),
@@ -66,6 +70,7 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         size: files.video_size,
         watched: row.get("watched")?,
         added: Timestamp(row.get("added")?),
+        hidden,
         attention,
     })
 }

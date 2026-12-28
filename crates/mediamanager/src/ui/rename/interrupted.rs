@@ -1,8 +1,9 @@
 //! A rename that the last end of the app cut off.
 
+use std::rc::Rc;
+
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::dialog::DialogButtonProps;
-use gpui_kit::{App, Window};
+use gpui_kit::{App, ParentElement as _, Window};
 use mm_domain::rename::RenameRun;
 
 use crate::app::actions::Go;
@@ -10,6 +11,7 @@ use crate::app::backend::Backend;
 use crate::app::commands;
 use crate::app::i18n::{date, number, t, tr};
 use crate::app::route::Route;
+use crate::ui::widgets::{OnClick, choice, choices};
 
 /// Call once when the library is open; asks in the main window whether to undo what was left unfinished.
 pub fn check(cx: &App) {
@@ -31,21 +33,22 @@ pub fn check(cx: &App) {
 
 /// The newest first; an undo of one does not stand in the way of the others.
 fn ask(runs: Vec<RenameRun>, window: &mut Window, cx: &mut App) {
-    let count: u32 = runs.iter().map(|run| run.item_count).sum();
+    let count: u32 = runs.iter().map(|run| run.title_count).sum();
     let day = runs.first().map_or_default(|run| date(run.started));
     let text = tr("rename.interrupted_text", &[("date", &day), ("n", &number(count as usize))]);
     window.open_alert_dialog(cx, move |dialog, _, _| {
-        let runs = runs.clone();
-        let buttons =
-            DialogButtonProps::default().ok_text(t("common.undo")).cancel_text(t("rename.keep")).show_cancel(true);
-        dialog.title(t("rename.interrupted")).description(text.clone()).button_props(buttons).on_ok(
-            move |_, window, cx| {
-                for run in &runs {
-                    commands::undo_rename(run.id, cx);
-                }
-                window.dispatch_action(Box::new(Go(Route::RenameHistory)), cx);
-                true
-            },
-        )
+        let (kept, undone) = (runs.clone(), runs.clone());
+        let keep: OnClick = Rc::new(move |_, cx| kept.iter().for_each(|run| commands::keep_rename(run.id, cx)));
+        let undo: OnClick = Rc::new(move |window, cx| {
+            for run in &undone {
+                commands::undo_rename(run.id, cx);
+            }
+            window.dispatch_action(Box::new(Go(Route::RenameHistory)), cx);
+        });
+        // Closing the question answers nothing: it comes again at the next start.
+        let buttons = choices()
+            .child(choice("keep", t("rename.keep"), &keep))
+            .child(choice("undo", t("common.undo"), &undo).primary());
+        dialog.title(t("rename.interrupted")).description(text.clone()).footer(buttons)
     });
 }

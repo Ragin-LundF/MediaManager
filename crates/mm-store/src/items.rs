@@ -1,5 +1,6 @@
 use mm_domain::ids::ItemRef;
 use mm_domain::metadata::{Person, PersonRole};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{Error, Result, Store};
 
@@ -19,6 +20,31 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// Keeps movies and shows out of the way without forgetting them, or shows them again. Other items stay as they are.
+    pub fn set_hidden(&self, items: &[ItemRef], hidden: bool) -> Result<()> {
+        self.write(|tx| {
+            for item in items {
+                let (sql, id) = match *item {
+                    ItemRef::Movie(id) => ("UPDATE movies SET hidden = ?1 WHERE id = ?2", id.0),
+                    ItemRef::Show(id) => ("UPDATE shows SET hidden = ?1 WHERE id = ?2", id.0),
+                    ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => continue,
+                };
+                tx.prepare_cached(sql)?.execute(params![hidden, id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether a movie or show has the mark of an automatic match that was not certain.
+    pub fn needs_review(&self, item: ItemRef) -> Result<bool> {
+        let (sql, id) = match item {
+            ItemRef::Movie(id) => ("SELECT needs_review FROM movies WHERE id = ?1", id.0),
+            ItemRef::Show(id) => ("SELECT needs_review FROM shows WHERE id = ?1", id.0),
+            ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => return Ok(false),
+        };
+        self.read(|tx| Ok(tx.prepare_cached(sql)?.query_row([id], |row| row.get(0)).optional()?.unwrap_or(false)))
     }
 }
 

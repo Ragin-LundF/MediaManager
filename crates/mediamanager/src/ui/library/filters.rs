@@ -13,7 +13,7 @@ use super::facts::{criterion_text, facet_text};
 use crate::app::arrange::Filter;
 use crate::app::criteria::{Criterion, FacetValues};
 use crate::app::i18n::{number, t, tr};
-use crate::app::library_data::LibraryData;
+use crate::app::library_data::{LibraryData, Shelf};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
 
@@ -93,8 +93,8 @@ impl LibraryView {
                     .on_click(cx.listener(move |view, _, _, cx| view.toggle_criterion(&criterion, cx)))
             })
             .collect();
-        let count =
-            tr("library.count", &[("a", &number(self.arranged.shown.len())), ("b", &number(self.titles.len()))]);
+        let total = LibraryData::global(cx).shelf(self.library).map_or(0, Shelf::count).max(self.arranged.shown.len());
+        let count = tr("library.count", &[("a", &number(self.arranged.shown.len())), ("b", &number(total))]);
         let clear = PushButton::new("clear-filters", t("filter.clear")).quiet().on_click(
             cx.listener(|view, _, _, cx| view.set_filter(Filter { gap: view.filter.gap, ..Filter::default() }, cx)),
         );

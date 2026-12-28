@@ -281,6 +281,7 @@ impl EditPage {
             State::Saving => t("form.saving"),
             State::HasProblems => t("form.has_problems"),
             State::Failed(cause) => cause,
+            State::Idle if form.read(cx).has_problems() => t("form.has_problems"),
             State::Idle if is_changed => t(setup.changed),
             State::Idle => t("form.unchanged"),
         };

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -53,8 +52,6 @@ pub struct ShowPage {
     library: Option<Entity<LibraryView>>,
     details: Details,
     pub(super) seasons: Seasons,
-    /// Episodes in the same file as the one before them.
-    joined: HashSet<EpisodeId>,
     pub(super) today: Date,
     pub(super) lines: Option<Rc<Lines>>,
     /// The titles that the details belong to; new ones mean that something changed.
@@ -93,7 +90,6 @@ impl ShowPage {
             library,
             details: Details::Loading,
             seasons: Seasons::default(),
-            joined: HashSet::new(),
             today: OffsetDateTime::now_utc().date(),
             lines: None,
             known: None,
@@ -134,30 +130,15 @@ impl ShowPage {
         let (show, episodes) = (backend::show(self.id, cx), backend::episodes(self.id, cx));
         self.loading = cx.spawn(async move |page, cx| {
             let loaded = async { Ok((show.await?, episodes.await?)) }.await;
-            let rows = match loaded {
+            match loaded {
                 Ok((Some(show), rows)) => {
                     let _ = page.update(cx, |page, cx| {
                         page.details = Details::Ready(Box::new(show));
-                        page.show_episodes(rows.clone(), cx);
-                    });
-                    rows
-                }
-                Ok((None, _)) => return Self::fail(&page, t("error.gone").to_owned(), cx),
-                Err(error) => return Self::fail(&page, error_text(&error), cx),
-            };
-            // Takes longer in a show without images, so the shelf does not wait for it.
-            let Ok(joined) = page.update(cx, |_, cx| backend::joined_episodes(&rows, cx)) else { return };
-            match joined.await {
-                Ok(joined) => {
-                    let _ = page.update(cx, |page, cx| {
-                        let joined: HashSet<EpisodeId> = joined.into_iter().collect();
-                        if page.joined != joined {
-                            page.joined = joined;
-                            page.show_episodes(rows, cx);
-                        }
+                        page.show_episodes(rows, cx);
                     });
                 }
-                Err(error) => tracing::warn!(%error, "files with several episodes not found"),
+                Ok((None, _)) => Self::fail(&page, t("error.gone").to_owned(), cx),
+                Err(error) => Self::fail(&page, error_text(&error), cx),
             }
         });
     }
@@ -170,7 +151,7 @@ impl ShowPage {
     }
 
     fn show_episodes(&mut self, rows: Vec<EpisodeRow>, cx: &mut Context<Self>) {
-        self.seasons = Seasons::new(rows, &self.joined, self.today);
+        self.seasons = Seasons::new(rows, self.today);
         self.lines = None;
         let blocks = 0..self.seasons.blocks.len();
         let mut selection = std::mem::take(&mut self.selection);
@@ -310,6 +291,7 @@ impl ShowPage {
                 Act::lock(!is_locked),
                 Act::Nfo,
                 Act::Artwork,
+                Act::hide(!shown.title.is_hidden()),
                 Act::Remove,
                 Act::Trash,
             ];

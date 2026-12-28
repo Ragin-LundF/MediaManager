@@ -1,16 +1,16 @@
 //! The images of one item, whatever kind of item it is, and what could take their place.
 
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
+use mm_app::names::{
+    Image, MoviePlace, episode_artwork, movie_artwork, season_artwork, set_artwork as set_names, show_artwork,
+    video_bases,
+};
 use mm_app::{Error, ImageChoice, Result, ShowDetail};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::files::MediaFile;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::profile::Profile;
 use mm_domain::tv::EpisodeNumber;
-use mm_naming::names::{
-    Image, MoviePlace, episode_artwork, movie_artwork, season_artwork, set_artwork as set_names, show_artwork,
-    video_bases,
-};
 
 use super::{Backend, episode, movie, movie_sets, show, show_of_season};
 use crate::app::demo;

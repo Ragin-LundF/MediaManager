@@ -326,6 +326,12 @@ pub const TEXTS: &[Text] = &[
     ("shortcut.back", "Back", "Zurück"),
     // System
     ("settings.scanning", "Scanning", "Einlesen"),
+    ("settings.scan_at_start", "Scan when the app starts", "Beim Start einlesen"),
+    (
+        "settings.scan_at_start_detail",
+        "Looks for new and changed files in all libraries.",
+        "Sucht in allen Bibliotheken nach neuen und geänderten Dateien.",
+    ),
     ("settings.skipped_folders", "Skipped folders", "Übersprungene Ordner"),
     (
         "settings.skipped_folders_detail",

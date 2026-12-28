@@ -40,13 +40,14 @@ pub fn apply(
     let _changes = core.change_items();
     let Some(mut set) = sets::find(&core.store, id)? else { return Ok(None) };
     let locks = options.locks(&set.locked);
-    if !locks.contains(LockableField::Title) && !scraped.name.trim().is_empty() {
+    let is_free = |is_empty: bool| is_empty || !options.only_empty;
+    if is_free(set.name.is_empty()) && !locks.contains(LockableField::Title) && !scraped.name.trim().is_empty() {
         set.name = scraped.name;
     }
-    if !locks.contains(LockableField::Plot) && scraped.plot.is_some() {
+    if is_free(set.plot.is_none()) && !locks.contains(LockableField::Plot) && scraped.plot.is_some() {
         set.plot = scraped.plot;
     }
-    if !scraped.ids.is_empty() {
+    if is_free(set.ids.is_empty()) && !scraped.ids.is_empty() {
         set.ids = scraped.ids;
     }
     let artwork = scraped.artwork;

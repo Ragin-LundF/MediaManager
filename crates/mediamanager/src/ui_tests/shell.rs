@@ -1,7 +1,9 @@
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::harness::start;
+use crate::app::backend::has_ended;
 use crate::app::i18n::t;
+use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::ui::theme::theme;
 
@@ -86,6 +88,15 @@ fn activity_opens_from_the_title_bar(cx: &mut TestAppContext) {
     let (_, cx) = start("lib/movies?open=activity", cx);
     cx.dispatch_action(crate::app::actions::ToggleActivity);
     assert!(cx.debug_bounds("activity").is_some());
+
+    let ended = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| LibraryData::global(cx).jobs().iter().filter(|job| has_ended(job)).count())
+    };
+    assert!(ended(cx) > 0);
+    let left = cx.update(|_, cx| LibraryData::global(cx).jobs().len()) - ended(cx);
+    super::movie::click("PushButton clear-jobs", cx);
+    assert_eq!((ended(cx), cx.update(|_, cx| LibraryData::global(cx).jobs().len())), (0, left));
+    assert!(cx.debug_bounds("PushButton clear-jobs").is_none());
 }
 
 #[gpui_kit::test]

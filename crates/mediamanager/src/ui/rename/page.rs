@@ -41,8 +41,6 @@ pub struct Preview {
     pub titles: Arc<[TitleChange]>,
     /// Titles the user took out.
     pub left_out: HashSet<usize>,
-    /// Titles whose conflict the user has seen and accepts as not renamed.
-    pub accepted: HashSet<usize>,
     pub closed: HashSet<usize>,
     pub rows: Vec<Row>,
 }
@@ -61,7 +59,6 @@ impl Preview {
             plan: Arc::new(plan),
             titles: titles.into(),
             left_out: HashSet::new(),
-            accepted: HashSet::new(),
             closed: HashSet::new(),
             rows: Vec::new(),
         };
@@ -73,12 +70,10 @@ impl Preview {
         self.rows = list::rows(&self.titles, &self.closed);
     }
 
-    /// Titles with a conflict that still waits for the user.
-    pub fn waiting(&self) -> usize {
-        let waits = |(index, title): &(usize, &TitleChange)| {
-            !title.conflicts.is_empty() && !self.accepted.contains(index) && !self.left_out.contains(index)
-        };
-        self.titles.iter().enumerate().filter(waits).count()
+    /// Titles with a conflict. What has one keeps its name and never stops the others.
+    fn conflicts(&self) -> usize {
+        let titles = self.titles.iter().enumerate();
+        titles.filter(|(index, title)| !title.conflicts.is_empty() && !self.left_out.contains(index)).count()
     }
 
     /// Titles and files that the button renames.
@@ -147,7 +142,10 @@ impl RenamePage {
         };
         self.asked = true;
         let titles = Arc::clone(&loaded.titles);
-        let items = self.items.clone().unwrap_or_else(|| titles.iter().map(Title::item).collect());
+        let items = self
+            .items
+            .clone()
+            .unwrap_or_else(|| titles.iter().filter(|title| !title.is_hidden()).map(Title::item).collect());
         let planned = backend::rename::preview(self.library, items, cx);
         self.loading = cx.spawn(async move |page, cx| {
             let built = match planned.await {
@@ -183,7 +181,7 @@ impl RenamePage {
 
     fn apply(&mut self, cx: &mut Context<Self>) {
         let Phase::Preview(preview) = &self.phase else { return };
-        if preview.waiting() > 0 || commands::no_changes(self.library, cx).is_some() {
+        if commands::no_changes(self.library, cx).is_some() {
             return;
         }
         let plan = model::wanted(&preview.plan, &preview.titles, &preview.left_out);
@@ -281,42 +279,28 @@ impl RenamePage {
 
     fn footer(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
         let (titles, files) = preview.counts();
-        let waiting = preview.waiting();
-        let sentence = if waiting > 0 {
-            let key = if waiting == 1 { "rename.conflict" } else { "rename.conflicts" };
-            tr(key, &[("n", &number(waiting)), ("files", &number(files))])
+        let conflicts = preview.conflicts();
+        let sentence = if conflicts > 0 {
+            let key = if conflicts == 1 { "rename.conflict" } else { "rename.conflicts" };
+            tr(key, &[("n", &number(conflicts)), ("files", &number(files))])
         } else if titles == 0 {
             t("rename.all_out").to_owned()
         } else {
             tr("rename.summary", &[("files", &number(files)), ("titles", &number(titles))])
         };
-        let mut buttons = Vec::new();
-        if waiting > 0 {
-            let button = PushButton::new("leave-conflicts", t("rename.leave_conflicts")).on_click(cx.listener(
-                |page, _, _, cx| {
-                    page.change(cx, |preview| {
-                        let titles = preview.titles.iter().enumerate();
-                        preview.accepted.extend(titles.filter(|(_, t)| !t.conflicts.is_empty()).map(|(i, _)| i));
-                    });
-                },
-            ));
-            buttons.push(button.into_any_element());
-        }
         let cancel = PushButton::new("rename-cancel", t("common.cancel"))
             .quiet()
             .key("esc")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Back), cx));
-        buttons.push(cancel.into_any_element());
         let label = tr(if files == 1 { "rename.apply_one" } else { "rename.apply" }, &[("n", &number(files))]);
         let apply = PushButton::new("apply-rename", label)
             .primary()
             .large()
             .key("⌘⏎")
-            .disabled(waiting > 0 || titles == 0)
+            .disabled(titles == 0)
             .hint(commands::no_changes(self.library, cx))
             .on_click(cx.listener(|page, _, _, cx| page.apply(cx)));
-        buttons.push(apply.into_any_element());
-        counter(&sentence, buttons, cx).into_any_element()
+        counter(&sentence, vec![cancel.into_any_element(), apply.into_any_element()], cx).into_any_element()
     }
 }
 

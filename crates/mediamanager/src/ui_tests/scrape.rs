@@ -9,7 +9,9 @@ use mm_domain::ids::{ItemRef, LibraryId};
 use super::harness::{start, wait};
 use super::movie::{click, go, movie_named, route, stored, titles, wait_for};
 use super::providers::matching_library;
+use crate::app::backend::has_ended;
 use crate::app::demo::link::Link;
+use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
 use crate::app::title::Gap;
 
@@ -115,12 +117,54 @@ fn a_choice_is_saved_a_moment_later_unless_it_is_undone(cx: &mut TestAppContext)
         titles(library, cx).iter().any(|title| title.name().ends_with(" Again"))
     });
 
+    // What is stored already comes back as well.
+    cx.simulate_keystrokes("z");
+    wait_for("match-at-0", cx);
+    wait(cx, "the match is taken back", move |_, cx| {
+        titles(library, cx).iter().filter(|title| title.has(Gap::Match)).count() == 3
+    });
+    wait_for("candidate-1", cx);
+    cx.simulate_keystrokes("n");
+    wait(cx, "the file is hidden", move |_, cx| {
+        titles(library, cx).iter().filter(|title| title.is_hidden()).count() == 1
+    });
+
     // Leaving saves what is still held.
     wait_for("candidate-1", cx);
     cx.simulate_keystrokes("1 escape");
     wait(cx, "saved after leaving", move |_, cx| {
         titles(library, cx).iter().filter(|title| title.has(Gap::Match)).count() == 1
     });
+}
+
+#[gpui_kit::test]
+fn a_single_match_is_undone_from_its_page(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, _, cx) = matching_library(temp.path(), &["Salt Road (1998)"], cx);
+    // Its news about the video would take the place of the Undo.
+    wait(cx, "the video was read", |_, cx| {
+        let jobs = LibraryData::global(cx).jobs();
+        jobs.len() == 2 && jobs.iter().all(has_ended)
+    });
+    let id = movie_named(library, "Salt Road", cx);
+    go(&workspace, Route::Movie(id), cx);
+    go(&workspace, Route::Match(library, Some([ItemRef::Movie(id)].into())), cx);
+    wait_for("candidate-1", cx);
+    cx.simulate_keystrokes("2");
+    wait_for("undo-toast", cx);
+    assert_eq!((route(&workspace, cx), stored(id, cx).metadata.title.as_str()), (Route::Movie(id), "Salt Road Again"));
+    // It slides in.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    click("undo-toast", cx);
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if stored(id, cx).metadata.title == "Salt Road" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the match stays");
 }
 
 #[gpui_kit::test]

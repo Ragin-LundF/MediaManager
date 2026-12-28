@@ -8,6 +8,7 @@ mod movies;
 mod sets;
 mod shows;
 mod suggestions;
+mod undo;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -23,9 +24,11 @@ use rayon::prelude::*;
 pub(crate) use identify::Source;
 pub(crate) use shows::find_episode;
 pub(crate) use suggestions::Suggestions;
+pub(crate) use undo::Matches;
 
 use crate::app::Core;
 use crate::artwork::{self, Order};
+use crate::edit::Fields;
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
 use crate::jobs::{Connection, JobContext, Stop};
 use crate::{App, AppEvent, Error, Reply};
@@ -40,17 +43,28 @@ pub struct ScrapeOptions {
     pub skipped: BTreeSet<LockableField>,
     /// Also get the missing artwork the profile wants.
     pub artwork: bool,
+    /// Leaves everything as it is that has a value already.
+    pub only_empty: bool,
 }
 
 impl Default for ScrapeOptions {
     fn default() -> Self {
-        Self { skipped: BTreeSet::new(), artwork: true }
+        Self { skipped: BTreeSet::new(), artwork: true, only_empty: false }
     }
 }
 
 impl ScrapeOptions {
     fn locks(&self, item: &LockedFields) -> LockedFields {
         LockedFields { all: item.all, fields: item.fields.union(&self.skipped).copied().collect() }
+    }
+
+    /// Runs `merge`, which takes over what a provider said, as these options want it.
+    fn merge<T: Fields + Clone>(&self, metadata: &mut T, merge: impl FnOnce(&mut T)) {
+        let old = self.only_empty.then(|| metadata.clone());
+        merge(metadata);
+        if let Some(old) = old {
+            metadata.keep_filled(old);
+        }
     }
 }
 
@@ -79,6 +93,7 @@ impl App {
                 ItemRef::Movie(movie) => {
                     let provider = core.movie_provider(&scope.settings)?;
                     let scraped = runtime.block_on(provider.movie(&id, &locale))?;
+                    core.matches.remember(core, item)?;
                     movies::apply(core, &scope, movie, scraped, &options, true)?
                 }
                 ItemRef::MovieSet(set) => {
@@ -89,6 +104,7 @@ impl App {
                 ItemRef::Show(show) => {
                     let provider = core.show_provider(&scope.settings)?;
                     let scraped = runtime.block_on(provider.show(&id, &locale))?;
+                    core.matches.remember(core, item)?;
                     let picked = Picked { show: true, ..Picked::default() };
                     shows::apply(core, &scope, show, &picked, scraped, &options, true)?
                 }

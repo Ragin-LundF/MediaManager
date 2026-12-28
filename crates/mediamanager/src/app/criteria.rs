@@ -29,6 +29,8 @@ pub enum Criterion {
     VideoGone,
     /// The episode number could not be read from a file name.
     NoNumber,
+    /// Hidden from the library: shown only when asked for.
+    Hidden,
 }
 
 /// A group of criteria in the filter. The order is the one of the filter.
@@ -60,7 +62,7 @@ impl Criterion {
             Self::Audio(_) => Facet::Audio,
             Self::Source(_) => Facet::Source,
             Self::Tag(_) => Facet::Tag,
-            Self::VideoGone | Self::NoNumber => Facet::Files,
+            Self::VideoGone | Self::NoNumber | Self::Hidden => Facet::Files,
         }
     }
 
@@ -78,11 +80,14 @@ impl Criterion {
 /// The values of a facet and how many titles have each.
 pub type FacetValues = (Facet, Vec<(Criterion, usize)>);
 
-/// Everything `titles` can be filtered by.
+/// Everything `titles` can be filtered by. Hidden ones only count as hidden.
 pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
     let mut counts: HashMap<Criterion, usize> = HashMap::new();
-    for criterion in titles.iter().flat_map(criteria_of) {
-        *counts.entry(criterion).or_default() += 1;
+    for title in titles {
+        let criteria = if title.is_hidden() { vec![Criterion::Hidden] } else { criteria_of(title) };
+        for criterion in criteria {
+            *counts.entry(criterion).or_default() += 1;
+        }
     }
     let mut values: Vec<(Criterion, usize)> = counts.into_iter().collect();
     values.sort_by_cached_key(|(criterion, count)| {
@@ -119,6 +124,7 @@ fn criteria_of(title: &Title) -> Vec<Criterion> {
     let flags = title.attention();
     criteria.extend(flags.contains(&AttentionFlag::MissingVideo).then_some(Criterion::VideoGone));
     criteria.extend(flags.contains(&AttentionFlag::MissingNumber).then_some(Criterion::NoNumber));
+    criteria.extend(title.is_hidden().then_some(Criterion::Hidden));
     criteria
 }
 

@@ -14,8 +14,8 @@ use crate::app::commands::{self, Command};
 use crate::app::i18n::{number, t, tr};
 use crate::app::route::Route;
 use crate::ui::theme::theme;
-use crate::ui::widgets::confirm;
 use crate::ui::widgets::controls::icon;
+use crate::ui::widgets::{ask_to_remove, confirm};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -29,6 +29,9 @@ pub enum Act {
     NotWatched,
     Lock,
     Unlock,
+    /// Movies and shows only.
+    Hide,
+    Show,
     Remove,
     Trash,
 }
@@ -60,6 +63,8 @@ impl Act {
             Self::NotWatched => "bulk.not_watched",
             Self::Lock => "tv.lock",
             Self::Unlock => "tv.unlock",
+            Self::Hide => "bulk.hide",
+            Self::Show => "bulk.show",
             Self::Remove => "movie.remove",
             Self::Trash => "movie.trash",
         })
@@ -76,6 +81,8 @@ impl Act {
             Self::NotWatched => "eye-off",
             Self::Lock => "lock",
             Self::Unlock => "lock-open",
+            Self::Hide => "archive",
+            Self::Show => "archive-restore",
             Self::Remove => "x",
             Self::Trash => "trash",
         }
@@ -87,6 +94,10 @@ impl Act {
 
     pub fn lock(locked: bool) -> Self {
         if locked { Self::Lock } else { Self::Unlock }
+    }
+
+    pub fn hide(hidden: bool) -> Self {
+        if hidden { Self::Hide } else { Self::Show }
     }
 
     fn asks_first(self) -> bool {
@@ -108,6 +119,8 @@ impl Act {
             Self::NotWatched => change(BulkChange::Watched(false)),
             Self::Lock => change(BulkChange::Lock(true)),
             Self::Unlock => change(BulkChange::Lock(false)),
+            Self::Hide => Step::Run(Command::Hide(items, true)),
+            Self::Show => Step::Run(Command::Hide(items, false)),
             Self::Remove => Step::Run(Command::Remove(items)),
             Self::Trash => Step::Run(Command::Trash(library, items)),
         })
@@ -141,7 +154,7 @@ impl Act {
             (_, items) => tr("tv.trash_ask", &[("n", &number(items.len()))]),
         };
         let text = match self {
-            Self::Remove => t("movie.remove_text"),
+            Self::Remove => t("tv.remove_text"),
             _ if is_show => t("tv.trash_show_text"),
             _ => t("tv.trash_text"),
         };
@@ -153,6 +166,11 @@ impl Act {
                 focus.dispatch_action(&Back, window, cx);
             }
         };
+        if self == Self::Remove && is_show {
+            let hidden = target.clone();
+            let hide = move |window: &mut Window, cx: &mut App| Self::Hide.run(&hidden, window, cx);
+            return ask_to_remove(title, on_confirm, hide, window, cx);
+        }
         confirm(title, text, self.text(), true, on_confirm, window, cx);
     }
 }

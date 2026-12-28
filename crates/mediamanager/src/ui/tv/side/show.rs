@@ -16,7 +16,7 @@ use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::form::lock_text;
 use crate::ui::widgets::media::{Fact, artwork_slots, facts, file_list, open_file};
 
-const NAMES: f32 = 78.;
+const NAMES: f32 = 96.;
 const MOST_ACTORS: usize = 12;
 
 impl ShowPage {

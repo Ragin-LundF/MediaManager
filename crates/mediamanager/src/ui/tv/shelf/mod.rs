@@ -24,10 +24,10 @@ use super::seasons::{SPECIALS, Season};
 use super::side::side_width;
 use super::{library_color, season_name};
 use crate::app::i18n::{decimal, number, t, tr};
-use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
 use crate::ui::widgets::shelf::{board, poster_or_sleeve};
+use crate::ui::{RAIL_WIDTH, images};
 use block::{Look, block};
 pub use lines::Lines;
 use lines::{BLOCK_GAP, INSET, Line, RISE};
@@ -39,6 +39,8 @@ const POSTER_WIDTH: f32 = 132.;
 const HEAD_REMS: f32 = 13.;
 const BELOW_HEAD: f32 = 22.;
 const MOST_GENRES: usize = 2;
+/// Heights of the band on the episodes, so that each season looks like a box of its own.
+const BANDS: [f32; 3] = [6., 12., 9.];
 
 const MENU: [Act; 9] =
     [Act::Edit, Act::Watched, Act::NotWatched, Act::Nfo, Act::Rename, Act::Artwork, Act::Lock, Act::Unlock, Act::Trash];
@@ -278,7 +280,8 @@ impl ShowPage {
         let line = div().flex().flex_none().items_center().gap(px(5.)).text_color(theme.colors.text_muted);
         let is_special = season.number == Some(SPECIALS);
         match season.missing {
-            0 if season.present == season.total => line.child(icon("check", px(16.))).child(t("tv.complete")),
+            // "10 of 10" says it already.
+            0 if season.present == season.total => line,
             0 => line.child(t("tv.still_airing")),
             // Hardly anybody has all specials.
             _ if is_special => line,
@@ -299,20 +302,23 @@ impl ShowPage {
     }
 
     fn blocks(&self, shown: &Shown, blocks: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let color = library_color(shown.library, cx);
-        let season_is_watched = self
-            .seasons
-            .list
-            .iter()
-            .find(|season| season.blocks.contains(&blocks.start))
-            .is_some_and(Season::is_watched);
+        let colors = shown.title.spine.or_else(|| images::spine_colors(shown.title.poster()?, window, cx));
+        let paint = if let Some(colors) = colors {
+            (colors.background.into(), colors.band.into(), colors.ink.into())
+        } else {
+            let theme = theme(cx);
+            (library_color(shown.library, cx), theme.on_library().opacity(0.35), theme.on_library())
+        };
+        let season = self.seasons.list.iter().position(|season| season.blocks.contains(&blocks.start));
+        let season_is_watched = season.is_some_and(|index| self.seasons.list[index].is_watched());
         let mut row = div().flex().gap(px(BLOCK_GAP)).px(px(INSET)).pt(px(RISE));
         for index in blocks {
             let place = &self.seasons.blocks[index];
             let episodes = self.seasons.rows(index);
             let look = Look {
                 state: place.state,
-                color,
+                paint,
+                band: BANDS[season.unwrap_or_default() % BANDS.len()],
                 is_chosen: matches!(self.subject, Subject::Episode(id) if episodes.iter().any(|row| row.id == id)),
                 is_selected: self.is_selected(index),
                 shows_watched: place.is_watched && !season_is_watched,

@@ -4,6 +4,7 @@ use mm_domain::locks::LockedFields;
 use super::editor::Editor;
 use super::reveal::Reveal;
 use super::{Field, FieldId, Group, Key, Value};
+use crate::app::i18n::t;
 use crate::app::settings_model::SettingsModel;
 
 /// The state of an edited item. Owns the text fields; what the values mean is up to the feature.
@@ -75,6 +76,10 @@ impl Form {
         cx.notify();
     }
 
+    pub fn has_problems(&self) -> bool {
+        self.fields.iter().any(|state| state.problem.is_some())
+    }
+
     /// Goes to the first field that needs a correction.
     pub fn focus_problem(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.fields.iter().find(|state| state.problem.is_some()) {
@@ -95,6 +100,9 @@ impl Form {
 
     /// The user changed a field: from now on a match must not overwrite it, unless the settings say otherwise.
     pub(super) fn changed(&mut self, index: usize, cx: &mut Context<Self>) {
+        let state = &mut self.fields[index];
+        let is_empty = state.editor.value(cx) == Some(Value::Text(String::new()));
+        state.problem = state.field.required.filter(|_| is_empty).map(|problem| t(problem).into());
         let state = &self.fields[index];
         let locks = cx.global::<SettingsModel>().0.lock_edited_fields && state.change(cx).is_some();
         if let (true, Some(lock), Some(locked)) = (locks, state.field.lock, &mut self.locked) {

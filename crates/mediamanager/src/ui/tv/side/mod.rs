@@ -1,6 +1,7 @@
 //! The panel at the side: the show, a season or an episode, without leaving the page.
 
 mod episode;
+mod hole;
 mod season;
 mod show;
 

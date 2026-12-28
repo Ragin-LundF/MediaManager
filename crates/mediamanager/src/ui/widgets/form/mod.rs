@@ -73,17 +73,24 @@ pub struct Field {
     /// `None` when several items differ: the field says so and stays untouched until it is changed.
     pub value: Option<Value>,
     pub hint: Option<Key>,
+    /// What to say when it is empty.
+    pub required: Option<Key>,
     /// Offered while typing into a list.
     pub suggestions: Vec<String>,
 }
 
 impl Field {
     pub fn new(id: FieldId, label: Key, kind: Kind, lock: Option<LockableField>, value: Option<Value>) -> Self {
-        Self { id, label, kind, lock, value, hint: None, suggestions: Vec::new() }
+        Self { id, label, kind, lock, value, hint: None, required: None, suggestions: Vec::new() }
     }
 
     pub fn hint(mut self, hint: Key) -> Self {
         self.hint = Some(hint);
+        self
+    }
+
+    pub fn required(mut self, problem: Key) -> Self {
+        self.required = Some(problem);
         self
     }
 

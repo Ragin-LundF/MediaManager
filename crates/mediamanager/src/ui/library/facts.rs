@@ -41,6 +41,7 @@ pub fn criterion_text(criterion: &Criterion) -> String {
         Criterion::Source(source) => source_text(*source).to_owned(),
         Criterion::VideoGone => t("facet.video_gone").to_owned(),
         Criterion::NoNumber => t("facet.no_number").to_owned(),
+        Criterion::Hidden => t("facet.hidden").to_owned(),
     }
 }
 

@@ -80,7 +80,7 @@ pub fn undo(core: &Arc<Core>, run: RenameRunId, job: &JobContext) -> Result<(), 
             roots.insert(root.id, root.path);
         }
     }
-    let is_interrupted = known.state == RenameRunState::Open;
+    let is_interrupted = matches!(known.state, RenameRunState::Open | RenameRunState::Kept);
     job.set_progress(0, Some(known.item_count), String::new);
     let mut observer =
         Observer::new(core, job, &roots, libraries, Way::Back { started: known.started, operations: &operations });

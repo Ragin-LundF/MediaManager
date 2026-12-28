@@ -3,6 +3,8 @@ use crate::app::i18n::Text;
 pub const TEXTS: &[Text] = &[
     ("activity.title", "Activity", "Aktivität"),
     ("activity.stop", "Stop", "Anhalten"),
+    ("activity.clear", "Clear finished", "Beendete entfernen"),
+    ("activity.dismiss", "Remove from the list", "Aus der Liste entfernen"),
     ("activity.none", "Nothing is running.", "Gerade läuft nichts."),
     ("job.scan", "Scanning {name}", "{name} einlesen"),
     ("job.probe", "Reading video details of {name}", "Videodaten von {name} lesen"),

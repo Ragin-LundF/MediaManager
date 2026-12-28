@@ -38,11 +38,18 @@ pub fn apply_match(item: ItemRef, id: ExternalId, options: ScrapeOptions, cx: &A
     cx.background_spawn(applied)
 }
 
-/// Asks no more which title this is.
-pub fn dismiss_review(item: ItemRef, cx: &App) -> Task<Result<()>> {
-    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(())) };
-    let dismissed = app.dismiss_review(vec![item]);
-    cx.background_spawn(dismissed)
+/// Takes back the last [`apply_match`]. Gives the files that could not be written.
+pub fn undo_match(item: ItemRef, cx: &App) -> Task<Result<Vec<ItemError>>> {
+    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
+    let undone = app.undo_match(item);
+    cx.background_spawn(undone)
+}
+
+/// A hidden title is no movie or series: nobody asks for its name again.
+pub fn set_hidden(item: ItemRef, hidden: bool, cx: &App) -> Task<Result<Vec<ItemError>>> {
+    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
+    let done = app.set_hidden(vec![item], hidden);
+    cx.background_spawn(async move { done.await.map(|()| Vec::new()) })
 }
 
 /// What helps to recognise a title: where it is, and a video to look at.
@@ -80,7 +87,7 @@ fn root(library: LibraryId, root: mm_domain::ids::RootId, cx: &App) -> Option<Pa
 
 async fn first_episode(app: &mm_app::App, show: ShowId) -> Result<Option<MediaFile>> {
     let episodes = app.episodes(show).await?;
-    let Some(first) = episodes.iter().find(|episode| episode.has_video) else { return Ok(None) };
+    let Some(first) = episodes.iter().find(|episode| episode.has_video()) else { return Ok(None) };
     let files = app.episode(first.id).await?.map_or_default(|episode| episode.files);
     Ok(files.into_iter().find(|file| file.role == FileRole::Video))
 }

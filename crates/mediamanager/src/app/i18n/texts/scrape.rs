@@ -64,12 +64,8 @@ pub const TEXTS: &[Text] = &[
     ("match.no_series", "Not a series", "Keine Serie"),
     ("match.taken", "Taken: {name}", "Übernommen: {name}"),
     ("match.skipped", "Skipped: {name}", "Übersprungen: {name}"),
-    ("match.dismissed", "Will not ask again: {name}", "Wird nicht mehr gefragt: {name}"),
-    (
-        "match.saved_already",
-        "This title was saved already. Take another one to replace it.",
-        "Der Titel war schon gespeichert. Nimm einen anderen, um ihn zu ersetzen.",
-    ),
+    ("match.dismissed", "Hidden from the library: {name}", "Aus der Bibliothek ausgeblendet: {name}"),
+    ("match.not_undone", "{name} could not be set back: {cause}", "{name} konnte nicht zurückgesetzt werden: {cause}"),
     ("match.not_saved", "{name} could not be saved: {cause}", "{name} konnte nicht gespeichert werden: {cause}"),
     (
         "match.files_not_written",
@@ -99,6 +95,8 @@ pub const TEXTS: &[Text] = &[
     ),
     ("match.start", "Match {n} files", "{n} Dateien erkennen"),
     ("match.one_by_one", "One by one", "Einzeln"),
+    ("match.only_empty", "Only fill empty fields", "Nur leere Felder füllen"),
+    ("match.only_empty_text", "What a title has already stays as it is", "Was ein Titel schon hat, bleibt, wie es ist"),
     ("match.get_texts", "Texts", "Texte"),
     ("match.get_texts_text", "Titles, tagline and plot", "Titel, Slogan und Handlung"),
     ("match.get_facts", "Facts", "Fakten"),

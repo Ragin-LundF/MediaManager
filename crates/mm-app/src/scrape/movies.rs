@@ -24,9 +24,10 @@ pub fn apply(
     if is_picked {
         locks.fields.remove(&LockableField::ExternalIds);
     }
-    let replaces =
-        is_other_title(&movie.metadata.ids, &scraped.metadata.ids) && !locks.contains(LockableField::ExternalIds);
-    movie.metadata.merge(scraped.metadata, &locks);
+    let replaces = !options.only_empty
+        && is_other_title(&movie.metadata.ids, &scraped.metadata.ids)
+        && !locks.contains(LockableField::ExternalIds);
+    options.merge(&mut movie.metadata, |metadata| metadata.merge(scraped.metadata, &locks));
     Sets::load(&core.store)?.link(&core.store, &mut movie)?;
     let orders =
         if options.artwork { artwork::for_movie(scope, &movie, &scraped.artwork, None, replaces) } else { Vec::new() };

@@ -12,7 +12,7 @@ use super::best;
 use super::identify::{self, Source};
 use crate::app::Core;
 use crate::items::Scope;
-use crate::{App, AppEvent, Error, Reply, Result};
+use crate::{App, Error, Reply, Result};
 
 /// The candidates of items that wait for the user, so that opening them needs no network. Gone after a restart; then the
 /// search runs again.
@@ -58,20 +58,6 @@ impl App {
     /// IMDb, TMDB, TVDB or `TVmaze`.
     pub fn search(&self, library: LibraryId, query: SearchQuery) -> Reply<Vec<SearchResult>> {
         self.run(move |core| search(core, library, &query))
-    }
-
-    /// Takes the "needs review" mark off movies and shows without picking a match.
-    pub fn dismiss_review(&self, items: Vec<ItemRef>) -> Reply<()> {
-        self.run(move |core| {
-            for item in items {
-                identify::set_review(core, item, false)?;
-                core.suggestions.forget(item);
-                if let Ok((library, _)) = identify::place(core, item) {
-                    core.events.send(AppEvent::ItemsChanged(library));
-                }
-            }
-            Ok(())
-        })
     }
 }
 

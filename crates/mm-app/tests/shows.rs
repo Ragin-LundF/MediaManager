@@ -39,7 +39,7 @@ fn a_show_is_scraped_without_any_key() {
 
     assert_eq!(fixture.finish(job), []);
     let rows = wait(fixture.app.episodes(id_)).unwrap();
-    let titles: Vec<_> = rows.iter().map(|row| (row.title.as_str(), row.has_video)).collect();
+    let titles: Vec<_> = rows.iter().map(|row| (row.title.as_str(), row.has_video())).collect();
     assert_eq!(titles, [("Secrets", true), ("Lies", true), ("Past", true), ("Beginnings", false)]);
     let nfo = fixture.read("Series/Dark (2017)/Season 1/Dark.S01E01-E02.nfo");
     assert_eq!(nfo.matches("<episodedetails>").count(), 2, "{nfo}");

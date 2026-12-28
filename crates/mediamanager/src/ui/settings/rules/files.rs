@@ -2,13 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use mm_domain::artwork::ArtworkKind;
-use mm_domain::movies::MovieLayout;
-use mm_domain::profile::{MediaServer, Profile};
-use mm_naming::names::{
+use mm_app::names::{
     Image, MoviePlace, episode_artwork, episode_nfo, movie_artwork, movie_nfo, season_artwork, season_nfo, set_artwork,
     set_nfo, show_artwork, show_nfo,
 };
+use mm_domain::artwork::ArtworkKind;
+use mm_domain::movies::MovieLayout;
+use mm_domain::profile::{MediaServer, Profile};
 
 pub const SERVERS: [MediaServer; 4] = [MediaServer::Plex, MediaServer::Emby, MediaServer::Jellyfin, MediaServer::Kodi];
 

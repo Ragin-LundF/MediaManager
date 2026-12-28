@@ -139,7 +139,7 @@ impl Options {
             .flex()
             .items_center()
             .gap(px(16.))
-            .py(px(7.))
+            .py(px(3.))
             .border_t_1()
             .border_color(theme.colors.line)
             .child(
@@ -165,6 +165,13 @@ impl Render for Options {
             "match.get_artwork_text",
             self.chosen.artwork,
             |options, on| options.chosen.artwork = on,
+            cx,
+        );
+        let only_empty = Self::row(
+            "match.only_empty",
+            "match.only_empty_text",
+            self.chosen.only_empty,
+            |options, on| options.chosen.only_empty = on,
             cx,
         );
         let groups: Vec<_> = GROUPS
@@ -194,5 +201,6 @@ impl Render for Options {
             )
             .children(groups)
             .child(artwork)
+            .child(only_empty)
     }
 }

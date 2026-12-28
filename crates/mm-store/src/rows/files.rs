@@ -25,7 +25,8 @@ pub struct FileSummary {
     pub hdr: Vec<HdrFormat>,
     pub video_codec: Option<String>,
     pub audio_languages: Vec<String>,
-    /// Path of the first video.
+    /// The first video.
+    pub video: Option<MediaFileId>,
     pub video_path: Option<PathBuf>,
 }
 
@@ -67,7 +68,8 @@ impl FileSummary {
 
     fn add_video(&mut self, row: &Row<'_>) -> rusqlite::Result<()> {
         self.has_video = true;
-        if self.video_path.is_none() {
+        if self.video.is_none() {
+            self.video = Some(MediaFileId(row.get("id")?));
             self.video_path = Some(path(row, "path")?);
         }
         self.video_size += size(row, "size")?;

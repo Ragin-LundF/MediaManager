@@ -58,6 +58,16 @@ fn a_show_moves_with_seasons_and_episodes() {
 }
 
 #[test]
+fn a_plan_is_the_same_every_time() {
+    let show = dark("dark");
+    let episodes: Vec<Episode> = (1..=8)
+        .map(|season| episode(&show, season, 1, "Pilot", &[&format!("Staffel {season}/dark.s0{season}e01.mkv")]))
+        .collect();
+    let plan = || rename_show(&show, &[], &episodes, &default(), &[]).0;
+    assert_eq!(plan(), plan(), "a rename refuses what differs from its preview");
+}
+
+#[test]
 fn right_names_need_no_plan() {
     let show = dark("Dark (2017)");
     let files = ["Season 01/Dark - S01E01 - Secrets.mkv", "Season 01/Dark - S01E01 - Secrets.nfo"];

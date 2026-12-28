@@ -26,7 +26,7 @@ use crate::ui::widgets::controls::{PushButton, Segment, focus_ring, icon, segmen
 use crate::ui::widgets::media::{Fact, facts, file_list, stream_facts, version_names, versions};
 use crate::ui::widgets::shelf::hole;
 
-const NAMES: f32 = 78.;
+const NAMES: f32 = 96.;
 const MOST_GUESTS: usize = 4;
 
 impl ShowPage {
@@ -69,7 +69,7 @@ impl ShowPage {
             return column
                 .child(paragraph(absence(row, state)))
                 .children(plot.map(|plot| paragraph(plot).mt(px(12.)).text_color(muted)))
-                .child(buttons().child(edit).children(remove))
+                .child(buttons().children(self.fill_hole(shown, row, state, cx)).child(edit).children(remove))
                 .into_any_element();
         }
 
@@ -85,6 +85,7 @@ impl ShowPage {
             .children(plot.map(|plot| paragraph(plot).mb(px(14.))))
             .children(episode.map(|episode| facts("episode", NAMES, about(episode), cx)))
             .children(episode.and_then(|episode| nfo(row, episode, shown.library, cx)))
+            .children(row.name_differs.then(|| lack("name-differs", "text-cursor-input", "gap.name", cx)))
             .child(buttons().child(edit).child(play).child(more("more-episode", acts, target, cx)))
             .children(episode.map(|episode| files(&episode.files, cx)))
             .into_any_element()
@@ -139,6 +140,7 @@ fn still(row: &EpisodeRow, state: State, is_wide: bool, window: &Window, cx: &mu
         State::Missing => ("gap", ""),
         State::Gone => ("circle-alert", ""),
         State::Later => ("clock", ""),
+        State::Unwanted => ("ban", ""),
     };
     let room = hole(px(0.), px(96.), symbol, text, cx).w_full();
     if state != State::Present {
@@ -162,6 +164,7 @@ fn still(row: &EpisodeRow, state: State, is_wide: bool, window: &Window, cx: &mu
 fn absence(row: &EpisodeRow, state: State) -> String {
     let date = row.first_aired.map(date_text);
     match (state, date) {
+        (State::Unwanted, _) => t("tv.unwanted_text").to_owned(),
         (State::Gone, _) => t("tv.gone_text").to_owned(),
         (State::Later, Some(date)) => tr("tv.airs_on", &[("d", &date)]),
         (State::Later, None) => t("tv.no_date").to_owned(),
@@ -198,18 +201,20 @@ fn about(episode: &Episode) -> Vec<Fact> {
 fn nfo(row: &EpisodeRow, episode: &Episode, library: LibraryId, cx: &App) -> Option<Div> {
     let has_file = episode.files.iter().any(|file| file.role == FileRole::Nfo);
     let is_missing = row.attention.contains(&AttentionFlag::MissingNfo) || (!has_file && writes_nfo(library, cx));
-    is_missing.then(|| {
-        div()
-            .debug_selector(|| "no-nfo".into())
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .mt(px(14.))
-            .line_height(relative(1.4))
-            .text_color(theme(cx).colors.warn)
-            .child(icon("file-text", px(16.)))
-            .child(t("gap.nfo"))
-    })
+    is_missing.then(|| lack("no-nfo", "file-text", "gap.nfo", cx))
+}
+
+fn lack(name: &'static str, symbol: &'static str, text: &'static str, cx: &App) -> Div {
+    div()
+        .debug_selector(|| name.into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .mt(px(14.))
+        .line_height(relative(1.4))
+        .text_color(theme(cx).colors.warn)
+        .child(icon(symbol, px(16.)))
+        .child(t(text))
 }
 
 fn files(files: &[MediaFile], cx: &App) -> Div {

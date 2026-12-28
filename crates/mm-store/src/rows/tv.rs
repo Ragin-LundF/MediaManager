@@ -21,8 +21,8 @@ impl Store {
             let mut episodes = count_episodes(tx, library)?;
             let mut statement = tx.prepare_cached(
                 "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
-                        s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, s.folder,
-                        r.offline
+                        s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, s.hidden,
+                        s.folder, r.offline
                  FROM shows s JOIN library_roots r ON r.id = s.root_id
                  WHERE ?1 IS NULL OR s.library_id = ?1",
             )?;
@@ -51,7 +51,8 @@ impl Store {
                           JOIN media_files f ON f.id = l.file_id WHERE e.show_id = ?1";
             let mut files = summarize(tx, "e.id", source, [show.0])?;
             let mut statement = tx.prepare_cached(
-                "SELECT id, numbers, title, json_quote(first_aired) AS first_aired, watched, identified,
+                "SELECT id, numbers, title, json_quote(first_aired) AS first_aired, watched, not_collecting,
+                        identified,
                         EXISTS (SELECT 1 FROM episode_files WHERE episode_id = episodes.id) AS has_files
                  FROM episodes WHERE show_id = ?1",
             )?;
@@ -85,7 +86,8 @@ fn count_episodes(tx: &Transaction<'_>, library: Option<i64>) -> Result<HashMap<
         .query_map([VIDEO], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut statement = tx.prepare_cached(
-        "SELECT e.show_id, s.episode_order, e.id, e.numbers, e.watched, e.first_aired <= date('now') AS aired
+        "SELECT e.show_id, s.episode_order, e.id, e.numbers, e.watched, e.not_collecting,
+                e.first_aired <= date('now') AS aired
          FROM shows s JOIN episodes e ON e.show_id = s.id
          WHERE ?1 IS NULL OR s.library_id = ?1",
     )?;
@@ -100,7 +102,10 @@ fn count_episodes(tx: &Transaction<'_>, library: Option<i64>) -> Result<HashMap<
             show.watched += u32::from(row.get::<_, bool>("watched")?);
             show.without_number |= season.is_none();
             show.seasons.extend(season.filter(|season| *season > 0));
-        } else if season != Some(0) && row.get::<_, Option<bool>>("aired")? == Some(true) {
+        } else if season != Some(0)
+            && !row.get::<_, bool>("not_collecting")?
+            && row.get::<_, Option<bool>>("aired")? == Some(true)
+        {
             show.missing += 1;
         }
     }
@@ -108,7 +113,8 @@ fn count_episodes(tx: &Transaction<'_>, library: Option<i64>) -> Result<HashMap<
 }
 
 fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rusqlite::Result<ShowRow> {
-    let attention = flags([
+    let hidden = row.get("hidden")?;
+    let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
         (AttentionFlag::MissingNfo, !files.has_nfo),
@@ -118,6 +124,9 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         (AttentionFlag::MissingNumber, episodes.without_number),
         (AttentionFlag::MissingVideo, episodes.with_video == 0 || row.get("offline")?),
     ]);
+    if hidden {
+        attention.clear();
+    }
     Ok(ShowRow {
         id: ShowId(row.get("id")?),
         library_id: LibraryId(row.get("library_id")?),
@@ -138,6 +147,7 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         folder_name: super::name_of(&path(row, "folder")?),
         name_differs: false,
         added: Timestamp(row.get("added")?),
+        hidden,
         attention,
     })
 }
@@ -170,8 +180,10 @@ fn episode_row(
         thumb: files.thumb,
         resolution: files.resolution,
         hdr: files.hdr,
-        has_video: files.has_video,
+        video: files.video,
         watched: row.get("watched")?,
+        not_collecting: row.get("not_collecting")?,
+        name_differs: false,
         attention,
     })
 }

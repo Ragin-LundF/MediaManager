@@ -126,9 +126,12 @@ impl RenderOnce for PushButton {
             (Kind::Primary, _) => 16.,
             (Kind::Quiet | Kind::Icon, _) => 9.,
         };
-        let shape = (self.kind == Kind::Primary).then(|| {
-            shape_background(colors.accent, Theme::hovered(colors.accent, colors.on_accent), cx).into_any_element()
-        });
+        let is_primary = self.kind == Kind::Primary;
+        // A faded accent is a muddy colour with text nobody can read, so a primary button that is off turns neutral.
+        let off = Theme::hovered(colors.surface_raised, colors.text);
+        let (fill, hover) =
+            if self.disabled { (off, off) } else { (colors.accent, Theme::hovered(colors.accent, colors.on_accent)) };
+        let shape = is_primary.then(|| shape_background(fill, hover, cx).into_any_element());
         let selector = format!("PushButton {}", self.id);
         Button::new(self.id)
             .debug_selector(move || selector)
@@ -152,11 +155,12 @@ impl RenderOnce for PushButton {
                     .border_color(colors.line_strong)
                     .bg(colors.surface_raised)
                     .hover(|style| style.bg(Theme::hovered(colors.surface_raised, colors.text))),
+                Kind::Primary if self.disabled => button.text_color(colors.text_muted),
                 Kind::Primary => button.text_color(colors.on_accent).hover(|style| style.text_color(colors.on_accent)),
                 Kind::Quiet | Kind::Icon => button.hover(|style| style.bg(colors.hover)),
             })
             .when(self.selected, |button| button.bg(colors.selected))
-            .when(self.disabled, |button| button.opacity(0.5))
+            .when(self.disabled && !is_primary, |button| button.opacity(0.5))
             .when(!self.disabled, |button| button.active(|style| style.top(px(1.))))
             .focus_visible(|style| style.shadow(focus_ring(&theme)))
             .when_some(

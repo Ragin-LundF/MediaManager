@@ -28,6 +28,9 @@ pub(super) enum Bulk {
     Watched,
     NotWatched,
     Match,
+    Hide,
+    /// Hidden ones again.
+    Show,
 }
 
 /// What a button leads to: a page, or work in the background.
@@ -40,10 +43,14 @@ enum Step {
 }
 
 impl Bulk {
-    pub(super) const MENU: [Self; 7] =
+    const MENU: [Self; 7] =
         [Self::Match, Self::Edit, Self::Nfo, Self::Rename, Self::Artwork, Self::Watched, Self::NotWatched];
     /// Left of the primary action, which is to match.
     const BUTTONS: [Self; 4] = [Self::Edit, Self::Nfo, Self::Rename, Self::Artwork];
+
+    pub(super) fn menu(of_hidden: bool) -> impl Iterator<Item = Self> {
+        Self::MENU.into_iter().chain([if of_hidden { Self::Show } else { Self::Hide }])
+    }
 
     pub(super) fn text(self) -> &'static str {
         match self {
@@ -54,6 +61,8 @@ impl Bulk {
             Self::Watched => t("bulk.watched"),
             Self::NotWatched => t("bulk.not_watched"),
             Self::Match => t("library.match"),
+            Self::Hide => t("bulk.hide"),
+            Self::Show => t("bulk.show"),
         }
     }
 
@@ -66,6 +75,8 @@ impl Bulk {
             Self::Watched => "eye",
             Self::NotWatched => "eye-off",
             Self::Match => "sleeve",
+            Self::Hide => "archive",
+            Self::Show => "archive-restore",
         }
     }
 }
@@ -157,6 +168,8 @@ impl LibraryView {
             Bulk::Watched => Step::Run(Command::Change(self.library, items, BulkChange::Watched(true))),
             Bulk::NotWatched => Step::Run(Command::Change(self.library, items, BulkChange::Watched(false))),
             Bulk::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items)))),
+            Bulk::Hide => Step::Run(Command::Hide(items, true)),
+            Bulk::Show => Step::Run(Command::Hide(items, false)),
         }
     }
 

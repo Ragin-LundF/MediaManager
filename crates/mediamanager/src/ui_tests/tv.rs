@@ -112,6 +112,16 @@ fn a_show_with_1200_episodes_goes_to_its_end(cx: &mut TestAppContext) {
     assert!(is_there("side-title", cx));
 }
 
+#[gpui_kit::test]
+fn a_hole_offers_the_files_that_could_fill_it(cx: &mut TestAppContext) {
+    let (_, _, cx) = open_show(cx);
+    // Season 2 lacks its episode 5; there are other files in the season, and one without a number.
+    click("block-13", cx);
+    assert!(is_there("assign", cx) && is_there("PushButton collect", cx));
+    click("block-0", cx);
+    assert!(!is_there("assign", cx) && !is_there("PushButton collect", cx));
+}
+
 /// A library with one show, in `folder`: a double file, a second episode, and one in season 2.
 fn real_show<'a>(
     folder: &Path,
@@ -161,14 +171,7 @@ fn stored(id: EpisodeId, cx: &mut VisualTestContext) -> Episode {
 fn a_double_file_is_one_block_and_watched_as_a_whole(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let (_, library, show, cx) = real_show(temp.path(), cx);
-    // Three files; without images it takes a moment to see that two episodes share one.
-    for _ in 0..500 {
-        if !is_there("block-3", cx) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(!is_there("block-3", cx) && is_there("block-2", cx));
+    assert!(!is_there("block-3", cx) && is_there("block-2", cx), "three files");
 
     click("block-0", cx);
     assert!(is_there("parts", cx));

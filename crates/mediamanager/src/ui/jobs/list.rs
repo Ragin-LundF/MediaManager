@@ -6,12 +6,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use mm_app::ScrapeOptions;
-use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::ids::{ItemRef, JobId, LibraryId};
 use mm_domain::jobs::{ItemError, JobKind, JobState};
 
 use super::{job_text, percent};
 use crate::app::actions::Go;
-use crate::app::backend::{self, Backend, code_text};
+use crate::app::backend::{self, Backend, code_text, has_ended};
 use crate::app::commands::{self, Command};
 use crate::app::demo;
 use crate::app::i18n::{number, t, tr};
@@ -28,6 +28,12 @@ pub fn activity(cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let theme = theme(cx);
     let jobs = LibraryData::global(cx).jobs();
     let count = jobs.len();
+    let ended: Vec<JobId> = jobs.iter().filter(|job| has_ended(job)).map(|job| job.progress.id).collect();
+    let clear = (!ended.is_empty()).then(|| {
+        PushButton::new("clear-jobs", t("activity.clear"))
+            .quiet()
+            .on_click(move |_, _, cx| commands::dismiss_jobs(&ended, cx))
+    });
     div()
         .id("activity")
         .debug_selector(|| "activity".into())
@@ -37,10 +43,18 @@ pub fn activity(cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
         .overflow_y_scroll()
         .child(
             div()
-                .font_family(theme.font_title.clone())
-                .font_weight(theme.title_weight)
-                .text_size(theme.text.h3 * theme.title_scale)
-                .child(theme.title_case(t("activity.title"))),
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .font_family(theme.font_title.clone())
+                        .font_weight(theme.title_weight)
+                        .text_size(theme.text.h3 * theme.title_scale)
+                        .child(theme.title_case(t("activity.title"))),
+                )
+                .children(clear),
         )
         .when(jobs.is_empty(), |list| list.child(div().py(px(10.)).child(t("activity.none"))))
         .children(jobs.iter().enumerate().map(|(index, job)| {
@@ -72,6 +86,11 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
     });
     let errors = if progress.error_count > 0 { errors(job, cx) } else { Vec::new() };
     let action = action(job, &errors, cx);
+    let id = progress.id;
+    let dismiss = has_ended(job).then(|| {
+        PushButton::icon(("dismiss", u64::try_from(id.0).unwrap_or_default()), "x", t("activity.dismiss"))
+            .on_click(move |_, _, cx| commands::dismiss_jobs(&[id], cx))
+    });
     let hidden = errors.len().saturating_sub(SHOWN);
     div()
         .flex()
@@ -99,7 +118,8 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
                                         .child(problems.map_or(state.clone(), |found| format!("{state}, {found}"))),
                                 ),
                         )
-                        .children(action),
+                        .children(action)
+                        .children(dismiss),
                 )
                 .children(errors.iter().take(SHOWN).enumerate().map(|(index, error)| problem(job, index, error, cx)))
                 .when(hidden > 0, |column| {
@@ -146,7 +166,7 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
     let id = job.progress.id;
     let key = u64::try_from(id.0).unwrap_or_default();
     let state = job.progress.state;
-    if matches!(state, JobState::Queued | JobState::Running) {
+    if !has_ended(job) {
         let stop = PushButton::new(("stop", key), t("activity.stop"));
         return Some(stop.on_click(move |_, _, cx| commands::cancel_job(id, cx)));
     }
@@ -192,17 +212,7 @@ pub fn open(item: ItemRef, library: Option<LibraryId>, window: &mut Window, cx: 
         window.dispatch_action(Box::new(Go(route)), cx);
         return;
     }
-    let show = match item {
-        ItemRef::Episode(id) => {
-            let episode = backend::episode(id, cx);
-            cx.spawn(async move |_| Ok(episode.await?.map(|episode| episode.show_id)))
-        }
-        ItemRef::Season(id) => {
-            let detail = backend::show_of_season(id, cx);
-            cx.spawn(async move |_| Ok::<_, mm_app::Error>(detail.await?.map(|detail| detail.show.id)))
-        }
-        _ => return,
-    };
+    let show = backend::show_of(item, cx);
     window
         .spawn(cx, async move |cx| {
             if let Ok(Some(show)) = show.await {

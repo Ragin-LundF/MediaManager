@@ -10,6 +10,9 @@ pub trait Fields: Sized + Default {
 
     /// Forgets everything but the tags and what is locked: it is about another title.
     fn forget(&mut self, locked: &LockedFields);
+
+    /// Takes back every field that `old` had something in. Ids of further providers stay.
+    fn keep_filled(&mut self, old: Self);
 }
 
 macro_rules! fields {
@@ -28,6 +31,18 @@ macro_rules! fields {
                 $(if locked.contains(LockableField::$lock) || LockableField::$lock == LockableField::Tags {
                     self.$field = old.$field;
                 })+
+            }
+
+            fn keep_filled(&mut self, old: Self) {
+                let (empty, found) = (Self::default(), std::mem::take(&mut self.ids));
+                $(if old.$field != empty.$field {
+                    self.$field = old.$field;
+                })+
+                for id in found {
+                    if self.ids.iter().all(|known| known.provider != id.provider) {
+                        self.ids.push(id);
+                    }
+                }
             }
         }
     };

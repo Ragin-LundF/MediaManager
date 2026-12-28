@@ -23,7 +23,7 @@ pub(crate) struct WrongNames(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    /// Movies and shows; a show also for its episodes.
+    /// Movies, shows and episodes; a show also for its episodes.
     items: Arc<HashSet<(LibraryId, ItemRef)>>,
     /// The change the items are from.
     count: Option<u64>,
@@ -108,20 +108,19 @@ fn find(core: &Core) -> Result<HashSet<(LibraryId, ItemRef)>> {
         let scope = Scope::load(store, library.id)?;
         let targets: Vec<Target> = match library.kind {
             LibraryKind::Movies => {
-                store.movie_rows(Some(library.id))?.into_iter().map(|movie| Target::Movie(movie.id)).collect()
+                let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden);
+                movies.map(|movie| Target::Movie(movie.id)).collect()
             }
             LibraryKind::Tv => {
                 let whole = || Picked { show: true, ..Picked::default() };
-                store.show_rows(Some(library.id))?.into_iter().map(|show| Target::Show(show.id, whole())).collect()
+                let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden);
+                shows.map(|show| Target::Show(show.id, whole())).collect()
             }
         };
         for item in plan(store, &scope, &targets)?.items {
             for owner in std::iter::once(item.item).chain(item.also) {
-                let owner = match owner {
-                    ItemRef::Season(_) | ItemRef::Episode(_) => store.show_of(owner)?.map(ItemRef::Show),
-                    owner => Some(owner),
-                };
-                wrong.extend(owner.map(|owner| (library.id, owner)));
+                wrong.insert((library.id, owner));
+                wrong.extend(store.show_of(owner)?.map(|show| (library.id, ItemRef::Show(show))));
             }
         }
     }

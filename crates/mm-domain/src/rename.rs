@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ItemRef, RenameOperationId, RenameRunId, RootId, Timestamp};
+use crate::ids::{ItemRef, LibraryId, RenameOperationId, RenameRunId, RootId, Timestamp};
 
 /// All paths are relative to the root of the item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +72,8 @@ pub struct RenamePlan {
 pub enum RenameRunState {
     /// Running, or interrupted when no job is working on it.
     Open,
+    /// Interrupted, and the user wants to leave it at that. The journal may lack marks, as with `Open`.
+    Kept,
     Finished,
     Undone,
 }
@@ -82,7 +84,13 @@ pub struct RenameRun {
     pub id: RenameRunId,
     pub started: Timestamp,
     pub state: RenameRunState,
+    pub library_id: LibraryId,
+    /// Movies, shows and episodes.
     pub item_count: u32,
+    /// Like `item_count`, but all episodes of a show count as the show.
+    pub title_count: u32,
+    /// Files and folders that got, or should get, another path.
+    pub move_count: u32,
 }
 
 /// An operation as the journal knows it.

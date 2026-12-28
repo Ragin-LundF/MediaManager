@@ -7,7 +7,7 @@ mod title_bar;
 pub mod window;
 mod workspace;
 
-pub use page::{GoOn, Page, placeholder};
+pub use page::{GoOn, Page};
 pub use workspace::Workspace;
 
 /// Below this window width labels get smaller and lesser controls go.

@@ -9,7 +9,7 @@ use super::word_list::WordList;
 use crate::app::i18n::t;
 use crate::ui::settings::edits::{change_settings, settings};
 use crate::ui::settings::row::{SettingRow, section};
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{PushButton, toggle};
 
 pub struct SystemPane {
     skipped: Entity<WordList>,
@@ -44,6 +44,7 @@ impl Render for SystemPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .child(section(t("settings.scanning"), cx))
+            .child(at_start(cx))
             .child(self.skipped.clone())
             .child(self.bad_words.clone())
             .child(section(t("settings.tools"), cx))
@@ -52,6 +53,13 @@ impl Render for SystemPane {
             .child(SettingRow::new("settings.deleted_files").detail(t("settings.deleted_files_detail")))
             .child(SettingRow::new("settings.version").control(env!("CARGO_PKG_VERSION")))
     }
+}
+
+fn at_start(cx: &App) -> SettingRow {
+    let key = "settings.scan_at_start";
+    let switch = toggle(key, t(key), settings(cx).scan.at_start, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.scan.at_start = *on));
+    SettingRow::new(key).detail(t("settings.scan_at_start_detail")).control(switch)
 }
 
 fn ffprobe(cx: &App) -> SettingRow {

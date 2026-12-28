@@ -1,6 +1,7 @@
 //! Names of movies.
 
 use mm_domain::parsed::ParsedName;
+use mm_domain::release::MediaSource;
 
 use crate::stacks::disc_marker;
 use crate::text::{as_year, normalize};
@@ -15,7 +16,10 @@ use crate::{extensions, facts, name_ids};
 /// For a disc folder (`Heat (1995)/VIDEO_TS`) pass the disc folder as `file`.
 #[must_use]
 pub fn parse_movie(folder: Option<&str>, file: &str, bad_words: &[String]) -> ParsedName {
-    let from_file = parse_name(extensions::split(file).0, bad_words);
+    let stem = extensions::split(file).0;
+    let mut from_file = parse_name(stem, bad_words);
+    // `TS` is not the one of a telesync here.
+    from_file.source = disc_source(stem).or(from_file.source);
     let Some(folder) = folder else {
         return from_file;
     };
@@ -43,6 +47,15 @@ pub fn parse_movie(folder: Option<&str>, file: &str, bad_words: &[String]) -> Pa
         }
     }
     parsed
+}
+
+fn disc_source(name: &str) -> Option<MediaSource> {
+    match name.to_ascii_uppercase().as_str() {
+        "VIDEO_TS" => Some(MediaSource::Dvd),
+        "BDMV" => Some(MediaSource::Bluray),
+        "HVDVD_TS" => Some(MediaSource::HdDvd),
+        _ => None,
+    }
 }
 
 /// Reads one name without extension.

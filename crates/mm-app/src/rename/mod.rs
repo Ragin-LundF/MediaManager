@@ -56,6 +56,16 @@ impl App {
         })
     }
 
+    /// Leaves an interrupted rename as it is; it does not count as interrupted any more. It can still be undone.
+    pub fn keep_rename(&self, run: RenameRunId) -> Reply<()> {
+        self.run(move |core| {
+            if core.interrupted_renames.contains(&run) {
+                core.store.set_rename_run_state(run, RenameRunState::Kept)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Takes a rename back, as far as nothing else has the old names now.
     pub fn undo_rename(&self, run: RenameRunId) -> JobId {
         let core = Arc::clone(&self.core);

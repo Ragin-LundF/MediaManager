@@ -1,6 +1,7 @@
 //! Saves what the user edited. `before` is what the edit page showed: only what differs from it is stored, so a scan or
 //! scrape that ran meanwhile does not get lost.
 
+mod assign;
 mod fields;
 
 use mm_domain::ids::{LibraryId, ShowId};

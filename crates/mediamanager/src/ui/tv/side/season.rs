@@ -13,7 +13,7 @@ use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::media::{Fact, artwork_slots, facts, file_list};
 
-const NAMES: f32 = 78.;
+const NAMES: f32 = 96.;
 
 impl ShowPage {
     pub(super) fn about_season(

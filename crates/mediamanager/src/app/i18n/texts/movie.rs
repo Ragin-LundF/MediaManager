@@ -17,9 +17,10 @@ pub const TEXTS: &[Text] = &[
     ("movie.remove_ask", "Remove “{name}” from the library?", "„{name}“ aus der Bibliothek entfernen?"),
     (
         "movie.remove_text",
-        "The files stay where they are. The next scan finds the title again.",
-        "Die Dateien bleiben, wo sie sind. Beim nächsten Einlesen taucht der Titel wieder auf.",
+        "The files stay where they are, so the next scan brings the title back. To keep it away for good, hide it: you can show it again at any time.",
+        "Die Dateien bleiben, wo sie sind. Deshalb ist der Titel nach dem nächsten Einlesen wieder da. Soll er dauerhaft weg, blende ihn aus; du kannst ihn jederzeit wieder zeigen.",
     ),
+    ("movie.remove_do", "Remove", "Entfernen"),
     ("movie.trash", "Move to the Trash", "In den Papierkorb legen"),
     ("movie.trash_ask", "Move “{name}” to the Trash?", "„{name}“ in den Papierkorb legen?"),
     (
@@ -62,6 +63,7 @@ pub const TEXTS: &[Text] = &[
         "Tags that all of them have. Other tags stay as they are.",
         "Stichwörter, die alle haben. Andere bleiben, wie sie sind.",
     ),
+    ("bulk_edit.no_rating", "Remove my rating", "Meine Wertung entfernen"),
     ("bulk_edit.lock", "Locked", "Gesperrt"),
     (
         "bulk_edit.lock_hint",

@@ -146,17 +146,11 @@ fn title_row(preview: &Preview, index: usize, cx: &mut Context<RenamePage>) -> A
         .into_any_element()
 }
 
-fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &mut Context<RenamePage>) -> AnyElement {
+fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &App) -> AnyElement {
     let theme = theme(cx);
     let conflict = &preview.titles[index].conflicts[reason];
     let text = t(reason_key(conflict.reason));
     let path: SharedString = conflict.path.display().to_string().into();
-    let waits = reason == 0 && !preview.accepted.contains(&index) && !preview.left_out.contains(&index);
-    let leave = waits.then(|| {
-        PushButton::new(("leave", index), t("rename.leave_one")).on_click(cx.listener(move |page, _, _, cx| {
-            page.change(cx, |preview| _ = preview.accepted.insert(index));
-        }))
-    });
     line(cx)
         .debug_selector(move || format!("reason {index}"))
         .gap(px(12.))
@@ -172,7 +166,6 @@ fn reason_row(preview: &Preview, index: usize, reason: usize, cx: &mut Context<R
                 .child(path.clone())
                 .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
         )
-        .children(leave)
         .into_any_element()
 }
 

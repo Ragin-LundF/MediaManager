@@ -61,18 +61,27 @@ impl HistoryPage {
 
     fn row(run: &RenameRun, is_busy: bool, cx: &App) -> AnyElement {
         let theme = theme(cx);
-        let key = if run.item_count == 1 { "rename.run_one" } else { "rename.run" };
+        let key = if run.title_count == 1 { "rename.run_one" } else { "rename.run" };
         let state = match run.state {
             RenameRunState::Finished => t("rename.state_done"),
+            RenameRunState::Kept => t("rename.state_kept"),
             RenameRunState::Undone => t("rename.state_undone"),
             RenameRunState::Open if is_busy => t("rename.state_running"),
             RenameRunState::Open => t("rename.state_interrupted"),
         };
         let id = run.id;
-        let count = run.item_count;
+        let count = run.move_count;
+        let library = LibraryData::global(cx).library(run.library_id);
+        let details = [
+            library.map(|library| library.name.clone()),
+            Some(date(run.started)),
+            Some(tr("rename.moved", &[("n", &number(count as usize))])),
+            Some(state.to_owned()),
+        ];
+        let details: Vec<String> = details.into_iter().flatten().collect();
         let undo = PushButton::new(("undo-run", u64::try_from(id.0).unwrap_or_default()), t("common.undo"))
             .with_icon("undo-2")
-            .disabled(is_busy || run.state == RenameRunState::Undone)
+            .disabled(is_busy)
             .hint(Backend::app(cx).is_none().then(|| t("command.demo")))
             .on_click(move |_, window, cx| {
                 confirm(
@@ -101,11 +110,11 @@ impl HistoryPage {
                     .child(
                         div()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(tr(key, &[("n", &number(count as usize))])),
+                            .child(tr(key, &[("n", &number(run.title_count as usize))])),
                     )
-                    .child(div().text_color(theme.colors.text_muted).child(format!("{}, {state}", date(run.started)))),
+                    .child(div().text_color(theme.colors.text_muted).child(details.join(", "))),
             )
-            .child(undo)
+            .children((run.state != RenameRunState::Undone).then_some(undo))
             .into_any_element()
     }
 }

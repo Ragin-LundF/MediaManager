@@ -67,6 +67,10 @@ impl LibraryView {
             let scan = self.scan_button("empty-scan", t("library.scan"), true, cx);
             return empty(t("library.empty"), &text, true, vec![scan], cx).into_any_element();
         }
+        if self.filter.is_empty() {
+            return empty(t("library.all_hidden"), t("library.all_hidden_text"), true, Vec::new(), cx)
+                .into_any_element();
+        }
         let show_all = PushButton::new("show-all", t("library.show_all"))
             .on_click(cx.listener(|view, _, _, cx| view.set_filter(Filter::default(), cx)))
             .into_any_element();

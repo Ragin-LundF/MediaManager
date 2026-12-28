@@ -2,22 +2,21 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use gpui_kit::{App, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px};
 use mm_app::BulkChange;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, Timestamp};
+use mm_domain::ids::{ItemRef, LibraryId, MovieId};
 use mm_domain::library::LibraryKind;
 use mm_domain::movies::{Movie, MovieSet};
 
-use super::fields::{Known, apply, groups};
+use super::fields::{Known, groups, set_field};
 use crate::app::backend::{self, error_text};
 use crate::app::commands::{self, Command};
-use crate::app::criteria::Criterion;
 use crate::app::edit_values::own_rating;
 use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::title::{Title, TitleRow};
+use crate::ui::edit::fields::{apply_changes, known_words};
 use crate::ui::edit::{Saved, Setup, edit_page};
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
@@ -58,7 +57,9 @@ fn setup(movie: Movie, sets: Vec<MovieSet>, cx: &App) -> Setup {
         changed: if super::writes_nfo(library, cx) { "form.changed_nfo" } else { "form.changed" },
         saved: "form.saved",
         save: Rc::new(move |changes, locked, _, cx| {
-            let after = apply(&movie, changes, locked, &known.sets, now())?;
+            let mut after =
+                apply_changes(movie.clone(), changes, |movie, id, value| set_field(movie, id, value, &known.sets))?;
+            after.locked = locked.unwrap_or(after.locked);
             let saving = backend::save_movie(movie.clone(), after, cx);
             Ok(cx.spawn(async move |_| Ok(Saved { problems: saving.await?.problems, next: None })))
         }),
@@ -66,21 +67,8 @@ fn setup(movie: Movie, sets: Vec<MovieSet>, cx: &App) -> Setup {
 }
 
 fn known(library: LibraryId, sets: Vec<MovieSet>, cx: &App) -> Known {
-    let (mut genres, mut tags) = (Vec::new(), Vec::new());
-    let shelf = LibraryData::global(cx).shelf(library);
-    for (criterion, _) in shelf.into_iter().flat_map(|shelf| &shelf.facets).flat_map(|(_, values)| values) {
-        match criterion {
-            Criterion::Genre(name) => genres.push(name.clone()),
-            Criterion::Tag(name) => tags.push(name.clone()),
-            _ => {}
-        }
-    }
+    let (genres, tags) = known_words(library, cx);
     Known { sets, genres, tags }
-}
-
-fn now() -> Timestamp {
-    let elapsed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    Timestamp(i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// What several movies or shows have in common. Every changed field becomes one job.
@@ -119,6 +107,7 @@ fn bulk_setup(library: LibraryId, items: Vec<ItemRef>, sets: Vec<MovieSet>, cx: 
     let watched = same(&titles, Title::is_watched).map(Value::YesNo);
     fields.push(Field::new("watched", "field.watched", Kind::YesNo, None, watched));
     fields.push(Field::new("my_rating", "field.my_rating", Kind::Short, None, None).hint("field.from_0_to_10"));
+    fields.push(Field::new("no_rating", "bulk_edit.no_rating", Kind::YesNo, None, Some(Value::YesNo(false))));
     fields.push(Field::new("lock", "bulk_edit.lock", Kind::YesNo, None, None).hint("bulk_edit.lock_hint"));
 
     let sets = known.sets;
@@ -167,6 +156,7 @@ fn bulk_changes(
                 all.extend((!gone.is_empty()).then_some(BulkChange::RemoveTags(gone)));
             }
             Value::Choice(choice) => all.push(BulkChange::MovieSet(choice.map(|index| sets[index].id))),
+            Value::YesNo(_) if id == "no_rating" => all.push(BulkChange::Rating(None)),
             Value::YesNo(on) if id == "lock" => all.push(BulkChange::Lock(on)),
             Value::YesNo(on) => all.push(BulkChange::Watched(on)),
             Value::Text(text) => all.push(BulkChange::Rating(own_rating(&text).map_err(|problem| (id, problem))?)),
@@ -217,6 +207,8 @@ mod tests {
             BulkChange::Rating(Some(7.5)),
         ];
         assert_eq!(bulk_changes(changes, &common, &sets), Ok(expected.into()));
+        let cleared = vec![("no_rating", Value::YesNo(true))];
+        assert_eq!(bulk_changes(cleared, &common, &sets), Ok(vec![BulkChange::Rating(None)]));
         let bad = vec![("my_rating", Value::Text("11".to_owned()))];
         assert_eq!(bulk_changes(bad, &common, &sets).unwrap_err().0, "my_rating");
     }

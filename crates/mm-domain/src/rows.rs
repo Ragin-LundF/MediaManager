@@ -63,6 +63,8 @@ pub struct MovieRow {
     pub size: u64,
     pub watched: bool,
     pub added: Timestamp,
+    /// Kept out of the way by the user: it needs no attention.
+    pub hidden: bool,
     pub attention: Vec<AttentionFlag>,
 }
 
@@ -92,6 +94,8 @@ pub struct ShowRow {
     /// The rename templates would give the show or one of its episodes another name.
     pub name_differs: bool,
     pub added: Timestamp,
+    /// Kept out of the way by the user: it needs no attention.
+    pub hidden: bool,
     pub attention: Vec<AttentionFlag>,
 }
 
@@ -106,7 +110,19 @@ pub struct EpisodeRow {
     pub thumb: Option<ImageRef>,
     pub resolution: Option<Resolution>,
     pub hdr: Vec<HdrFormat>,
-    pub has_video: bool,
+    /// The first video, unless it is gone. Episodes that share it are in one file.
+    pub video: Option<MediaFileId>,
     pub watched: bool,
+    /// The user does not want to have it, so it is not missing.
+    pub not_collecting: bool,
+    /// The rename template would give its files other names.
+    pub name_differs: bool,
     pub attention: Vec<AttentionFlag>,
+}
+
+impl EpisodeRow {
+    #[must_use]
+    pub fn has_video(&self) -> bool {
+        self.video.is_some()
+    }
 }

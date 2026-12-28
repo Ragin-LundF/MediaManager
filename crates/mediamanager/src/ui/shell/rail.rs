@@ -13,7 +13,7 @@ use mm_domain::library::Library;
 
 use crate::app::actions::{AddLibrary, Go, library_shortcut};
 use crate::app::i18n::{number, t, tr};
-use crate::app::library_data::{LibraryData, Trouble};
+use crate::app::library_data::{LibraryData, Shelf, Trouble};
 use crate::app::route::Route;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::{Theme, theme};
@@ -98,7 +98,7 @@ fn library_spine(
         (false, false) => 46.,
     };
     let width = transition(ElementId::from((id.clone(), "width")), px(width), Theme::pull(), window, cx);
-    let count = LibraryData::global(cx).shelf(library.id).map(|shelf| shelf.titles.len());
+    let count = LibraryData::global(cx).shelf(library.id).map(Shelf::count);
     let ink = theme.on_library();
     let below = if with_count { 30. } else { 9. };
     let name = Turned {

@@ -58,7 +58,10 @@ fn show(opened: Opened, cx: &mut App) {
     let window = open_main_window(first_route(cx), DEFAULT_SIZE, cx);
     cx.spawn(async move |cx| {
         window.await.expect("open the main window");
-        cx.update(|cx| cx.activate(true));
+        cx.update(|cx| {
+            cx.activate(true);
+            app::commands::scan_at_start(cx);
+        });
     })
     .detach();
 }

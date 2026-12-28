@@ -60,12 +60,17 @@ impl App {
     }
 
     /// The episodes of a show by number; those without a number come last.
+    ///
+    /// `name_differs` is as in [`Self::movies`].
     pub fn episodes(&self, show: ShowId) -> Reply<Vec<EpisodeRow>> {
         self.run(move |core| {
             let mut rows = core.store.episode_rows(show)?;
-            let library = core.store.show(show)?.map(|show| show.library_id);
-            if library.is_some_and(|library| libraries_without_nfo(core).is_ok_and(|ids| ids.contains(&library))) {
-                for row in &mut rows {
+            let Some(library) = core.store.show(show)?.map(|show| show.library_id) else { return Ok(rows) };
+            let wrong_names = core.wrong_names.items();
+            let is_without_nfo = libraries_without_nfo(core)?.contains(&library);
+            for row in &mut rows {
+                row.name_differs = wrong_names.contains(&(library, ItemRef::Episode(row.id)));
+                if is_without_nfo {
                     forget_missing_nfo(&mut row.attention);
                 }
             }
@@ -82,6 +87,11 @@ impl App {
             let Some(show) = core.store.show(id)? else { return Ok(None) };
             Ok(Some(ShowDetail { show, seasons: core.store.seasons(id)? }))
         })
+    }
+
+    /// The show a season or episode belongs to.
+    pub fn show_of(&self, item: ItemRef) -> Reply<Option<ShowId>> {
+        self.run(move |core| Ok(core.store.show_of(item)?))
     }
 
     pub fn episode(&self, id: EpisodeId) -> Reply<Option<Episode>> {

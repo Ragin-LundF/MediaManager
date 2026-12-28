@@ -89,8 +89,6 @@ pub fn width_of(episodes: usize) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use mm_domain::ids::{EpisodeId, ShowId};
     use mm_domain::rows::EpisodeRow;
     use mm_domain::tv::EpisodeNumber;
@@ -110,11 +108,13 @@ mod tests {
             thumb: None,
             resolution: None,
             hdr: Vec::new(),
-            has_video: true,
+            video: None,
             watched: false,
             attention: Vec::new(),
+            not_collecting: false,
+            name_differs: false,
         });
-        Seasons::new(rows.collect(), &HashSet::new(), date!(2026 - 12 - 28))
+        Seasons::new(rows.collect(), date!(2026 - 12 - 28))
     }
 
     #[test]

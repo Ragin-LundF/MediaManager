@@ -23,7 +23,9 @@ const LONG_NUMBER: u32 = 1000;
 
 pub struct Look {
     pub state: State,
-    pub color: Hsla,
+    /// Background, band and text of a file: the colours of the show's spine in the library.
+    pub paint: (Hsla, Hsla, Hsla),
+    pub band: f32,
     /// The panel tells about it.
     pub is_chosen: bool,
     pub is_selected: bool,
@@ -68,7 +70,7 @@ pub fn block(
         .size_full()
         .items_center()
         .justify_between()
-        .pt(px(6.))
+        .pt(px(if look.state == State::Present { look.band + 4. } else { 8. }))
         .pb(px(6.))
         .rounded_t(px(2.))
         .font_weight(FontWeight::BOLD)
@@ -99,12 +101,15 @@ fn dress(body: Div, look: &Look, theme: &Theme) -> Div {
     let colors = &theme.colors;
     let body = match look.state {
         State::Present => body
-            .bg(look.color)
-            .text_color(theme.on_library())
+            .overflow_hidden()
+            .bg(look.paint.0)
+            .text_color(look.paint.2)
+            .child(div().absolute().left_0().right_0().top_0().h(px(look.band)).bg(look.paint.1))
+            .child(div().absolute().left_0().top_0().bottom_0().w(px(1.)).bg(theme.edge_light()))
             .child(div().absolute().right_0().top_0().bottom_0().w(px(1.)).bg(theme.edge_dark())),
         State::Missing => body.border_2().border_dashed().border_color(colors.gap).text_color(colors.gap),
         State::Gone => body.border_2().border_dashed().border_color(colors.error).text_color(colors.error),
-        State::Later => body
+        State::Later | State::Unwanted => body
             .border_1()
             .border_color(colors.line_strong)
             .text_color(colors.text_muted)
@@ -125,6 +130,7 @@ fn mark(episodes: &[EpisodeRow], look: &Look) -> Option<&'static str> {
         State::Missing => Some("gap"),
         State::Gone => Some("circle-alert"),
         State::Later => Some("clock"),
+        State::Unwanted => Some("ban"),
         State::Present if episodes.iter().any(|row| row.attention.contains(&AttentionFlag::MissingNfo)) => {
             Some("file-text")
         }
@@ -140,6 +146,7 @@ fn label(episodes: &[EpisodeRow], look: &Look) -> SharedString {
         State::Missing => Some("tv.is_missing"),
         State::Gone => Some("tv.is_gone"),
         State::Later => Some("tv.is_later"),
+        State::Unwanted => Some("tv.is_unwanted"),
         State::Present => look.shows_watched.then_some("facet.is_watched"),
     };
     parts.extend(state.map(|key| t(key).to_owned()));

@@ -8,8 +8,8 @@ use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{
-    App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
-    div, px,
+    App, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
 };
 
 use crate::app::i18n::t;
@@ -19,7 +19,7 @@ use crate::ui::widgets::controls::PushButton;
 /// One at a time: a newer one replaces the last.
 struct Toast;
 
-type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     show(text.into(), None, window, cx);
@@ -27,11 +27,19 @@ pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
 
 /// For news that belong to no click: shows them in the main window.
 pub fn toast_anywhere(text: impl Into<SharedString>, cx: &mut App) {
-    let text = text.into();
+    show_anywhere(text.into(), None, cx);
+}
+
+/// [`toast_with_undo`] for work that outlived its page.
+pub fn undo_anywhere(text: impl Into<SharedString>, on_undo: impl Fn(&mut Window, &mut App) + 'static, cx: &mut App) {
+    show_anywhere(text.into(), Some(Rc::new(on_undo)), cx);
+}
+
+fn show_anywhere(text: SharedString, on_undo: Option<OnClick>, cx: &mut App) {
     // Deferred: a window may be in use right now.
     cx.defer(move |cx| {
         if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, cx| toast(text, window, cx));
+            let _ = window.update(cx, |_, window, cx| show(text, on_undo, window, cx));
         }
     });
 }
@@ -60,6 +68,7 @@ fn show(text: SharedString, on_undo: Option<OnClick>, window: &mut Window, cx: &
         .content(move |_, _, cx| {
             let undo = on_undo.clone().map(|on_undo| {
                 Button::new("undo-toast")
+                    .debug_selector(|| "undo-toast".into())
                     .p(px(6.))
                     .font_weight(FontWeight::BOLD)
                     .underline()
@@ -117,22 +126,49 @@ pub fn ask_to_save(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (on_save, on_discard) = (Rc::new(on_save), Rc::new(on_discard));
+    let (on_save, on_discard): (OnClick, OnClick) = (Rc::new(on_save), Rc::new(on_discard));
     window.open_alert_dialog(cx, move |dialog, _, _| {
-        let choice = |id: &'static str, text: &'static str, action: OnClick| {
-            PushButton::new(id, text).on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                action(window, cx);
-            })
-        };
-        let buttons = div()
-            .flex()
-            .w_full()
-            .justify_end()
-            .gap(px(8.))
-            .child(choice("discard", t("form.discard"), on_discard.clone()).quiet())
-            .child(choice("keep", t("form.keep_editing"), Rc::new(|_, _| {})))
-            .child(choice("save", t("common.save"), on_save.clone()).primary());
+        let buttons = choices()
+            .child(choice("discard", t("form.discard"), &on_discard).quiet())
+            .child(choice("keep", t("form.keep_editing"), &nothing()))
+            .child(choice("save", t("common.save"), &on_save).primary());
         dialog.title(t("form.leave")).description(t("form.leave_text")).footer(buttons)
     });
+}
+
+/// Asks before a title is forgotten that the next scan brings back, and offers what lasts.
+pub fn ask_to_remove(
+    title: impl Into<SharedString>,
+    on_remove: impl Fn(&mut Window, &mut App) + 'static,
+    on_hide: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = title.into();
+    let (on_remove, on_hide): (OnClick, OnClick) = (Rc::new(on_remove), Rc::new(on_hide));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let buttons = choices()
+            .child(choice("cancel", t("common.cancel"), &nothing()).quiet())
+            .child(choice("remove", t("movie.remove_do"), &on_remove))
+            .child(choice("hide", t("bulk.hide"), &on_hide).primary());
+        dialog.title(title.clone()).description(t("movie.remove_text")).footer(buttons)
+    });
+}
+
+fn nothing() -> OnClick {
+    Rc::new(|_, _| {})
+}
+
+/// The buttons of a question with more than one answer.
+pub fn choices() -> Div {
+    div().flex().w_full().justify_end().gap(px(8.))
+}
+
+/// Closes the question and acts.
+pub fn choice(id: &'static str, text: &'static str, action: &OnClick) -> PushButton {
+    let action = Rc::clone(action);
+    PushButton::new(id, text).on_click(move |_, window, cx| {
+        window.close_dialog(cx);
+        action(window, cx);
+    })
 }

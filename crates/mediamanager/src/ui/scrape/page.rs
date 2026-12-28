@@ -21,7 +21,7 @@ use crate::app::actions::{Back, CloseWindow, MoveLeft, MoveRight, Play, Primary,
 use crate::app::backend::online::{self, Source};
 use crate::app::backend::{Backend, FileFacts};
 use crate::app::commands::{self, Command};
-use crate::app::i18n::{t, tr};
+use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::title::{Gap, Title};
 use crate::ui::settings;
@@ -180,9 +180,6 @@ impl MatchPage {
             toast(reason, window, cx);
             return;
         }
-        if self.is_single() {
-            toast(tr("match.taken", &[("name", &result.title)]), window, cx);
-        }
         let picture = result.poster_url.as_ref().map(|url| online::picture(Source::Url(url.clone())));
         if let Some(index) = self.queue.decide(Fate::Taken(Box::new(result))) {
             self.take_off(index, place, picture, cx);
@@ -206,9 +203,8 @@ impl MatchPage {
     pub(super) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((index, fate)) = self.queue.undo() else { return };
         self.flight = None;
-        let was_held = self.saving.release(index);
-        if !was_held && matches!(fate, Fate::Taken(_)) {
-            toast(t("match.saved_already"), window, cx);
+        if !self.saving.release(index) && fate != Fate::Skipped {
+            self.save(index, cx);
         }
         self.next(window, cx);
     }

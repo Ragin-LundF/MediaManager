@@ -30,6 +30,14 @@ pub fn changed(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
             b += 1;
         }
     }
+    // Dots that became spaces would litter the row with slivers of colour beside the words that count.
+    let is_word = |text: &str| !text.chars().all(|character| matches!(character, '.' | '_' | ' '));
+    if removed.iter().any(|range| is_word(&old[range.clone()]))
+        || added.iter().any(|range| is_word(&new[range.clone()]))
+    {
+        removed.retain(|range| is_word(&old[range.clone()]));
+        added.retain(|range| is_word(&new[range.clone()]));
+    }
     (removed, added)
 }
 
@@ -66,12 +74,15 @@ mod tests {
 
     #[test]
     fn marks_whole_words_and_keeps_what_stays() {
-        let (old, new) = ("heat.1995.GRP.mkv", "Heat (1995).mkv");
-        let (removed, added) = changed(old, new);
-        let cut: Vec<_> = removed.into_iter().map(|range| &old[range]).collect();
-        let fresh: Vec<_> = added.into_iter().map(|range| &new[range]).collect();
-        assert_eq!(cut, ["heat.", ".GRP"]);
-        assert_eq!(fresh, ["Heat (", ")"]);
+        let parts = |old: &'static str, new: &'static str| {
+            let (removed, added) = changed(old, new);
+            let cut: Vec<_> = removed.into_iter().map(|range| &old[range]).collect();
+            let fresh: Vec<_> = added.into_iter().map(|range| &new[range]).collect();
+            (cut, fresh)
+        };
+        assert_eq!(parts("heat.1995.GRP.mkv", "Heat (1995).mkv"), (vec!["heat.", ".GRP"], vec!["Heat (", ")"]));
+        assert_eq!(parts("a.man.of.mkv", "A man of.mkv"), (vec!["a."], vec!["A "]), "no slivers");
+        assert_eq!(parts("the.man", "the man"), (vec!["."], vec![" "]), "nothing else differs");
         assert_eq!(changed("Über.mkv", "Über.mkv"), (Vec::new(), Vec::new()));
     }
 }

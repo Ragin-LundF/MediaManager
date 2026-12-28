@@ -54,7 +54,7 @@ fn groups(show: &Show, (genres, tags): (Vec<String>, Vec<String>)) -> Vec<Group>
     let order = ORDERS.iter().position(|(order, _)| *order == show.order);
     let orders = ORDERS.iter().map(|(_, name)| t(name).into()).collect();
     let title = vec![
-        line("title", "field.title", Some(Lock::Title), Some(&data.title)),
+        line("title", "field.title", Some(Lock::Title), Some(&data.title)).required("form.no_title"),
         line("original_title", "field.original_title", Some(Lock::OriginalTitle), data.original_title.as_deref()),
         line("sort_title", "field.sort_title", Some(Lock::SortTitle), data.sort_title.as_deref()),
         Field::new("order", "tv.order", Kind::Choice(orders), None, Some(Value::Choice(order))).hint("tv.order_hint"),

@@ -81,13 +81,6 @@ fn the_preview_renames_what_it_shows_and_undo_takes_it_back(cx: &mut TestAppCont
     cx.dispatch_action(ShowRename);
     appears(cx, "PushButton apply-rename");
     assert!(cx.debug_bounds("reason 0").is_some(), "the conflict comes first, with its reason");
-    // The conflict waits for the user: neither the button nor the keys do anything.
-    click(cx, "PushButton apply-rename");
-    cx.simulate_keystrokes("cmd-enter enter");
-    cx.run_until_parked();
-    assert_eq!(files(&films), before);
-
-    click(cx, "PushButton leave-conflicts");
     // Take out the last title, "up".
     click(cx, "take 2");
     cx.simulate_keystrokes("enter");

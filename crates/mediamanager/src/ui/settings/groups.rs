@@ -101,6 +101,7 @@ impl Group {
             ],
             Self::Shortcuts => SHORTCUTS.map(|(key, _)| (key, "settings.words_shortcut")).into(),
             Self::System => vec![
+                plain("settings.scan_at_start"),
                 plain("settings.skipped_folders"),
                 plain("settings.bad_words"),
                 ("settings.ffprobe", "settings.words_ffprobe"),

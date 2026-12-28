@@ -53,15 +53,23 @@ impl Default for AppearanceSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScanSettings {
+    /// Looks for changes in all libraries when the app starts.
+    pub at_start: bool,
     /// Folder names that are never scanned, besides the built-in ones.
     pub skipped_folders: Vec<String>,
     /// Words that are never part of a title.
     pub bad_words: Vec<String>,
     /// `None` looks for `ffprobe` on the search path.
     pub ffprobe_path: Option<PathBuf>,
+}
+
+impl Default for ScanSettings {
+    fn default() -> Self {
+        Self { at_start: true, skipped_folders: Vec::new(), bad_words: Vec::new(), ffprobe_path: None }
+    }
 }
 
 /// Provider lists are in order of preference. The metadata language belongs to each library.

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use mm_domain::ids::{RenameOperationId, RenameRunId, RootId, Timestamp};
+use mm_domain::ids::{LibraryId, RenameOperationId, RenameRunId, RootId, Timestamp};
 use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRun, RenameRunState};
 use rusqlite::{Transaction, params};
 
@@ -75,8 +75,12 @@ impl Store {
     pub fn rename_runs(&self) -> Result<Vec<RenameRun>> {
         self.read(|tx| {
             let mut statement = tx.prepare_cached(
-                "SELECT r.id, r.started, r.state, COUNT(DISTINCT o.item) AS item_count
+                "SELECT r.id, r.started, r.state, MIN(l.library_id) AS library, COUNT(DISTINCT o.item) AS item_count,
+                        COUNT(DISTINCT COALESCE(json_object('kind', 'show', 'id', e.show_id), o.item)) AS title_count,
+                        SUM(o.operation ->> '$.kind' = 'move') AS move_count
                  FROM rename_runs r JOIN rename_operations o ON o.run_id = r.id
+                 JOIN library_roots l ON l.id = o.root_id
+                 LEFT JOIN episodes e ON o.item ->> '$.kind' = 'episode' AND e.id = o.item ->> '$.id'
                  GROUP BY r.id ORDER BY r.id DESC",
             )?;
             let runs = statement.query_map([], |row| {
@@ -84,7 +88,10 @@ impl Store {
                     id: RenameRunId(row.get("id")?),
                     started: Timestamp(row.get("started")?),
                     state: json(row, "state")?,
+                    library_id: LibraryId(row.get("library")?),
                     item_count: row.get("item_count")?,
+                    title_count: row.get("title_count")?,
+                    move_count: row.get("move_count")?,
                 })
             })?;
             Ok(runs.collect::<rusqlite::Result<_>>()?)

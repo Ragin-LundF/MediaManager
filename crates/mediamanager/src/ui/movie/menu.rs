@@ -5,6 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{Action as _, App, Context, IntoElement, Styled as _, Window, px};
 use mm_app::BulkChange;
+use mm_domain::ids::ItemRef;
 
 use super::page::{MoviePage, Shown, go};
 use crate::app::actions::Back;
@@ -12,9 +13,9 @@ use crate::app::commands::{self, Command};
 use crate::app::i18n::{t, tr};
 use crate::app::route::Route;
 use crate::ui::theme::theme;
-use crate::ui::widgets::confirm;
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::media::open_file;
+use crate::ui::widgets::{ask_to_remove, confirm};
 
 type OnClick = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -22,7 +23,7 @@ impl MoviePage {
     pub(super) fn more(&self, shown: &Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (library, item) = (shown.library, self.item());
         let name = shown.title.name().to_owned();
-        let watched = shown.title.is_watched();
+        let (watched, hidden) = (shown.title.is_watched(), shown.title.is_hidden());
         let video = self.videos().first().map(|file| (*file).clone());
         let locked = self.movie().is_some_and(|movie| movie.locked.all);
         let theme = theme(cx);
@@ -55,6 +56,8 @@ impl MoviePage {
                     if watched { ("bulk.not_watched", "eye-off") } else { ("bulk.watched", "eye") };
                 let (lock_text, lock_icon) =
                     if locked { ("movie.unlock", "lock-open") } else { ("movie.lock", "lock") };
+                let (hide_text, hide_icon) =
+                    if hidden { ("bulk.show", "archive-restore") } else { ("bulk.hide", "archive") };
                 let change = |change| Command::Change(library, vec![item], change);
                 let rename = Route::Rename(library, Some([item].into()));
                 let menu = match video.clone() {
@@ -79,25 +82,34 @@ impl MoviePage {
                         Box::new(move |window, cx| go(rename.clone(), window, cx)),
                     ))
                     .separator()
-                    .item(entry("movie.remove", "x", remove_obstacle, ask("remove", &name, remove)))
-                    .item(entry("movie.trash", "trash", trash_obstacle, ask("trash", &name, trash)))
+                    .item(run(hide_text, hide_icon, Command::Hide(vec![item], !hidden)))
+                    .item(entry("movie.remove", "x", remove_obstacle, ask_remove(&name, item)))
+                    .item(entry("movie.trash", "trash", trash_obstacle, ask_trash(&name, trash)))
             })
     }
 }
 
-/// Asks, runs the command and leaves the page of a title that is gone.
-fn ask(what: &str, name: &str, command: Command) -> OnClick {
-    let (title, text, button) = match what {
-        "remove" => ("movie.remove_ask", "movie.remove_text", "movie.remove"),
-        _ => ("movie.trash_ask", "movie.trash_text", "movie.trash"),
-    };
-    let title = tr(title, &[("name", &name)]);
+/// Offers to hide the title as well, because the next scan finds it again.
+fn ask_remove(name: &str, item: ItemRef) -> OnClick {
+    let title = tr("movie.remove_ask", &[("name", &name)]);
     Box::new(move |window, cx| {
-        let command = command.clone();
-        let leave = move |window: &mut Window, cx: &mut App| {
-            commands::run(command.clone(), window, cx);
-            window.dispatch_action(Back.boxed_clone(), cx);
-        };
-        confirm(title.clone(), t(text), t(button), true, leave, window, cx);
+        let hide = move |window: &mut Window, cx: &mut App| commands::run(Command::Hide(vec![item], true), window, cx);
+        ask_to_remove(title.clone(), leave_after(Command::Remove(vec![item])), hide, window, cx);
     })
+}
+
+fn ask_trash(name: &str, command: Command) -> OnClick {
+    let title = tr("movie.trash_ask", &[("name", &name)]);
+    Box::new(move |window, cx| {
+        let (text, button) = (t("movie.trash_text"), t("movie.trash"));
+        confirm(title.clone(), text, button, true, leave_after(command.clone()), window, cx);
+    })
+}
+
+/// Runs the command and leaves the page of a title that is gone.
+fn leave_after(command: Command) -> impl Fn(&mut Window, &mut App) {
+    move |window, cx| {
+        commands::run(command.clone(), window, cx);
+        window.dispatch_action(Back.boxed_clone(), cx);
+    }
 }

@@ -96,7 +96,7 @@ pub fn follow(events: Receiver<AppEvent>, cx: &App) {
     .detach();
 }
 
-fn show_jobs(cx: &mut App) {
+pub fn show_jobs(cx: &mut App) {
     let Some(app) = Backend::app(cx) else { return };
     // Unfinished ones in the order they run, then the others, latest first.
     let (mut jobs, mut ended): (Vec<_>, Vec<_>) = app.jobs().into_iter().partition(|job| !has_ended(job));
@@ -126,7 +126,7 @@ fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
     }
 }
 
-fn has_ended(job: &JobStatus) -> bool {
+pub fn has_ended(job: &JobStatus) -> bool {
     !matches!(job.progress.state, JobState::Queued | JobState::Running)
 }
 

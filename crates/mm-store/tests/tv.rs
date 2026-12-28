@@ -113,6 +113,29 @@ fn a_show_row_counts_what_is_there_and_what_is_missing() {
 }
 
 #[test]
+fn what_the_user_does_not_want_needs_no_attention_and_stays_so_when_it_is_saved_again() {
+    let (fixture, library, show_id) = with_show();
+    let store = &fixture.store;
+    let mut hole = episode(show_id, 1, 1, vec![]);
+    hole.metadata.first_aired = Some(date!(2010 - 01 - 01));
+    let hole = store.save_episodes(&[hole]).unwrap()[0];
+    let row = || store.show_rows(Some(library.id)).unwrap().remove(0);
+    assert_eq!(row().missing_count, 1);
+
+    store.set_episodes_not_collecting(&[hole], true).unwrap();
+    store.save_episodes(&store.episodes(show_id).unwrap()).unwrap();
+    assert_eq!(row().missing_count, 0);
+    assert!(!row().attention.contains(&Flag::MissingEpisodes));
+    assert!(store.episode_rows(show_id).unwrap()[0].not_collecting);
+
+    store.set_hidden(&[ItemRef::Show(show_id)], true).unwrap();
+    store.save_shows(&[store.show(show_id).unwrap().unwrap()]).unwrap();
+    assert_eq!((row().hidden, row().attention.len()), (true, 0));
+    store.set_hidden(&[ItemRef::Show(show_id)], false).unwrap();
+    assert!(!row().hidden && !row().attention.is_empty());
+}
+
+#[test]
 fn episode_rows_use_the_order_of_the_show() {
     let (fixture, library, show_id) = with_show();
     let store = &fixture.store;
@@ -135,7 +158,9 @@ fn episode_rows_use_the_order_of_the_show() {
 
     let rows = store.episode_rows(show_id).unwrap();
     assert_eq!((rows[0].resolution, rows[0].first_aired), (Some(Resolution::P720), Some(date!(2010 - 01 - 08))));
-    assert!(rows[0].has_video && rows[0].thumb.is_some());
+    assert!(rows[0].has_video() && rows[0].thumb.is_some());
     assert_eq!(rows[0].attention, [Flag::MissingNfo]);
-    assert_eq!((rows[1].has_video, rows[1].attention.len()), (false, 0));
+    assert_eq!((rows[1].has_video(), rows[1].attention.len()), (false, 0));
+    let videos = store.known_files(library.id).unwrap().into_iter().find(|file| file.path.ends_with("1x02.mkv"));
+    assert_eq!((rows[0].video, rows[1].video), (videos.map(|file| file.id), None));
 }

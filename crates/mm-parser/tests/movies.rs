@@ -143,7 +143,12 @@ fn folder_and_file_complete_each_other() {
 
     let braveheart = parse_movie(Some("Braveheart DVD1"), "x.avi", &[]);
     assert_eq!((braveheart.title.as_str(), braveheart.part), ("Braveheart", Some(1)));
-    assert_eq!(parse_movie(Some("Heat (1995)"), "VIDEO_TS", &[]).title, "Heat");
+    for (disc, source) in
+        [("VIDEO_TS", MediaSource::Dvd), ("BDMV", MediaSource::Bluray), ("HVDVD_TS", MediaSource::HdDvd)]
+    {
+        let heat = parse_movie(Some("Heat (1995)"), disc, &[]);
+        assert_eq!((heat.title.as_str(), heat.source), ("Heat", Some(source)));
+    }
 }
 
 #[test]

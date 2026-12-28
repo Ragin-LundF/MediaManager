@@ -43,7 +43,7 @@ pub fn facts(id: &'static str, name_width: f32, facts: Vec<Fact>, cx: &App) -> i
         let parts = fact.text.into_iter().enumerate().map(|(index, (text, on_click))| match on_click {
             None => div().min_w_0().max_w_full().child(text).into_any_element(),
             Some(on_click) => {
-                link(ElementId::from((SharedString::from(format!("{id}-{row}")), index)), text, on_click, cx)
+                link(ElementId::from((SharedString::from(format!("{id}-{row}")), index)), &text, on_click, cx)
             }
         });
         div()
@@ -55,10 +55,11 @@ pub fn facts(id: &'static str, name_width: f32, facts: Vec<Fact>, cx: &App) -> i
     }))
 }
 
-fn link(id: ElementId, text: SharedString, on_click: OnClick, cx: &App) -> AnyElement {
+fn link(id: ElementId, text: &SharedString, on_click: OnClick, cx: &App) -> AnyElement {
     let theme = theme(cx);
     Button::new(id)
         .accessibility_label(text.clone())
+        .min_w_0()
         .text_size(theme.text.body)
         .text_color(theme.colors.accent_ink)
         .underline()
@@ -66,7 +67,8 @@ fn link(id: ElementId, text: SharedString, on_click: OnClick, cx: &App) -> AnyEl
         .rounded(px(2.))
         .map(|button| button.hover(|style| style.text_color(theme.colors.text)))
         .focus_visible(|style| style.bg(theme.colors.selected))
-        .child(div().min_w_0().text_left().child(text))
+        // A path has no spaces; it may break after a slash.
+        .child(div().min_w_0().text_left().child(text.replace('/', "/\u{200b}")))
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
 }

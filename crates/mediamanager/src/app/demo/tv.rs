@@ -140,6 +140,15 @@ fn with_row<T>(show: ShowId, cx: &App, make: impl FnOnce(LibraryId, &Title, &Sho
     }
 }
 
+pub fn show_of(item: ItemRef) -> Option<ShowId> {
+    match item {
+        ItemRef::Show(id) => Some(id),
+        ItemRef::Season(id) => Some(ShowId(id.0 / SEASONS)),
+        ItemRef::Episode(id) => Some(ShowId(id.0 / EPISODES)),
+        ItemRef::Movie(_) | ItemRef::MovieSet(_) => None,
+    }
+}
+
 pub fn episodes(show: ShowId, cx: &App) -> Vec<EpisodeRow> {
     let rows = with_row(show, cx, |_, title, row| {
         plans(row).iter().map(|plan| episode_row(plan, title, row)).collect::<Vec<_>>()
@@ -164,9 +173,12 @@ fn episode_row(plan: &Plan, title: &Title, show: &ShowRow) -> EpisodeRow {
             .then_some(ImageRef { file_id: MediaFileId(image), modified: Timestamp(0) }),
         resolution: plan.has_video.then_some(Resolution::P1080),
         hdr: Vec::new(),
-        has_video: plan.has_video,
+        video: plan.has_video.then_some(MediaFileId(2 * STILLS + id - i64::from(plan.is_joined))),
         watched: plan.has_video && (show.watched_count > 0 || plan.season == 1 && plan.index % 2 == 0),
         attention: (plan.has_video && !has_nfo).then_some(AttentionFlag::MissingNfo).into_iter().collect(),
+        // One of the holes is there on purpose.
+        not_collecting: !plan.has_video && plan.season == 0,
+        name_differs: plan.has_video && title.has(Gap::Name) && plan.index % 5 == 1,
     }
 }
 
@@ -320,10 +332,10 @@ fn episode_details(row: &EpisodeRow, plan: &Plan, library: LibraryId, show: &Sho
         metadata,
         locked: LockedFields::default(),
         user: UserState { watched: row.watched, play_count: u32::from(row.watched), ..Default::default() },
-        source: row.has_video.then_some(MediaSource::WebDl),
+        source: row.has_video().then_some(MediaSource::WebDl),
         added: show.added,
         original_filename: None,
-        files: if row.has_video { episode_files(row, plan, library, show) } else { Vec::new() },
+        files: if row.has_video() { episode_files(row, plan, library, show) } else { Vec::new() },
     }
 }
 

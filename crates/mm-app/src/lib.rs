@@ -16,6 +16,7 @@ mod images;
 mod items;
 mod jobs;
 mod libraries;
+mod marks;
 mod nfo;
 mod probe;
 mod query;
@@ -35,6 +36,8 @@ pub use error::{Error, Result};
 pub use events::AppEvent;
 pub use jobs::JobStatus;
 pub use mm_files::{DownloadedImage, FileError, ImageError, ImageKind, ThumbnailWidth};
+/// Names of artwork and NFO files, for the settings page.
+pub use mm_naming::names;
 /// Rename templates: the known tokens, checks and an example for the settings page.
 pub use mm_naming::template;
 pub use mm_providers::{

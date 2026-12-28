@@ -33,13 +33,15 @@ pub fn apply(
         locks.fields.remove(&LockableField::ExternalIds);
     }
     let replaces = picked.show
+        && !options.only_empty
         && !locks.contains(LockableField::ExternalIds)
         && is_other_title(&series.show.metadata.ids, &scraped.metadata.ids);
     if replaces {
         forget_old_show(&mut series, options);
     }
     if picked.show {
-        series.show.metadata.merge(std::mem::take(&mut scraped.metadata), &locks);
+        let found = std::mem::take(&mut scraped.metadata);
+        options.merge(&mut series.show.metadata, |metadata| metadata.merge(found, &locks));
     }
     let all = series.resolve(picked);
     let used = merge_episodes(&mut series, &all, &scraped, options);
@@ -119,7 +121,8 @@ fn merge_episodes(
             continue;
         }
         let found = &scraped.episodes[position];
-        episode.metadata.merge(found.metadata.clone(), &options.locks(&episode.locked));
+        let locks = options.locks(&episode.locked);
+        options.merge(&mut episode.metadata, |metadata| metadata.merge(found.metadata.clone(), &locks));
         let (numbers, known) = (&mut episode.numbers, &found.numbers);
         numbers.aired = numbers.aired.or(known.aired);
         numbers.dvd = numbers.dvd.or(known.dvd);
@@ -177,7 +180,8 @@ fn merge_seasons(series: &mut Series, picked: &Picked, scraped: &ScrapedShow, op
     for season in &mut series.seasons {
         let found = scraped.seasons.iter().find(|found| found.number == season.number);
         if let Some(found) = found.filter(|_| picked.show || picked.seasons.contains(&season.id)) {
-            season.metadata.merge(found.metadata.clone(), &options.locks(&season.locked));
+            let locks = options.locks(&season.locked);
+            options.merge(&mut season.metadata, |metadata| metadata.merge(found.metadata.clone(), &locks));
         }
     }
 }

@@ -13,6 +13,7 @@ use mm_domain::movies::SetReference;
 use crate::app::{Core, now};
 use crate::items::{Picked, Scope, Target, label_of, problem, targets};
 use crate::jobs::{JobContext, Stop};
+use crate::marks::libraries_of;
 use crate::nfo::{NfoMode, save_movie};
 use crate::series::Series;
 use crate::sets;
@@ -43,15 +44,7 @@ impl App {
     pub fn remove_items(&self, items: Vec<ItemRef>) -> Reply<()> {
         self.run(move |core| {
             let _changes = core.change_items();
-            let mut libraries = Vec::new();
-            for target in targets(&core.store, &items)? {
-                let library = match target {
-                    Target::Movie(id) => core.store.movie(id)?.map(|movie| movie.library_id),
-                    Target::Show(id, _) => core.store.show(id)?.map(|show| show.library_id),
-                    Target::Set(_) => None,
-                };
-                libraries.extend(library.filter(|library| !libraries.contains(library)));
-            }
+            let libraries = libraries_of(core, &items)?;
             core.store.remove_items(&items)?;
             for library in libraries {
                 core.events.send(AppEvent::ItemsChanged(library));

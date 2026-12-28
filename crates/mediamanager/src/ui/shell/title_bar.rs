@@ -131,7 +131,11 @@ fn search_field(wide: bool, cx: &gpui_kit::App) -> impl IntoElement + use<> {
         .hover(move |style| style.text_color(text))
         .focus_visible(|style| style.shadow(focus_ring(&theme)))
         .child(icon("search", px(if wide { 16. } else { 15. })))
-        .child(div().flex_1().min_w_0().truncate().line_height(relative(1.3)).child(t("shell.search")))
+        .child(div().flex_1().min_w_0().truncate().line_height(relative(1.3)).child(t(if wide {
+            "shell.search"
+        } else {
+            "shell.search_short"
+        })))
         .child(KeyHint("⌘K".into()))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))
 }

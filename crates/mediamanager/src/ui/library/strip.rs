@@ -15,7 +15,7 @@ use super::table::gaps_of;
 use crate::app::arrange::Filter;
 use crate::app::field::Field;
 use crate::app::i18n::t;
-use crate::app::library_data::LibraryData;
+use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::title::Gap;
 use crate::ui::shell::WIDE;
@@ -31,7 +31,8 @@ impl LibraryView {
         let count = |gap| data.shelf(self.library).map_or(0, |shelf| shelf.gap_count(gap));
         let counts: Vec<(Gap, usize)> = gaps_of(library.kind).iter().map(|gap| (*gap, count(*gap))).collect();
 
-        let all = gap_label("gap-all", self.titles.len(), t("gap.all"), self.filter.gap.is_none(), !wide, cx)
+        let total = data.shelf(self.library).map_or(0, Shelf::count);
+        let all = gap_label("gap-all", total, t("gap.all"), self.filter.gap.is_none(), !wide, cx)
             .on_click(cx.listener(|view, _, _, cx| view.filter_by(None, cx)));
         let labels: Vec<_> = counts
             .into_iter()

@@ -48,11 +48,14 @@ fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRenam
 }
 
 pub fn runs() -> Vec<RenameRun> {
-    let run = |id, days: i64, state, item_count| RenameRun {
+    let run = |id, days: i64, state, title_count| RenameRun {
         id: RenameRunId(id),
         started: Timestamp(1_798_416_000 - days * 86_400),
         state,
-        item_count,
+        library_id: super::MOVIES,
+        item_count: title_count,
+        title_count,
+        move_count: title_count * 3,
     };
     vec![
         run(4, 0, RenameRunState::Finished, 118),

@@ -89,6 +89,11 @@ impl JobQueue {
         self.cancel_where(|job| job.status.progress.id == id);
     }
 
+    /// Forgets a job that has ended.
+    pub fn dismiss(&self, id: JobId) {
+        self.lock().jobs.retain(|job| is_active(job) || job.status.progress.id != id);
+    }
+
     pub fn cancel_library(&self, library: LibraryId) {
         self.cancel_where(|job| job.status.library == Some(library));
     }

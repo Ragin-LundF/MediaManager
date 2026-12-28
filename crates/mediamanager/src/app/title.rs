@@ -114,6 +114,11 @@ impl Title {
         shared!(self, attention)
     }
 
+    /// The user does not want to see it: no movie, or nothing to collect.
+    pub fn is_hidden(&self) -> bool {
+        *shared!(self, hidden)
+    }
+
     pub fn runtime_minutes(&self) -> Option<u32> {
         match &self.row {
             TitleRow::Movie(row) => row.runtime_minutes,
@@ -175,7 +180,7 @@ impl Title {
     pub fn has(&self, gap: Gap) -> bool {
         let flagged = |flag| self.attention().contains(&flag);
         match gap {
-            Gap::Episodes => self.missing_episodes() > 0,
+            Gap::Episodes => self.missing_episodes() > 0 && !self.is_hidden(),
             Gap::Match => flagged(AttentionFlag::Unidentified) || flagged(AttentionFlag::NeedsReview),
             Gap::Poster => flagged(AttentionFlag::MissingPoster),
             Gap::Nfo => flagged(AttentionFlag::MissingNfo),

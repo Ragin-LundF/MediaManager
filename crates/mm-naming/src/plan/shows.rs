@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, MediaFile};
@@ -126,13 +126,14 @@ fn season_folder_name(input: &ShowToRename, templates: &Templates, season: u32) 
     Some(PathBuf::from(templates.season_folder.render(&values))).filter(|folder| !folder.as_os_str().is_empty())
 }
 
-/// Season folders that can be renamed as a whole, from old to new name relative to the show.
+/// Season folders that can be renamed as a whole, from old to new name relative to the show. Ordered, because the same
+/// files must always give the same plan: the rename compares it with the preview.
 fn season_moves(
     input: &ShowToRename,
     templates: &Templates,
     groups: &[Group],
     tree: &Tree,
-) -> HashMap<PathBuf, PathBuf> {
+) -> BTreeMap<PathBuf, PathBuf> {
     let show = input.show;
     let mut targets: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     let mut own_videos: Vec<String> = Vec::new();

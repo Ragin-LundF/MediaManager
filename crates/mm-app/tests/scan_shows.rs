@@ -116,13 +116,13 @@ fn a_new_video_fills_an_episode_that_was_missing() {
     let before = wait(fixture.app.episodes(show)).unwrap();
     fs::remove_file(fixture.path("Series/Dark/Dark.S01E02.mkv")).unwrap();
     fixture.scan(library);
-    assert_eq!(wait(fixture.app.episodes(show)).unwrap().iter().filter(|row| row.has_video).count(), 1);
+    assert_eq!(wait(fixture.app.episodes(show)).unwrap().iter().filter(|row| row.has_video()).count(), 1);
 
     fixture.write("Series/Dark/Dark S01E02 better.mkv", "another copy of it");
     fixture.scan(library);
     let after = wait(fixture.app.episodes(show)).unwrap();
     assert_eq!(
-        after.iter().map(|row| (row.id, row.has_video)).collect::<Vec<_>>(),
+        after.iter().map(|row| (row.id, row.has_video())).collect::<Vec<_>>(),
         [(before[0].id, true), (before[1].id, true)]
     );
 }

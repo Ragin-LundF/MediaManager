@@ -30,11 +30,11 @@ pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_
 pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set};
 pub use errors::{code_text, error_text};
 use loading::Libraries;
-pub use loading::reload_libraries;
-pub use matching::{FileFacts, apply_match, dismiss_review, file_facts, search, suggestions};
+pub use loading::{has_ended, reload_libraries, show_jobs};
+pub use matching::{FileFacts, apply_match, file_facts, search, set_hidden, suggestions, undo_match};
 use online::Source;
 pub use quitting::quit;
-pub use tv::{episode, episodes, joined_episodes, save_episode, save_season, save_show, show, show_of_season};
+pub use tv::{assign_episode, episode, episodes, save_episode, save_season, save_show, show, show_of, show_of_season};
 
 /// Another folder for the data of the app, for trying things out without touching the real library.
 const FOLDER_VARIABLE: &str = "MEDIAMANAGER_DATA";

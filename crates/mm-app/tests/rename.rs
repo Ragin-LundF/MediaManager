@@ -225,6 +225,25 @@ fn an_interrupted_rename_is_found_and_undone() {
 }
 
 #[test]
+fn an_interrupted_rename_that_is_kept_is_not_asked_about_again() {
+    let (fixture, library) = scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video")]);
+    let plan = wait(fixture.app.preview_rename(library, all_movies(&fixture, library))).unwrap();
+    let run = fixture.store().begin_rename(&plan, mm_domain::ids::Timestamp(1)).unwrap();
+    std::fs::rename(fixture.path("Media/heat.1995"), fixture.path("Media/heat (1995)")).unwrap();
+    let fixture = fixture.reopen();
+    wait(fixture.app.keep_rename(run)).unwrap();
+    assert_eq!(wait(fixture.app.interrupted_renames()).unwrap(), []);
+    let fixture = fixture.reopen();
+    assert_eq!(wait(fixture.app.interrupted_renames()).unwrap(), []);
+    let known = wait(fixture.app.rename_runs()).unwrap().remove(0);
+    assert_eq!((known.state, known.library_id, known.title_count), (RenameRunState::Kept, library, 1));
+
+    // The journal never heard of the folder that moved.
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+    assert_eq!(fixture.files("Media"), ["heat.1995/heat.mkv"]);
+}
+
+#[test]
 fn lists_know_which_names_differ() {
     let (fixture, library) =
         scanned(LibraryKind::Movies, &[("heat.1995/heat.mkv", "video"), ("Up (2009)/Up (2009).mkv", "other")]);

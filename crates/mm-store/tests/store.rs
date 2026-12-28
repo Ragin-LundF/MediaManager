@@ -136,6 +136,8 @@ fn the_journal_holds_what_an_undo_needs() {
 
     let history = store.rename_runs().unwrap();
     assert_eq!((history[0].state, history[0].item_count), (RenameRunState::Open, 1));
+    assert_eq!((history[0].title_count, history[0].move_count), (1, 1));
+    assert_eq!(store.libraries().unwrap()[0].id, history[0].library_id);
     store.set_rename_run_state(run, RenameRunState::Undone).unwrap();
     assert_eq!(store.rename_runs().unwrap()[0].state, RenameRunState::Undone);
 }

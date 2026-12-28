@@ -1,43 +1,37 @@
 //! Everything about one show, loaded when its page asks. In demo mode it is invented.
 
-use std::collections::HashMap;
-
-use gpui_kit::{App, AppContext as _, Global, Task};
+use gpui_kit::{App, AppContext as _, Task};
 use mm_app::{Error, Result, Saved, ShowDetail};
-use mm_domain::files::{FileRole, MediaFile};
-use mm_domain::ids::{EpisodeId, MediaFileId, SeasonId, ShowId};
+use mm_domain::ids::{EpisodeId, ItemRef, SeasonId, ShowId};
+use mm_domain::jobs::ItemError;
 use mm_domain::rows::EpisodeRow;
 use mm_domain::tv::{Episode, Season, Show};
 
 use super::Backend;
 use crate::app::demo;
 
-/// The shows of all seasons that were on screen: `mm-app` cannot tell the show of a season.
-#[derive(Default)]
-struct SeasonOwners(HashMap<SeasonId, ShowId>);
-
-impl Global for SeasonOwners {}
-
 /// `None` when it was removed.
 pub fn show(id: ShowId, cx: &App) -> Task<Result<Option<ShowDetail>>> {
-    let app = Backend::app(cx);
-    cx.spawn(async move |cx| {
-        let detail = match app {
-            Some(app) => app.show(id).await?,
-            None => cx.update(|cx| demo::tv::show(id, cx)),
-        };
-        if let Some(detail) = &detail {
-            let owners = detail.seasons.iter().map(|season| (season.id, id));
-            cx.update(|cx| cx.default_global::<SeasonOwners>().0.extend(owners));
-        }
-        Ok(detail)
-    })
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.show(id).await }),
+        None => Task::ready(Ok(demo::tv::show(id, cx))),
+    }
 }
 
-/// The show of a season that came with [`show`] before. `None` when it was removed.
+/// The show that a season or an episode belongs to. `None` when it was removed.
+pub fn show_of(item: ItemRef, cx: &App) -> Task<Result<Option<ShowId>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.show_of(item).await }),
+        None => Task::ready(Ok(demo::tv::show_of(item))),
+    }
+}
+
 pub fn show_of_season(id: SeasonId, cx: &App) -> Task<Result<Option<ShowDetail>>> {
-    let owner = cx.try_global::<SeasonOwners>().and_then(|owners| owners.0.get(&id).copied());
-    owner.map_or(Task::ready(Ok(None)), |owner| show(owner, cx))
+    let owner = show_of(ItemRef::Season(id), cx);
+    cx.spawn(async move |cx| match owner.await? {
+        Some(owner) => cx.update(|cx| show(owner, cx)).await,
+        None => Ok(None),
+    })
 }
 
 /// By number, specials first; those without a number come last.
@@ -56,37 +50,12 @@ pub fn episode(id: EpisodeId, cx: &App) -> Task<Result<Option<Episode>>> {
     }
 }
 
-/// The episodes that are in the same video as the one before them in `rows`.
-// shortcut: where no image tells, it loads the episodes one by one; drop this when `EpisodeRow` names its video.
-pub fn joined_episodes(rows: &[EpisodeRow], cx: &App) -> Task<Result<Vec<EpisodeId>>> {
-    let (mut joined, mut unclear) = (Vec::new(), Vec::new());
-    for pair in rows.windows(2).filter(|pair| pair.iter().all(|row| row.has_video)) {
-        match (pair[0].thumb, pair[1].thumb) {
-            (Some(first), Some(second)) if first.file_id == second.file_id => joined.push(pair[1].id),
-            (Some(_), Some(_)) => {}
-            _ => unclear.push((pair[0].id, pair[1].id)),
-        }
+/// Gives the file of `from` to the episode that has none.
+pub fn assign_episode(missing: EpisodeId, from: EpisodeId, cx: &App) -> Task<Result<Vec<ItemError>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(app.assign_episode(missing, from)),
+        None => Task::ready(Err(Error::Internal)),
     }
-    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(joined)) };
-    cx.background_spawn(async move {
-        let mut last: Option<(EpisodeId, Option<MediaFileId>)> = None;
-        for (first, second) in unclear {
-            let before = match last {
-                Some((id, video)) if id == first => video,
-                _ => app.episode(first).await?.and_then(|episode| video_of(&episode.files)),
-            };
-            let video = app.episode(second).await?.and_then(|episode| video_of(&episode.files));
-            if video.is_some() && video == before {
-                joined.push(second);
-            }
-            last = Some((second, video));
-        }
-        Ok(joined)
-    })
-}
-
-fn video_of(files: &[MediaFile]) -> Option<MediaFileId> {
-    files.iter().find(|file| file.role == FileRole::Video && !file.missing).map(|file| file.id)
 }
 
 /// Stores what differs between the two, like [`super::save_movie`].
