@@ -1,4 +1,4 @@
-//! Languages: ISO 639-1 in the domain, ISO 639-2 in the stream details.
+//! ISO 639-2 and ISO 639-1 language codes.
 
 /// The terminology code is the one written.
 const TERMINOLOGY: &[(&str, &str)] = &[
@@ -213,6 +213,7 @@ const BIBLIOGRAPHIC: &[(&str, &str)] = &[
 ];
 
 /// "de" and "de-AT" become "deu". Unknown languages stay as they are.
+#[must_use]
 pub fn to_three_letters(language: &str) -> String {
     let primary = language.split(['-', '_']).next().unwrap_or(language);
     let known = TERMINOLOGY.iter().find(|(_, short)| short.eq_ignore_ascii_case(primary));
@@ -220,6 +221,7 @@ pub fn to_three_letters(language: &str) -> String {
 }
 
 /// "deu" and "ger" become "de". Unknown languages stay as they are.
+#[must_use]
 pub fn to_two_letters(language: &str) -> String {
     let known = TERMINOLOGY.iter().chain(BIBLIOGRAPHIC).find(|(long, _)| long.eq_ignore_ascii_case(language));
     known.map_or(language, |(_, short)| short).to_owned()

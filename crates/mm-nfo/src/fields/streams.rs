@@ -1,9 +1,10 @@
 //! `fileinfo/streamdetails`: what the servers show before they analysed the video themselves.
 
+use mm_domain::languages;
 use mm_domain::release::Resolution;
 use mm_domain::streams::{AudioStream, HdrFormat, MediaInfo, SubtitleStream, VideoStream};
 
-use super::{languages, values};
+use super::values;
 use crate::xml::Element;
 
 const VIDEO_CODECS: [(&str, &str); 5] =

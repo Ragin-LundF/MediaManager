@@ -9,6 +9,7 @@ pub mod artwork;
 pub mod files;
 pub mod ids;
 pub mod jobs;
+pub mod languages;
 pub mod library;
 pub mod locks;
 pub mod metadata;
