@@ -30,6 +30,7 @@ pub fn example(kind: TemplateKind, template: &str) -> Result<String, TemplateErr
                 movie: &movie,
                 set: Some(("The Harbour Collection", Some(2))),
                 video: movie.files.first(),
+                edition: movie.edition.as_ref(),
             })
         }
         TemplateKind::ShowFolder | TemplateKind::SeasonFolder | TemplateKind::EpisodeFile => {
@@ -87,7 +88,7 @@ fn show() -> Show {
         id: ShowId::NEW,
         library_id: LibraryId::NEW,
         root_id: RootId::NEW,
-        folder: PathBuf::from("Northern Lights"),
+        folder: PathBuf::from("Drama/Northern Lights"),
         metadata: ShowMetadata {
             title: "The Northern Lights".to_owned(),
             original_title: Some("Nordlicht".to_owned()),
@@ -133,7 +134,7 @@ fn episode() -> Episode {
         source: Some(MediaSource::WebDl),
         added: Timestamp(0),
         original_filename: Some("northern.lights.104.mkv".to_owned()),
-        files: vec![video("Northern Lights/Season 01/northern.lights.104.mkv")],
+        files: vec![video("Drama/Northern Lights/Season 01/northern.lights.104.mkv")],
     }
 }
 

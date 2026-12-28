@@ -78,6 +78,6 @@ pub fn write(nfo: &SeasonNfo, existing: Option<&[u8]>, options: &WriteOptions) -
         }
         ids::write_unique_ids(root, &season.ids);
         root.push_option("premiered", season.first_aired.map(values::date_text).as_deref());
-        common::write_lock(root, nfo.locked, options);
+        common::write_lock(root, nfo.locked, existing, options);
     })
 }

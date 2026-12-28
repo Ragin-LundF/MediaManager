@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, MediaFile};
@@ -6,12 +6,13 @@ use mm_domain::ids::ItemRef;
 use mm_domain::library::LibraryKind;
 use mm_domain::rename::ConflictReason;
 use mm_domain::tv::{Episode, Show};
-use mm_parser::{classify, season_folder};
+use mm_parser::season_folder;
 
 use super::ShowToRename;
-use super::sidecars::{attached, follow, renamed, version_names, video_target};
-use super::tree::Tree;
+use super::sidecars::{Renamed, attached, follow, renamed, version_label, version_names, video_target};
+use super::tree::{Tree, is_video};
 use super::unit::Unit;
+use crate::discs::{home_of, home_of_loose, piece_of};
 use crate::names::{subtitle_name, versions};
 use crate::paths::{file_name, is_same_spelling, path_key, split_extension};
 use crate::template::{EpisodeValues, SeasonValues, Templates};
@@ -86,7 +87,8 @@ fn groups<'a>(input: &ShowToRename<'a>, templates: &Templates) -> Vec<Group<'a>>
             continue;
         };
         let index = videos.iter().find_map(|video| by_video.get(video.path.as_path())).copied().unwrap_or_else(|| {
-            let folder = first.path.parent().and_then(|parent| parent.strip_prefix(&input.show.folder).ok());
+            let video = home_of_episode(input.show, &first.path).unwrap_or(&first.path);
+            let folder = video.parent().and_then(|parent| parent.strip_prefix(&input.show.folder).ok());
             let folder = folder.unwrap_or(Path::new("")).to_owned();
             groups.push(Group { episodes: Vec::new(), files: Vec::new(), season: None, folder });
             groups.len() - 1
@@ -136,7 +138,7 @@ fn season_moves(
     let mut own_videos: Vec<String> = Vec::new();
     for group in groups {
         for video in group.files.iter().filter(|file| file.role == FileRole::Video) {
-            own_videos.push(path_key(&video.path));
+            own_videos.push(path_key(piece_of(&video.path).unwrap_or(&video.path)));
             if let Some(folder) = season_folder_of(show, &video.path) {
                 targets.entry(folder).or_default().push(group.folder.clone());
             }
@@ -167,8 +169,10 @@ fn season_moves(
         let is_apart = !Path::new(&target).starts_with(&key) || key == target;
         let has_foreign_video = || {
             tree.files_at(show.root_id, &key).any(|file| {
-                own_videos.binary_search_by(|own| own.as_str().cmp(file)).is_err()
-                    && classify(file[key.len()..].trim_start_matches('/'), LibraryKind::Tv) == FileRole::Video
+                // Paths inside of a disc are not in the list, but the disc is.
+                let own = piece_of(Path::new(file)).map_or(file.to_owned(), path_key);
+                own_videos.binary_search(&own).is_err()
+                    && is_video(file[key.len()..].trim_start_matches('/'), LibraryKind::Tv)
             })
         };
         is_free && is_only && is_apart && !has_foreign_video()
@@ -217,30 +221,50 @@ fn episode_unit(
             let season = SeasonValues { show, season: group.season, seasons: input.seasons };
             templates.episode_file.render(&EpisodeValues { season, episodes: &group.episodes, video: Some(parts[0]) })
         };
-        version_names(&versions, versions.iter().map(render).collect(), None)
+        let labels = versions.iter().map(|parts| version_label(parts)).collect();
+        version_names(labels, versions.iter().map(render).collect(), None)
     };
     if names.iter().any(String::is_empty) {
         unit.conflict(&main.path, ConflictReason::EmptyName);
         return Some(unit);
     }
     let new_folder = show_folder.join(&group.folder);
-    let renamed = renamed(&versions, &names, &new_folder);
+    let mut renamed = renamed(&versions, &names, &new_folder);
+    let discs = discs(show, &mut renamed, keeps_name);
+    if !keeps_name
+        && let Some(stuck) = discs.iter().filter_map(|disc| disc.video.as_ref()).find(|path| is_stuck(show, path))
+    {
+        unit.conflict(stuck, ConflictReason::CannotMove);
+        return Some(unit);
+    }
     let old_folder = main.path.parent().unwrap_or(Path::new(""));
     let leaves_own_folder = old_folder != show.folder
         && old_folder.strip_prefix(&show.folder).is_ok_and(|folder| !is_same_spelling(folder, &group.folder))
         && old_folder.file_name().is_some_and(|name| season_folder(&name.to_string_lossy()).is_none());
 
     let mut targets: Vec<PathBuf> = Vec::new();
+    let mut moved: HashSet<&Path> = HashSet::new();
     for file in group.files.iter().filter(|file| !file.missing) {
-        let Ok(relative) = file.path.strip_prefix(&show.folder) else {
+        let piece = piece_of(&file.path);
+        let path = piece.unwrap_or(&file.path);
+        if !moved.insert(path) {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(&show.folder) else {
+            unit.conflict(path, ConflictReason::CannotMove);
             continue;
         };
+        let disc = discs.iter().find_map(|disc| Some((disc, path.strip_prefix(&disc.old_folder).ok()?)));
         let in_folder = file.path.strip_prefix(old_folder).ok();
-        let target = if file.role == FileRole::Video {
+        let target = if let Some((disc, in_home)) = disc {
+            let can_follow = piece.is_none() && file.role != FileRole::Extra;
+            let target = can_follow.then(|| follow(file, std::slice::from_ref(disc))).flatten();
+            Some(target.unwrap_or_else(|| disc.new_folder.join(in_home)))
+        } else if file.role == FileRole::Video {
             if keeps_name { Some(new_folder.join(file_name(&file.path))) } else { video_target(file, &renamed) }
         } else if file.role == FileRole::Extra && in_folder.is_some_and(|path| path.iter().count() > 1) {
             None
-        } else if let Some(target) = follow(&file.path, &renamed) {
+        } else if let Some(target) = follow(file, &renamed) {
             Some(target)
         } else if leaves_own_folder && in_folder.is_some() {
             Some(new_folder.join(attached_name(file, &names[0], &new_folder, &targets)))
@@ -260,6 +284,43 @@ fn episode_unit(
     Some(unit)
 }
 
+/// The folder that holds nothing but the disc of an episode, and so moves and is named like a video.
+fn home_of_episode<'a>(show: &Show, path: &'a Path) -> Option<&'a Path> {
+    let is_own = |home: &&Path| {
+        *home != show.folder && home.file_name().is_some_and(|name| season_folder(&name.to_string_lossy()).is_none())
+    };
+    home_of(path).filter(is_own)
+}
+
+/// Loose files in the folder of the show or a season: nobody knows which episode they are of.
+fn is_stuck(show: &Show, path: &Path) -> bool {
+    home_of_loose(path).is_some() && home_of_episode(show, path).is_none()
+}
+
+/// Takes the discs out of `renamed` and gives each a folder with the name of its episode.
+fn discs(show: &Show, renamed: &mut Vec<Renamed>, keeps_name: bool) -> Vec<Renamed> {
+    let is_disc = |entry: &Renamed| entry.video.as_ref().is_some_and(|path| piece_of(path).is_some());
+    if !renamed.iter().any(is_disc) {
+        return Vec::new();
+    }
+    let mut discs: Vec<Renamed> = renamed.extract_if(.., |entry| is_disc(entry)).collect();
+    // The common name of the parts has no meaning for discs.
+    renamed.retain(|entry| entry.video.is_some());
+    // Without a folder of its own there is no name to keep.
+    discs.retain(|disc| !keeps_name || disc.video.as_ref().is_some_and(|path| home_of_episode(show, path).is_some()));
+    for disc in &mut discs {
+        if let Some(home) = disc.video.as_ref().and_then(|path| home_of_episode(show, path)) {
+            disc.old = file_name(home);
+            disc.old_folder = home.to_owned();
+        }
+        if keeps_name {
+            disc.new.clone_from(&disc.old);
+        }
+        disc.new_folder.push(&disc.new);
+    }
+    discs
+}
+
 fn attached_name(file: &MediaFile, base: &str, folder: &Path, taken: &[PathBuf]) -> String {
     let extension = file_name(&file.path);
     let extension = split_extension(&extension).1;
@@ -273,5 +334,5 @@ fn attached_name(file: &MediaFile, base: &str, folder: &Path, taken: &[PathBuf])
             return name;
         }
     }
-    attached(&file.path, base)
+    attached(file, base)
 }

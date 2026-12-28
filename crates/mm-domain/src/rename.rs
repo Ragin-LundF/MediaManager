@@ -32,6 +32,9 @@ pub enum ConflictReason {
     SourceMissing,
     PathTooLong,
     OutsideRoot,
+    /// The file cannot come along: a disc whose files lie loose among other videos would be torn apart, or the file is
+    /// in none of the folders of its movie.
+    CannotMove,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

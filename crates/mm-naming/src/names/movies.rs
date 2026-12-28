@@ -1,9 +1,11 @@
 use mm_domain::artwork::ArtworkKind;
+use mm_domain::files::FileRole;
 use mm_domain::movies::{Movie, MovieLayout};
 use mm_domain::profile::{MediaServer, Profile};
 
 use super::pattern::{BASE, expand, own_patterns, without_base, word_of};
 use super::{Image, clean_extension, video_bases};
+use crate::discs::home_of_loose;
 
 /// What decides the names of a movie's files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +18,11 @@ pub struct MoviePlace {
 impl MoviePlace {
     #[must_use]
     pub fn of(movie: &Movie) -> Self {
-        Self { layout: movie.layout, bases: video_bases(&movie.files) }
+        let mut videos = movie.files.iter().filter(|file| file.role == FileRole::Video);
+        let has_loose_disc = videos.any(|video| home_of_loose(&video.path).is_some());
+        // A loose disc needs the names of a disc, but has no disc folder to put an NFO into: like a HD DVD.
+        let layout = if has_loose_disc { MovieLayout::HdDvdFolder } else { movie.layout };
+        Self { layout, bases: video_bases(&movie.files) }
     }
 
     /// Versions share their artwork, and a disc has no video name: both use names like `poster.jpg`.

@@ -8,9 +8,9 @@ fn examples_for_the_settings_page() {
     use TemplateKind::{EpisodeFile, MovieFile, MovieFolder, SeasonFolder, ShowFolder};
     let templates = RenameTemplates::default();
     let cases = [
-        (MovieFolder, templates.movie_folder.as_str(), "The Harbour - Low Tide - Director's Cut (2019)"),
+        (MovieFolder, templates.movie_folder.as_str(), "Drama/The Harbour - Low Tide - Director's Cut (2019)"),
         (MovieFile, &templates.movie_file, "The Harbour - Low Tide - Director's Cut (2019) 1080p EAC3"),
-        (ShowFolder, &templates.show_folder, "The Northern Lights (2021)"),
+        (ShowFolder, &templates.show_folder, "Drama/The Northern Lights (2021)"),
         (SeasonFolder, &templates.season_folder, "Season 01"),
         (EpisodeFile, &templates.episode_file, "The Northern Lights - S01E04 - Snowed In"),
         (MovieFolder, "${parent}/${title[0]}/${titleSortable}", "Drama/T/Harbour - Low Tide, The"),

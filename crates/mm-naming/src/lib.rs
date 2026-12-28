@@ -4,6 +4,7 @@
 //! - [`template`]: the rename templates of a profile, with validation and an example for the settings page.
 //! - [`plan`]: every file operation a rename will do, including its conflicts.
 
+mod discs;
 mod paths;
 mod sanitize;
 

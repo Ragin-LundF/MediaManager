@@ -151,7 +151,7 @@ fn fill(root: &mut Element, nfo: &MovieNfo, existing: Option<&Element>, options:
     root.push_value("year", movie.year);
     ratings::write(root, &movie.ratings);
     root.push_value("userrating", nfo.user.rating);
-    if options.serves(MediaServer::Kodi) {
+    if options.writes("top250", &[MediaServer::Kodi], existing) {
         root.push_value("top250", movie.top250);
     }
     write_sets(root, movie.set.as_ref(), existing, options);
@@ -160,7 +160,7 @@ fn fill(root: &mut Element, nfo: &MovieNfo, existing: Option<&Element>, options:
     root.push_option("tagline", movie.tagline.as_deref());
     root.push_value("runtime", movie.runtime_minutes);
     artwork::write(root, &nfo.artwork, existing, options);
-    common::write_certification(root, movie.certification.as_ref());
+    common::write_certification(root, movie.certification.as_ref(), existing);
     write_ids(root, &movie.ids);
     root.push_all("country", &movie.countries);
     root.push_option("premiered", movie.release_date.map(values::date_text).as_deref());
@@ -168,18 +168,18 @@ fn fill(root: &mut Element, nfo: &MovieNfo, existing: Option<&Element>, options:
     root.push_all("studio", &movie.studios);
     root.push_all("tag", &movie.tags);
     root.push_text("languages", &movie.spoken_languages.join(", "));
-    write_people(root, movie, options);
+    write_people(root, movie, existing, options);
     common::write_trailers(root, &movie.trailers, options);
     common::write_watched(root, &nfo.user, options);
     common::write_added(root, nfo.added, options);
-    common::write_lock(root, nfo.locked, options);
+    common::write_lock(root, nfo.locked, existing, options);
     streams::write(root, nfo.media_info.as_ref(), existing);
     common::write_source(root, nfo.source, existing);
     let edition = nfo.edition.as_ref().map(Edition::as_str);
     root.push_option("edition", edition);
     root.push_option("original_filename", nfo.original_filename.as_deref());
     root.push_option("user_note", nfo.user.note.as_deref());
-    if options.serves(MediaServer::Kodi) {
+    if options.writes("videoassettitle", &[MediaServer::Kodi], existing) {
         root.push_option("videoassettitle", edition);
     }
 }
@@ -190,9 +190,9 @@ fn write_ids(root: &mut Element, ids: &[ExternalId]) {
     ids::write_unique_ids(root, ids);
 }
 
-fn write_people(root: &mut Element, movie: &MovieMetadata, options: &WriteOptions) {
+fn write_people(root: &mut Element, movie: &MovieMetadata, existing: Option<&Element>, options: &WriteOptions) {
     // Emby reads the crew only after the actors; the others do not care.
-    if options.writes_cast() {
+    if options.writes_cast(existing) {
         people::write_cast(root, &movie.cast);
     }
     people::write_writers_and_directors(root, &movie.crew);
@@ -203,7 +203,8 @@ fn write_sets(root: &mut Element, set: Option<&SetReference>, existing: Option<&
     let Some(set) = set.filter(|set| !set.name.trim().is_empty()) else { return };
     let tmdb = ids::find(&set.ids, &Provider::Tmdb);
     let mut element = Element::new("set");
-    if let Some(id) = tmdb.filter(|_| options.serves(MediaServer::Emby)) {
+    let has_id = existing.and_then(|root| root.child("set")).is_some_and(|set| set.attribute("tmdbcolid").is_some());
+    if let Some(id) = tmdb.filter(|_| has_id || options.serves(MediaServer::Emby)) {
         element = element.with_attribute("tmdbcolid", id);
     }
     element.push_text("name", &set.name);
@@ -215,7 +216,7 @@ fn write_sets(root: &mut Element, set: Option<&SetReference>, existing: Option<&
     for (other, _) in sets.skip(1).filter(|(_, name)| *name != set.name.trim()) {
         root.push(other.clone());
     }
-    if options.serves(MediaServer::Jellyfin) {
+    if options.writes("collectionnumber", &[MediaServer::Jellyfin], existing) {
         root.push_option("collectionnumber", tmdb);
     }
 }

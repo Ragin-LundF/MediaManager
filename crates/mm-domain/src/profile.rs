@@ -27,11 +27,12 @@ pub struct RenameTemplates {
 }
 
 impl Default for RenameTemplates {
+    /// `${parent}` keeps folders like `Kids` that group movies or shows.
     fn default() -> Self {
         Self {
-            movie_folder: "${title}${ - ,edition,} (${year})".to_owned(),
+            movie_folder: "${parent}/${title}${ - ,edition,} (${year})".to_owned(),
             movie_file: "${title}${ - ,edition,} (${year}) ${videoFormat} ${audioCodec}".to_owned(),
-            show_folder: "${showTitle} (${showYear})".to_owned(),
+            show_folder: "${parent}/${showTitle} (${showYear})".to_owned(),
             season_folder: "Season ${seasonNr2}".to_owned(),
             episode_file: "${showTitle} - S${seasonNr2}E${episodeNr2} - ${title}".to_owned(),
         }

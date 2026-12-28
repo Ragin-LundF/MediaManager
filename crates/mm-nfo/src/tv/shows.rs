@@ -13,7 +13,7 @@ use crate::error::NfoError;
 use crate::fields::artwork::{self, ArtworkUrl};
 use crate::fields::{common, ids, people, ratings, values};
 use crate::links::Subject;
-use crate::options::{OffsetAt, ReadNfo, WriteOptions};
+use crate::options::{EMBY_AND_JELLYFIN, OffsetAt, ReadNfo, WriteOptions};
 use crate::xml::Element;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -167,7 +167,7 @@ fn fill(root: &mut Element, nfo: &ShowNfo, existing: Option<&Element>, options: 
     root.push_value("runtime", show.runtime_minutes);
     artwork::write(root, &nfo.artwork, existing, options);
     write_seasons(root, &nfo.seasons);
-    common::write_certification(root, show.certification.as_ref());
+    common::write_certification(root, show.certification.as_ref(), existing);
     if options.serves(MediaServer::Kodi) {
         root.push_text("episodeguide", &episode_guide(&show.ids));
     }
@@ -176,21 +176,21 @@ fn fill(root: &mut Element, nfo: &ShowNfo, existing: Option<&Element>, options: 
     root.push_option("tmdbid", ids::find(&show.ids, &Provider::Tmdb));
     ids::write_unique_ids(root, &show.ids);
     root.push_option("premiered", show.first_aired.map(values::date_text).as_deref());
-    write_status(root, show, options);
+    write_status(root, show, existing, options);
     root.push_value("watched", Some(nfo.watched));
     root.push_value("playcount", Some(u8::from(nfo.watched)));
     root.push_all("genre", &show.genres);
     root.push_all("studio", &show.studios);
     root.push_all("country", &show.countries);
     root.push_all("tag", &show.tags);
-    if options.writes_cast() {
+    if options.writes_cast(existing) {
         people::write_cast(root, &show.cast);
     }
     people::write_writers_and_directors(root, &show.crew);
     people::write_other_crew(root, &show.crew);
     common::write_trailers(root, &show.trailers, options);
     common::write_added(root, nfo.added, options);
-    common::write_lock(root, nfo.locked, options);
+    common::write_lock(root, nfo.locked, existing, options);
     root.push_option("user_note", nfo.note.as_deref());
 }
 
@@ -209,12 +209,12 @@ fn write_seasons(root: &mut Element, seasons: &BTreeMap<u32, SeasonText>) {
 }
 
 /// Servers know only two states: a canceled show has ended, and a planned one is best left open.
-fn write_status(root: &mut Element, show: &ShowMetadata, options: &WriteOptions) {
+fn write_status(root: &mut Element, show: &ShowMetadata, existing: Option<&Element>, options: &WriteOptions) {
     match show.status {
         Some(ShowStatus::Continuing) => root.push_text("status", "Continuing"),
         Some(ShowStatus::Ended | ShowStatus::Canceled) => {
             root.push_text("status", "Ended");
-            if options.serves_emby_or_jellyfin() {
+            if options.writes("enddate", EMBY_AND_JELLYFIN, existing) {
                 root.push_option("enddate", show.ended.map(values::date_text).as_deref());
             }
         }

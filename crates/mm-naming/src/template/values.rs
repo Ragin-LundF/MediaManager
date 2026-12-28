@@ -2,7 +2,7 @@
 
 use mm_domain::files::MediaFile;
 use mm_domain::metadata::{ExternalId, Person, PersonRole, Provider, Rating};
-use mm_domain::movies::Movie;
+use mm_domain::movies::{Movie, MovieLayout};
 use mm_domain::release::{Edition, MediaSource};
 use mm_domain::tv::{Episode, EpisodeNumber, EpisodeNumbers, EpisodeOrder, Season, Show, ShowStatus};
 
@@ -14,6 +14,7 @@ pub struct MovieValues<'a> {
     /// Name of the set and place in it, counted from 1.
     pub set: Option<(&'a str, Option<u32>)>,
     pub video: Option<&'a MediaFile>,
+    pub edition: Option<&'a Edition>,
 }
 
 impl Values for MovieValues<'_> {
@@ -38,7 +39,9 @@ impl Values for MovieValues<'_> {
             Token::Rating => rating(&data.ratings),
             Token::Certification => data.certification.as_ref().map(|certification| certification.value.clone()),
             Token::Language => data.spoken_languages.first().cloned(),
-            Token::Edition => movie.edition.as_ref().map(Edition::as_str).map(str::to_owned),
+            Token::Edition => self.edition.map(Edition::as_str).map(str::to_owned),
+            // A folder with several movies groups them.
+            Token::Parent if movie.layout == MovieLayout::SharedFolder => Some(slashed(&movie.folder)),
             Token::Parent => movie.folder.parent().map(slashed),
             Token::Note => movie.user.note.clone(),
             Token::DecadeLong => data.year.map(|year| format!("{}-{}", year / 10 * 10, year / 10 * 10 + 9)),
@@ -65,6 +68,7 @@ impl Values for SeasonValues<'_> {
     fn value(&self, token: Token) -> Value {
         let show = &self.show.metadata;
         let text = match token {
+            Token::Parent => self.show.folder.parent().map(slashed),
             Token::ShowTitle => Some(show.title.clone()),
             Token::ShowOriginalTitle => show.original_title.clone(),
             Token::ShowTitleSortable => Some(sortable(&show.title)),

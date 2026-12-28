@@ -12,7 +12,7 @@ use crate::error::NfoError;
 use crate::fields::artwork::{self, ArtworkUrl};
 use crate::fields::{common, ids, people, ratings, streams, values};
 use crate::links::Subject;
-use crate::options::{OffsetAt, ReadNfo, WriteOptions};
+use crate::options::{EMBY_AND_JELLYFIN, OffsetAt, ReadNfo, WriteOptions};
 use crate::xml::{Element, write as xml};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -81,23 +81,46 @@ pub fn read(bytes: &[u8], offset_at: OffsetAt) -> Result<ReadNfo<Vec<EpisodeNfo>
     document::read_roots(bytes, ROOT, Subject::Episode, |root| read_root(root, offset_at))
 }
 
-/// Writes all episodes of one video. `existing` is the content of the file this one replaces.
+/// Writes the episodes of one video. `existing` is the content of the file this one replaces; the blocks of its other
+/// episodes stay.
 ///
 /// # Errors
 /// When `existing` is not blank and cannot be read as an episode NFO.
 pub fn write(episodes: &[EpisodeNfo], existing: Option<&[u8]>, options: &WriteOptions) -> Result<String, NfoError> {
     let existing = document::existing_roots(existing, ROOT, Subject::Episode)?;
-    let last = episodes.iter().filter_map(|episode| episode.number).max().filter(|_| episodes.len() > 1);
-    let roots: Vec<Element> = episodes
-        .iter()
-        .map(|nfo| {
-            let old = existing.iter().find(|root| read_number(root, "season", "episode") == nfo.number);
-            // A file with one episode before and after describes the same one, even with a corrected number.
-            let old = old.or(existing.first().filter(|_| existing.len() == 1 && episodes.len() == 1));
-            document::build_root(ROOT, old, OWN, |root, old| fill(root, nfo, last, old, options))
-        })
-        .collect();
+    let mut others: Vec<Option<&Element>> = existing.iter().map(Some).collect();
+    let mut old: Vec<Option<&Element>> = Vec::new();
+    for nfo in episodes {
+        let same = others.iter_mut().find(|root| root.is_some_and(|root| number_of(root) == nfo.number));
+        old.push(same.and_then(Option::take));
+    }
+    let mut others: Vec<&Element> = others.into_iter().flatten().collect();
+    if existing.len() == episodes.len() || others.len() == existing.len() {
+        // As many episodes as before are the same ones, some with a corrected number. And when no number fits, the
+        // blocks are not about further episodes of this video.
+        let rest = std::mem::take(&mut others);
+        if existing.len() == episodes.len() {
+            old.iter_mut().filter(|old| old.is_none()).zip(rest).for_each(|(old, root)| *old = Some(root));
+        }
+    }
+
+    let numbers = episodes.iter().map(|nfo| nfo.number).chain(others.iter().map(|root| number_of(root)));
+    let last = numbers.flatten().max().filter(|_| episodes.len() + others.len() > 1);
+    let mut roots: Vec<(Option<EpisodeNumber>, Element)> = Vec::new();
+    for (nfo, old) in episodes.iter().zip(old) {
+        let root = document::build_root(ROOT, old, OWN, |root, old| fill(root, nfo, last, old, options));
+        roots.push((nfo.number, root));
+    }
+    if !others.is_empty() {
+        roots.extend(others.into_iter().map(|root| (number_of(root), root.clone())));
+        roots.sort_by_key(|(number, _)| *number);
+    }
+    let roots: Vec<Element> = roots.into_iter().map(|(_, root)| root).collect();
     Ok(xml::write(&roots))
+}
+
+fn number_of(root: &Element) -> Option<EpisodeNumber> {
+    read_number(root, "season", "episode")
 }
 
 fn read_number(root: &Element, season: &str, episode: &str) -> Option<EpisodeNumber> {
@@ -107,7 +130,7 @@ fn read_number(root: &Element, season: &str, episode: &str) -> Option<EpisodeNum
 
 fn read_root(root: &Element, offset_at: OffsetAt) -> EpisodeNfo {
     EpisodeNfo {
-        number: read_number(root, "season", "episode"),
+        number: number_of(root),
         display_number: read_number(root, "displayseason", "displayepisode"),
         show_title: root.child_text("showtitle"),
         studios: common::read_list(root, "studio"),
@@ -158,7 +181,7 @@ fn fill(
     root.push_option("outline", episode.outline.as_deref());
     root.push_value("runtime", episode.runtime_minutes);
     artwork::write(root, &nfo.artwork, existing, options);
-    common::write_certification(root, nfo.certification.as_ref());
+    common::write_certification(root, nfo.certification.as_ref(), existing);
     let first_aired = episode.first_aired.map(values::date_text);
     root.push_option("premiered", first_aired.as_deref());
     root.push_option("aired", first_aired.as_deref());
@@ -166,15 +189,15 @@ fn fill(
     root.push_all("studio", &nfo.studios);
     root.push_all("tag", &episode.tags);
     // Emby reads the crew only after the actors; the others do not care.
-    if options.writes_cast() {
+    if options.writes_cast(existing) {
         people::write_cast(root, &episode.cast);
     }
     people::write_writers_and_directors(root, &episode.crew);
     people::write_other_crew(root, &episode.crew);
     common::write_added(root, nfo.added, options);
-    common::write_lock(root, nfo.locked, options);
+    common::write_lock(root, nfo.locked, existing, options);
     streams::write(root, nfo.media_info.as_ref(), existing);
-    if options.serves_emby_or_jellyfin() {
+    if options.writes("episodenumberend", EMBY_AND_JELLYFIN, existing) {
         root.push_value("episodenumberend", last.map(|number| number.episode));
     }
     common::write_source(root, nfo.source, existing);

@@ -92,30 +92,32 @@ pub struct ShowMetadata {
 }
 
 impl ShowMetadata {
-    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are.
+    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are. When an id shows
+    /// that this is another title, unlocked fields of the old one are cleared, except for the tags.
     pub fn merge(&mut self, scraped: Self, locked: &LockedFields) {
         use LockableField as F;
-        locked.merge_text(F::Title, &mut self.title, scraped.title);
-        locked.merge_value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
-        locked.merge_value(F::SortTitle, &mut self.sort_title, scraped.sort_title);
-        locked.merge_value(F::Tagline, &mut self.tagline, scraped.tagline);
-        locked.merge_value(F::Plot, &mut self.plot, scraped.plot);
-        locked.merge_value(F::Plot, &mut self.outline, scraped.outline);
-        locked.merge_value(F::ReleaseDate, &mut self.year, scraped.year);
-        locked.merge_value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
-        locked.merge_value(F::ReleaseDate, &mut self.ended, scraped.ended);
-        locked.merge_value(F::Status, &mut self.status, scraped.status);
-        locked.merge_value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
-        locked.merge_value(F::Certification, &mut self.certification, scraped.certification);
-        locked.merge_list(F::Genres, &mut self.genres, scraped.genres);
-        locked.merge_list(F::Tags, &mut self.tags, scraped.tags);
-        locked.merge_list(F::Studios, &mut self.studios, scraped.studios);
-        locked.merge_list(F::Countries, &mut self.countries, scraped.countries);
-        locked.merge_ratings(&mut self.ratings, scraped.ratings);
-        locked.merge_ids(&mut self.ids, scraped.ids);
-        locked.merge_list(F::Cast, &mut self.cast, scraped.cast);
-        locked.merge_list(F::Crew, &mut self.crew, scraped.crew);
-        locked.merge_list(F::Trailers, &mut self.trailers, scraped.trailers);
+        let merge = locked.merging(&self.ids, &scraped.ids);
+        merge.title(&mut self.title, scraped.title);
+        merge.value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
+        merge.value(F::SortTitle, &mut self.sort_title, scraped.sort_title);
+        merge.value(F::Tagline, &mut self.tagline, scraped.tagline);
+        merge.value(F::Plot, &mut self.plot, scraped.plot);
+        merge.value(F::Plot, &mut self.outline, scraped.outline);
+        merge.value(F::ReleaseDate, &mut self.year, scraped.year);
+        merge.value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
+        merge.value(F::ReleaseDate, &mut self.ended, scraped.ended);
+        merge.value(F::Status, &mut self.status, scraped.status);
+        merge.value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
+        merge.value(F::Certification, &mut self.certification, scraped.certification);
+        merge.list(F::Genres, &mut self.genres, scraped.genres);
+        merge.tags(&mut self.tags, scraped.tags);
+        merge.list(F::Studios, &mut self.studios, scraped.studios);
+        merge.list(F::Countries, &mut self.countries, scraped.countries);
+        merge.ratings(&mut self.ratings, scraped.ratings);
+        merge.ids(&mut self.ids, scraped.ids);
+        merge.list(F::Cast, &mut self.cast, scraped.cast);
+        merge.list(F::Crew, &mut self.crew, scraped.crew);
+        merge.list(F::Trailers, &mut self.trailers, scraped.trailers);
     }
 }
 
@@ -130,13 +132,15 @@ pub struct SeasonMetadata {
 }
 
 impl SeasonMetadata {
-    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are.
+    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are. When an id shows
+    /// that this is another title, unlocked fields of the old one are cleared, except for the tags.
     pub fn merge(&mut self, scraped: Self, locked: &LockedFields) {
         use LockableField as F;
-        locked.merge_text(F::Title, &mut self.title, scraped.title);
-        locked.merge_value(F::Plot, &mut self.plot, scraped.plot);
-        locked.merge_value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
-        locked.merge_ids(&mut self.ids, scraped.ids);
+        let merge = locked.merging(&self.ids, &scraped.ids);
+        merge.title(&mut self.title, scraped.title);
+        merge.value(F::Plot, &mut self.plot, scraped.plot);
+        merge.value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
+        merge.ids(&mut self.ids, scraped.ids);
     }
 }
 
@@ -160,20 +164,22 @@ pub struct EpisodeMetadata {
 }
 
 impl EpisodeMetadata {
-    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are.
+    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are. When an id shows
+    /// that this is another title, unlocked fields of the old one are cleared, except for the tags.
     pub fn merge(&mut self, scraped: Self, locked: &LockedFields) {
         use LockableField as F;
-        locked.merge_text(F::Title, &mut self.title, scraped.title);
-        locked.merge_value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
-        locked.merge_value(F::Plot, &mut self.plot, scraped.plot);
-        locked.merge_value(F::Plot, &mut self.outline, scraped.outline);
-        locked.merge_value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
-        locked.merge_value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
-        locked.merge_list(F::Tags, &mut self.tags, scraped.tags);
-        locked.merge_ratings(&mut self.ratings, scraped.ratings);
-        locked.merge_ids(&mut self.ids, scraped.ids);
-        locked.merge_list(F::Cast, &mut self.cast, scraped.cast);
-        locked.merge_list(F::Crew, &mut self.crew, scraped.crew);
+        let merge = locked.merging(&self.ids, &scraped.ids);
+        merge.title(&mut self.title, scraped.title);
+        merge.value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
+        merge.value(F::Plot, &mut self.plot, scraped.plot);
+        merge.value(F::Plot, &mut self.outline, scraped.outline);
+        merge.value(F::ReleaseDate, &mut self.first_aired, scraped.first_aired);
+        merge.value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
+        merge.tags(&mut self.tags, scraped.tags);
+        merge.ratings(&mut self.ratings, scraped.ratings);
+        merge.ids(&mut self.ids, scraped.ids);
+        merge.list(F::Cast, &mut self.cast, scraped.cast);
+        merge.list(F::Crew, &mut self.crew, scraped.crew);
     }
 }
 
@@ -226,6 +232,7 @@ pub struct Episode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metadata::Provider;
 
     #[test]
     fn an_unknown_number_falls_back_to_another_order() {
@@ -254,5 +261,21 @@ mod tests {
             &locked,
         );
         assert_eq!((episode.title.as_str(), episode.plot.as_deref()), ("Pilot", Some("Mine")));
+    }
+
+    #[test]
+    fn a_corrected_match_clears_shows_seasons_and_episodes() {
+        let ids = |value: &str| vec![ExternalId { provider: Provider::Tmdb, value: value.to_owned() }];
+        let plot = || Some("Wrong".to_owned());
+        let locked = LockedFields::default();
+        let mut show = ShowMetadata { plot: plot(), ids: ids("1"), ..Default::default() };
+        show.merge(ShowMetadata { ids: ids("2"), ..Default::default() }, &locked);
+        assert_eq!(show, ShowMetadata { ids: ids("2"), ..Default::default() });
+        let mut season = SeasonMetadata { plot: plot(), ids: ids("1"), ..Default::default() };
+        season.merge(SeasonMetadata { ids: ids("2"), ..Default::default() }, &locked);
+        assert_eq!(season, SeasonMetadata { ids: ids("2"), ..Default::default() });
+        let mut episode = EpisodeMetadata { plot: plot(), ids: ids("1"), ..Default::default() };
+        episode.merge(EpisodeMetadata { ids: ids("2"), ..Default::default() }, &locked);
+        assert_eq!(episode, EpisodeMetadata { ids: ids("2"), ..Default::default() });
     }
 }

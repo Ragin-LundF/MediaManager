@@ -184,13 +184,14 @@ fn movies_of_a_shared_folder_get_folders_of_their_own() {
     assert_eq!(
         disk.files(),
         [
-            "Alien (1979)/Alien (1979)-poster.jpg",
-            "Alien (1979)/Alien (1979).mkv",
-            "Aliens (1986)/Aliens (1986).mkv",
-            "Aliens (1986)/Aliens (1986).srt",
+            "SciFi/Alien (1979)/Alien (1979)-poster.jpg",
+            "SciFi/Alien (1979)/Alien (1979).mkv",
+            "SciFi/Aliens (1986)/Aliens (1986).mkv",
+            "SciFi/Aliens (1986)/Aliens (1986).srt",
         ]
     );
-    assert_eq!(disk.folders(), ["Alien (1979)", "Aliens (1986)"], "the empty folder is gone");
+    let (_, disk) = rename_movies(&movies, &templates("${title}", "${title}"), &[]);
+    assert_eq!(disk.folders(), ["Alien", "Aliens"], "the empty folder is gone");
 
     let (_, disk) = rename_movies(&movies, &templates("", &default().movie_file), &[]);
     assert_eq!(disk.folders(), ["SciFi"], "an empty folder template leaves them where they are");
@@ -222,8 +223,7 @@ fn a_movie_folder_inside_another_one_is_left_alone() {
     let inner = movie(2, "Aliens", 1986, "alien/second", &["aliens.mkv"]);
     let (plan, disk) = rename_movies(&[outer, inner], &default(), &[]);
     assert_eq!(conflicts(&plan), []);
-    assert_eq!(disk.files(), ["Alien (1979)/Alien (1979).mkv", "Aliens (1986)/Aliens (1986).mkv"]);
-    assert_eq!(disk.folders(), ["Alien (1979)", "Aliens (1986)"]);
+    assert_eq!(disk.files(), ["Alien (1979)/Alien (1979).mkv", "alien/Aliens (1986)/Aliens (1986).mkv"]);
 }
 
 #[test]

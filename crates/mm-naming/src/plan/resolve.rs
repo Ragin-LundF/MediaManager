@@ -270,9 +270,13 @@ impl Run<'_> {
             if obstacles.iter().all(|obstacle| self.tree.exists(self.root, &obstacle.by))
                 && let Some(step) = next.pop_front()
             {
-                // Out of the target folder too, if the source lies in it.
-                let is_inside = is_at_or_below(&path_key(&step.from), &path_key(&step.to));
-                let aside = self.free_name(if is_inside { &step.to } else { &step.from });
+                // Out of any folder whose name is wanted, or it would still be in the way there.
+                let from = path_key(&step.from);
+                let wanted = next.iter().chain([&step]).map(|step| &step.to);
+                let wanted =
+                    wanted.filter(|to| is_at_or_below(&from, &path_key(to))).min_by_key(|to| to.iter().count());
+                let aside = self.free_name(wanted.unwrap_or(&step.from));
+                let is_inside = wanted.is_some();
                 self.apply(&step.from, &aside);
                 if is_inside {
                     self.remove_empty(step.from.parent());
@@ -295,6 +299,7 @@ impl Run<'_> {
     }
 
     fn apply(&mut self, from: &Path, to: &Path) {
+        self.clear(to);
         let mut missing: Vec<&Path> = to.ancestors().skip(1).filter(|folder| !self.has_files(folder)).collect();
         missing.reverse();
         self.operations.extend(missing.into_iter().map(|path| RenameOperation::CreateFolder { path: path.to_owned() }));
@@ -302,6 +307,18 @@ impl Run<'_> {
         self.tree.rename(self.root, &from_key, &to_key);
         self.done.push((from_key, to_key));
         self.operations.push(RenameOperation::Move { from: from.to_owned(), to: to.to_owned() });
+    }
+
+    /// Removes what is left of a folder with the wanted name, once this run has moved its files away.
+    fn clear(&mut self, to: &Path) {
+        let key = path_key(to);
+        let sources: Vec<PathBuf> = self
+            .operations
+            .iter()
+            .filter_map(|done| if let RenameOperation::Move { from, .. } = done { Some(from.clone()) } else { None })
+            .collect();
+        let folders = sources.iter().flat_map(|from| from.ancestors().skip(1));
+        self.remove_if_empty(folders.filter(|folder| is_at_or_below(&path_key(folder), &key)).collect());
     }
 
     fn revert(&mut self) {
@@ -312,7 +329,10 @@ impl Run<'_> {
 
     /// Removes the folders, and those above them, that have no files any more.
     fn remove_empty<'a>(&mut self, folders: impl IntoIterator<Item = &'a Path>) {
-        let mut empty: Vec<&Path> = folders.into_iter().flat_map(Path::ancestors).collect();
+        self.remove_if_empty(folders.into_iter().flat_map(Path::ancestors).collect());
+    }
+
+    fn remove_if_empty(&mut self, mut empty: Vec<&Path>) {
         empty.retain(|folder| !self.has_files(folder));
         empty.sort_by_key(|folder| std::cmp::Reverse(folder.iter().count()));
         let mut known = HashSet::new();

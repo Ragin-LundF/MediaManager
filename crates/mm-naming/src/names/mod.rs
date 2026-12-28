@@ -13,7 +13,7 @@ use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
 use mm_parser::find_stacks;
 
-use crate::paths::{file_name, stem};
+use crate::discs::video_name;
 
 pub use movies::{MoviePlace, movie_artwork, movie_nfo, movie_trailer};
 pub use recognize::{ImageOwner, ShowImage, recognize_movie_image, recognize_show_image};
@@ -40,7 +40,7 @@ pub fn subtitle_name(base: &str, tags: &SubtitleTags, extension: &str) -> String
 }
 
 /// The names other files of a movie or episode start with: the video names without extension and without the marker of
-/// a part (`cd1`). One for each version.
+/// a part (`cd1`). One for each version. A disc has the name of the folder it lies in.
 #[must_use]
 pub fn video_bases(files: &[MediaFile]) -> Vec<String> {
     let videos: Vec<&MediaFile> = files.iter().filter(|file| file.role == FileRole::Video && !file.missing).collect();
@@ -69,11 +69,13 @@ pub(crate) fn versions<'a>(videos: &[&'a MediaFile]) -> Vec<Vec<&'a MediaFile>> 
 }
 
 pub(crate) fn base_of(parts: &[&MediaFile]) -> String {
-    let names: Vec<String> = parts.iter().map(|part| file_name(&part.path)).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    match find_stacks(&names).as_slice() {
+    let names: Vec<String> = parts.iter().map(|part| video_name(&part.path)).collect();
+    // The parser cuts known extensions; the names have none any more.
+    let files: Vec<String> = names.iter().map(|name| format!("{name}.mkv")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    match find_stacks(&files).as_slice() {
         [stack] if stack.members.len() == names.len() => stack.name.clone(),
-        _ => stem(names[0]).to_owned(),
+        _ => names[0].clone(),
     }
 }
 

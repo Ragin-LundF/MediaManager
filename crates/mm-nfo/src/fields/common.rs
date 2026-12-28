@@ -6,7 +6,7 @@ use mm_domain::profile::MediaServer;
 use mm_domain::release::MediaSource;
 
 use super::values;
-use crate::options::{OffsetAt, WriteOptions};
+use crate::options::{EMBY_AND_JELLYFIN, OffsetAt, WriteOptions};
 use crate::xml::Element;
 
 /// Old files hold several values in one element: "Action / Drama".
@@ -51,8 +51,15 @@ pub fn read_certification(root: &Element) -> Option<Certification> {
     (!value.is_empty()).then(|| Certification { country: country.map(str::to_owned), value: value.to_owned() })
 }
 
-pub fn write_certification(root: &mut Element, certification: Option<&Certification>) {
+/// An unchanged certification stays as it is in the file, which can hold those of further countries.
+pub fn write_certification(root: &mut Element, certification: Option<&Certification>, existing: Option<&Element>) {
     let Some(certification) = certification else { return };
+    if let Some(existing) = existing.filter(|root| read_certification(root).as_ref() == Some(certification)) {
+        for element in existing.children().filter(|child| CERTIFICATION.iter().any(|name| child.is(name))) {
+            root.push(element.clone());
+        }
+        return;
+    }
     let text = match &certification.country {
         Some(country) => format!("{country}:{}", certification.value),
         None => certification.value.clone(),
@@ -131,8 +138,8 @@ pub fn read_locked(root: &Element) -> bool {
     ["lockdata", "tmm_locked"].iter().any(|name| values::flag(root.child_text(name)) == Some(true))
 }
 
-pub fn write_lock(root: &mut Element, locked: bool, options: &WriteOptions) {
-    if locked && options.serves_emby_or_jellyfin() {
+pub fn write_lock(root: &mut Element, locked: bool, existing: Option<&Element>, options: &WriteOptions) {
+    if locked && options.writes("lockdata", EMBY_AND_JELLYFIN, existing) {
         root.push_text("lockdata", "true");
     }
 }

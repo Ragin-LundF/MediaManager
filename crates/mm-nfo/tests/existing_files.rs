@@ -83,7 +83,7 @@ fn links_and_technical_data_stay_when_there_is_nothing_newer() {
     let without = options(&[Plex]);
     let nfo = movies::read(existing.as_bytes(), utc).unwrap().nfo;
     let without = mm_nfo::WriteOptions { artwork_urls: false, ..without };
-    assert!(!movies::write(&nfo, Some(existing.as_bytes()), &without).unwrap().contains("<thumb"));
+    assert!(!movies::write(&nfo, Some(existing.as_bytes()), &without).unwrap().contains("\n  <thumb"));
 }
 
 #[test]
@@ -107,6 +107,67 @@ fn each_episode_keeps_its_own_unknown_elements() {
     let written = episodes::write(&nfo, Some(existing.as_bytes()), &options(&[Emby, Jellyfin])).unwrap();
     let order = ["<title>B<", "<code>two<", "<title>A<", "<code>one<"].map(|text| written.find(text).unwrap());
     assert!(order.is_sorted(), "{written}");
+}
+
+#[test]
+fn a_block_of_an_episode_that_is_not_written_stays() {
+    let existing =
+        "<episodedetails><title>A</title><season>1</season><episode>1</episode><code>one</code></episodedetails>
+        <episodedetails><title>B</title><season>1</season><episode>2</episode><code>two</code></episodedetails>";
+    let options = options(&[Emby, Jellyfin]);
+    let mut nfo = episodes::read(existing.as_bytes(), utc).unwrap().nfo;
+    nfo.remove(0);
+    nfo[0].metadata.title = "New".to_owned();
+    let written = episodes::write(&nfo, Some(existing.as_bytes()), &options).unwrap();
+    let order = ["<title>A<", "<code>one<", "<title>New<", "<episodenumberend>2<", "<code>two<"];
+    assert!(order.map(|text| written.find(text).unwrap()).is_sorted(), "{written}");
+    assert_eq!(episodes::write(&nfo, Some(written.as_bytes()), &options).unwrap(), written);
+
+    // One of two numbers was corrected: no third block, and nothing gets lost.
+    let mut both = episodes::read(existing.as_bytes(), utc).unwrap().nfo;
+    both[1].number.as_mut().unwrap().episode = 3;
+    let written = episodes::write(&both, Some(existing.as_bytes()), &options).unwrap();
+    assert_eq!((written.matches("<title>").count(), written.matches("<code>two<").count()), (2, 1), "{written}");
+}
+
+#[test]
+fn elements_the_servers_of_the_profile_do_not_need_stay() {
+    let existing = r#"<movie><title>A</title><top250>7</top250><set tmdbcolid="9"><name>S</name></set>
+        <collectionnumber>9</collectionnumber><lockdata>true</lockdata><edition>Uncut</edition>
+        <videoassettitle>Uncut</videoassettitle><actor><name>Harrison Ford</name><role>Deckard</role></actor></movie>"#;
+    let nfo = movies::read(existing.as_bytes(), utc).unwrap().nfo;
+    let written = movies::write(&nfo, Some(existing.as_bytes()), &options(&[Plex])).unwrap();
+    for name in ["<top250>7<", "tmdbcolid=\"9\"", "<collectionnumber>9<", "<lockdata>", "<videoassettitle>", "<actor>"]
+    {
+        assert!(written.contains(name), "{name} is missing in\n{written}");
+    }
+    let new = movies::write(&nfo, None, &options(&[Plex])).unwrap();
+    assert!(!new.contains("<actor>") && !new.contains("<top250>"), "{new}");
+}
+
+#[test]
+fn an_unchanged_certification_stays_as_it_was() {
+    let existing = "<movie><title>A</title><mpaa>Rated R</mpaa><certification>US:R / DE:FSK 16</certification>
+        <certification>GB:15</certification></movie>";
+    let written = rewrite(existing, |nfo| nfo.metadata.title = "B".to_owned());
+    for text in ["<mpaa>Rated R<", "<certification>US:R / DE:FSK 16<", "<certification>GB:15<"] {
+        assert_eq!(written.matches(text).count(), 1, "{written}");
+    }
+    let written = rewrite(existing, |nfo| nfo.metadata.certification.as_mut().unwrap().value = "PG".to_owned());
+    assert!(written.contains("<mpaa>US:PG<") && !written.contains("GB:15"), "{written}");
+}
+
+#[test]
+fn the_default_rating_is_the_main_one() {
+    let existing = r#"<movie><title>A</title><ratings>
+        <rating name="themoviedb" max="10"><value>7.9</value></rating>
+        <rating name="metacritic" max="100"><value>84</value></rating>
+        <rating name="imdb" max="10" default="true"><value>8.1</value></rating></ratings></movie>"#;
+    let written = rewrite(existing, |nfo| {
+        let names: Vec<_> = nfo.metadata.ratings.iter().map(|rating| rating.provider.as_str()).collect();
+        assert_eq!(names, ["imdb", "tmdb", "metacritic"]);
+    });
+    assert!(written.contains(r#"<rating name="imdb" max="10" default="true">"#) && written.contains("<rating>8.1<"));
 }
 
 #[test]

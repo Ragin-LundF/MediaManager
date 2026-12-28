@@ -1,9 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use mm_domain::files::MediaFile;
+use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::RootId;
+use mm_domain::library::LibraryKind;
+use mm_parser::classify;
 
+use crate::discs::piece_of;
 use crate::paths::path_key;
 
 /// The files of each root while the plan is made, as folded paths. A folder exists as long as a file is in it.
@@ -60,6 +63,11 @@ impl Tree {
         }
         files.extend(moved.iter().map(|file| format!("{to}{}", &file[from.len()..])));
     }
+}
+
+/// Whether a path of the tree is a video; a disc folder counts as one file.
+pub fn is_video(path: &str, library: LibraryKind) -> bool {
+    piece_of(Path::new(path)).is_some() || classify(path, library) == FileRole::Video
 }
 
 pub fn is_at_or_below(path: &str, folder: &str) -> bool {

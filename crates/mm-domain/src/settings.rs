@@ -80,8 +80,8 @@ impl Default for ScrapeSettings {
     fn default() -> Self {
         Self {
             movie_providers: vec![Provider::Tmdb],
-            // TVmaze needs no API key.
-            tv_providers: vec![Provider::Tvmaze, Provider::Tmdb],
+            // TMDB is used once it has a key; TVmaze needs none.
+            tv_providers: vec![Provider::Tmdb, Provider::Tvmaze],
             artwork_providers: vec![Provider::Tmdb, Provider::FanartTv],
             fallback_language: "en".to_owned(),
             certification_country: "DE".to_owned(),

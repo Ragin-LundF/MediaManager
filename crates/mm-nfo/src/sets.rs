@@ -51,12 +51,12 @@ pub fn write(nfo: &MovieSetNfo, existing: Option<&[u8]>, options: &WriteOptions)
         root.push_text("title", &nfo.title);
         root.push_option("sorttitle", nfo.sort_title.as_deref());
         root.push_option("plot", nfo.plot.as_deref());
-        if options.serves(MediaServer::Kodi) {
+        if options.writes("overview", &[MediaServer::Kodi], existing) {
             root.push_option("overview", nfo.plot.as_deref());
         }
         artwork::write(root, &nfo.artwork, existing, options);
         root.push_option("tmdbid", ids::find(&nfo.ids, &Provider::Tmdb));
         ids::write_unique_ids(root, &nfo.ids);
-        common::write_lock(root, nfo.locked, options);
+        common::write_lock(root, nfo.locked, existing, options);
     })
 }

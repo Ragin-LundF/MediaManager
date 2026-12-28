@@ -3,8 +3,10 @@ use mm_domain::metadata::{Provider, Rating};
 use super::values;
 use crate::xml::Element;
 
+/// The main rating comes first: the one marked as default, else the first in the file.
 pub fn read(root: &Element) -> Vec<Rating> {
     let mut ratings: Vec<Rating> = Vec::new();
+    let mut main = None;
     for element in root.children_named("ratings").flat_map(|ratings| ratings.children_named("rating")) {
         let provider = match element.attribute("name") {
             Some("themoviedb") => Provider::Tmdb,
@@ -12,7 +14,13 @@ pub fn read(root: &Element) -> Vec<Rating> {
         };
         let max = element.attribute("max").and_then(values::decimal).filter(|max| *max > 0.0).unwrap_or(10.0);
         let value = element.child_text("value").unwrap_or_else(|| element.text());
+        if element.attribute("default").is_some_and(|text| text.eq_ignore_ascii_case("true")) {
+            main = main.or(Some(provider.clone()));
+        }
         add(&mut ratings, provider, &value, max, element.child_text("votes"));
+    }
+    if let Some(index) = ratings.iter().position(|rating| Some(&rating.provider) == main.as_ref()) {
+        ratings[..=index].rotate_right(1);
     }
     if ratings.is_empty() {
         let value = root.child_text("rating").unwrap_or_default();

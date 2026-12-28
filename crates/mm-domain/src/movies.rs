@@ -51,31 +51,33 @@ pub struct MovieMetadata {
 }
 
 impl MovieMetadata {
-    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are.
+    /// Takes over scraped data. Locked fields and fields the provider does not know stay as they are. When an id shows
+    /// that this is another title, unlocked fields of the old one are cleared, except for the tags.
     pub fn merge(&mut self, scraped: Self, locked: &LockedFields) {
         use LockableField as F;
-        locked.merge_text(F::Title, &mut self.title, scraped.title);
-        locked.merge_value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
-        locked.merge_value(F::SortTitle, &mut self.sort_title, scraped.sort_title);
-        locked.merge_value(F::Tagline, &mut self.tagline, scraped.tagline);
-        locked.merge_value(F::Plot, &mut self.plot, scraped.plot);
-        locked.merge_value(F::Plot, &mut self.outline, scraped.outline);
-        locked.merge_value(F::ReleaseDate, &mut self.year, scraped.year);
-        locked.merge_value(F::ReleaseDate, &mut self.release_date, scraped.release_date);
-        locked.merge_value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
-        locked.merge_value(F::Certification, &mut self.certification, scraped.certification);
-        locked.merge_list(F::Genres, &mut self.genres, scraped.genres);
-        locked.merge_list(F::Tags, &mut self.tags, scraped.tags);
-        locked.merge_list(F::Studios, &mut self.studios, scraped.studios);
-        locked.merge_list(F::Countries, &mut self.countries, scraped.countries);
-        locked.merge_list(F::Languages, &mut self.spoken_languages, scraped.spoken_languages);
-        locked.merge_ratings(&mut self.ratings, scraped.ratings);
-        locked.merge_value(F::Ratings, &mut self.top250, scraped.top250);
-        locked.merge_ids(&mut self.ids, scraped.ids);
-        locked.merge_list(F::Cast, &mut self.cast, scraped.cast);
-        locked.merge_list(F::Crew, &mut self.crew, scraped.crew);
-        locked.merge_list(F::Trailers, &mut self.trailers, scraped.trailers);
-        locked.merge_value(F::MovieSet, &mut self.set, scraped.set);
+        let merge = locked.merging(&self.ids, &scraped.ids);
+        merge.title(&mut self.title, scraped.title);
+        merge.value(F::OriginalTitle, &mut self.original_title, scraped.original_title);
+        merge.value(F::SortTitle, &mut self.sort_title, scraped.sort_title);
+        merge.value(F::Tagline, &mut self.tagline, scraped.tagline);
+        merge.value(F::Plot, &mut self.plot, scraped.plot);
+        merge.value(F::Plot, &mut self.outline, scraped.outline);
+        merge.value(F::ReleaseDate, &mut self.year, scraped.year);
+        merge.value(F::ReleaseDate, &mut self.release_date, scraped.release_date);
+        merge.value(F::Runtime, &mut self.runtime_minutes, scraped.runtime_minutes);
+        merge.value(F::Certification, &mut self.certification, scraped.certification);
+        merge.list(F::Genres, &mut self.genres, scraped.genres);
+        merge.tags(&mut self.tags, scraped.tags);
+        merge.list(F::Studios, &mut self.studios, scraped.studios);
+        merge.list(F::Countries, &mut self.countries, scraped.countries);
+        merge.list(F::Languages, &mut self.spoken_languages, scraped.spoken_languages);
+        merge.ratings(&mut self.ratings, scraped.ratings);
+        merge.value(F::Ratings, &mut self.top250, scraped.top250);
+        merge.ids(&mut self.ids, scraped.ids);
+        merge.list(F::Cast, &mut self.cast, scraped.cast);
+        merge.list(F::Crew, &mut self.crew, scraped.crew);
+        merge.list(F::Trailers, &mut self.trailers, scraped.trailers);
+        merge.value(F::MovieSet, &mut self.set, scraped.set);
     }
 }
 
@@ -179,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_merge_takes_new_values_and_keeps_what_the_provider_does_not_know() {
-        let mut movie = edited();
+        let mut movie = MovieMetadata { ids: vec![id(Provider::Imdb, "tt1"), id(Provider::Tmdb, "2")], ..edited() };
         movie.merge(scraped(), &LockedFields::default());
         let expected = MovieMetadata {
             plot: Some("My plot".to_owned()),
@@ -187,6 +189,20 @@ mod tests {
             ..scraped()
         };
         assert_eq!(movie, expected);
+    }
+
+    #[test]
+    fn a_corrected_match_leaves_nothing_of_the_wrong_title() {
+        let wrong = MovieMetadata {
+            tags: vec!["favourite".to_owned()],
+            top250: Some(7),
+            set: Some(SetReference::default()),
+            tagline: Some("Mine".to_owned()),
+            ..edited()
+        };
+        let mut movie = wrong.clone();
+        movie.merge(scraped(), &LockedFields { all: false, fields: [LockableField::Tagline].into() });
+        assert_eq!(movie, MovieMetadata { tags: wrong.tags, tagline: wrong.tagline, ..scraped() });
     }
 
     #[test]

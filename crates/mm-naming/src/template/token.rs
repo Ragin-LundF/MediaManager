@@ -162,7 +162,7 @@ const EPISODE: &[Token] = &[
 fn groups(kind: TemplateKind) -> &'static [&'static [Token]] {
     match kind {
         TemplateKind::MovieFolder | TemplateKind::MovieFile => &[MOVIE, MEDIA],
-        TemplateKind::ShowFolder => &[SHOW],
+        TemplateKind::ShowFolder => &[SHOW, &[Token::Parent]],
         TemplateKind::SeasonFolder => &[SHOW, SEASON],
         TemplateKind::EpisodeFile => &[EPISODE, SEASON, SHOW, MEDIA],
     }

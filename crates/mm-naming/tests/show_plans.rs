@@ -108,6 +108,19 @@ fn episodes_can_take_over_the_names_of_others() {
     assert_eq!(disk.files()[1..6], expected);
 }
 
+/// The names are at the same time folders that hold the files of others.
+#[test]
+fn files_that_swap_names_with_folders_take_a_detour() {
+    let mut show = dark("Dark (2017)");
+    show.order = EpisodeOrder::Dvd;
+    let templates = RenameTemplates { episode_file: "E${episodeNr2}".to_owned(), ..default() };
+    let episodes = [(1, "Season 01/E01.mkv/x.mkv", 2), (2, "Season 01/E02.mkv/x.mkv", 1)]
+        .map(|(aired, path, dvd)| with_dvd_number(episode(&show, 1, aired, "", &[path]), dvd));
+    let (plan, disk) = rename_show(&show, &[], &episodes, &templates, &[]);
+    assert_eq!(conflicts(&plan), []);
+    assert_eq!(disk.files()[1..3], ["Dark (2017)/Season 01/E01.mkv", "Dark (2017)/Season 01/E02.mkv"]);
+}
+
 #[test]
 fn a_conflict_of_one_episode_leaves_the_others_alone() {
     let show = dark("Dark (2017)");

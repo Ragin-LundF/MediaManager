@@ -92,7 +92,12 @@ impl Template {
         match self.kind {
             TemplateKind::MovieFile | TemplateKind::EpisodeFile => sanitize(&text),
             TemplateKind::MovieFolder | TemplateKind::ShowFolder | TemplateKind::SeasonFolder => {
-                let folders: Vec<String> = text.split('/').map(sanitize).filter(|name| !name.is_empty()).collect();
+                // Folders that exist keep their names, even those this crate would not choose.
+                let parent = text_of(values, Token::Parent, false, "");
+                let name = |name: &str| {
+                    if parent.split('/').any(|known| known == name) { name.to_owned() } else { sanitize(name) }
+                };
+                let folders: Vec<String> = text.split('/').map(name).filter(|name| !name.is_empty()).collect();
                 folders.join("/")
             }
         }

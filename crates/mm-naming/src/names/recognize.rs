@@ -10,6 +10,7 @@ use mm_domain::profile::Profile;
 use mm_parser::{artwork_season, classify, season_folder};
 
 use super::pattern::{BASE, own_patterns, without_base};
+use crate::discs::{home_of, video_name};
 use crate::paths::{fold, split_extension, strip_base};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +102,8 @@ fn video_of<'a>(folder: &str, stem: &'a str, videos: &[&str]) -> Option<(usize, 
     let folder = if folder.file_name().is_some_and(|name| name == "metadata") { folder.parent()? } else { folder };
     let candidates = videos.iter().enumerate().filter_map(|(index, video)| {
         let video = Path::new(video);
-        let base = video.file_stem()?.to_str()?;
-        (video.parent()? == folder).then(|| Some((index, strip_base(stem, base)?)))?
+        let video_folder = home_of(video).or(video.parent())?;
+        (video_folder == folder).then(|| Some((index, strip_base(stem, &video_name(video))?)))?
     });
     candidates.min_by_key(|(_, rest)| rest.len())
 }
