@@ -2,7 +2,7 @@
 
 use gpui_kit::Keystroke;
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, ShowId};
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
 use mm_domain::settings::{AppearanceSettings, ColorMode, UiLanguage};
 
 use super::{DOCUMENTARIES, KIDS, MOVIES, SERIES, titles};
@@ -108,14 +108,25 @@ fn route(path: &str, show: Show) -> Route {
         "movie" => Route::Movie(MovieId(id)),
         "show" => Route::Show(ShowId(id)),
         "sets" => Route::Sets(library),
+        // `movies-2` is the second set; 0 stands for a new one.
+        "set" => Route::Set(library, MovieSetId(index_of(argument))),
+        "editset" => Route::EditSet(library, MovieSetId(index_of(argument))),
         "match" => Route::Match(library, None),
         "edit" => Route::Edit(item),
+        "editmany" => {
+            let items = (0..8).map(|index| ItemRef::Movie(MovieId(titles::item_id(library, index))));
+            Route::EditMany(library, items.collect())
+        }
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
         "rename" => Route::Rename(library, None),
         "history" => Route::RenameHistory,
         "welcome" => Route::FirstRun,
         _ => Route::Library { id: library, show: Some(show) },
     }
+}
+
+fn index_of(argument: &str) -> i64 {
+    argument.split_once('-').and_then(|(_, index)| index.parse().ok()).unwrap_or_default()
 }
 
 fn library_id(name: &str) -> LibraryId {

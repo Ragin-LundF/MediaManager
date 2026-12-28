@@ -5,14 +5,18 @@ mod field;
 mod gap_label;
 mod icon;
 mod segments;
+mod select;
 mod shape;
+mod toggle;
 
 pub use button::PushButton;
 pub use field::{field, input};
 pub use gap_label::gap_label;
 pub use icon::icon;
 pub use segments::{Segment, segments};
+pub use select::select;
 pub use shape::{paint_polygon, shape_background};
+pub use toggle::toggle;
 
 use gpui_kit::{
     App, BoxShadow, Div, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,

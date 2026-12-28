@@ -129,7 +129,9 @@ impl RenderOnce for PushButton {
         let shape = (self.kind == Kind::Primary).then(|| {
             shape_background(colors.accent, Theme::hovered(colors.accent, colors.on_accent), cx).into_any_element()
         });
+        let selector = format!("PushButton {}", self.id);
         Button::new(self.id)
+            .debug_selector(move || selector)
             .accessibility_label(match self.hint {
                 Some(reason) => format!("{}, {reason}", self.label).into(),
                 None => self.label.clone(),

@@ -91,6 +91,14 @@ impl LibraryView {
         window.dispatch_action(Box::new(Go(route)), cx);
     }
 
+    /// The title `steps` away from `item` in the order shown here; after the last comes the first.
+    pub fn neighbour(&self, item: ItemRef, steps: isize) -> Option<ItemRef> {
+        let count = self.arranged.shown.len();
+        let position = self.shown_titles().position(|title| title.item() == item)?;
+        let next = (position + count).checked_add_signed(steps)? % count;
+        self.title(next).filter(|_| next != position).map(Title::item)
+    }
+
     /// Takes back the selection, then the filter.
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
         if !self.selection.is_empty() {

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 mm-app.workspace = true
 mm-domain.workspace = true
+mm-naming.workspace = true
 async-channel.workspace = true
 gpui-kit.workspace = true
 image.workspace = true

@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement as _, Window, div,
 };
+use mm_app::BulkChange;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::ItemRef;
 
@@ -38,8 +39,6 @@ enum Step {
     Run(Command),
     /// The names of the titles, for a shopping list.
     CopyList,
-    /// Not possible, and why.
-    Not(&'static str),
 }
 
 impl Bulk {
@@ -143,13 +142,13 @@ impl LibraryView {
         match bulk {
             Bulk::Edit => match items[..] {
                 [item] => Step::Open(Route::Edit(item)),
-                _ => Step::Not(t("bulk.edit_one")),
+                _ => Step::Open(Route::EditMany(self.library, Arc::from(items))),
             },
-            Bulk::Nfo => Step::Run(Command::WriteNfo(items)),
+            Bulk::Nfo => Step::Run(Command::WriteNfo(self.library, items)),
             Bulk::Rename => Step::Open(Route::Rename(self.library, Some(Arc::from(items)))),
-            Bulk::Artwork => Step::Run(Command::GetArtwork(items, None)),
-            Bulk::Watched => Step::Run(Command::SetWatched(items, true)),
-            Bulk::NotWatched => Step::Run(Command::SetWatched(items, false)),
+            Bulk::Artwork => Step::Run(Command::GetArtwork(self.library, items, None)),
+            Bulk::Watched => Step::Run(Command::Change(self.library, items, BulkChange::Watched(true))),
+            Bulk::NotWatched => Step::Run(Command::Change(self.library, items, BulkChange::Watched(false))),
             Bulk::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items)))),
         }
     }
@@ -160,9 +159,9 @@ impl LibraryView {
         match gap {
             Gap::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items())))),
             Gap::Name => Step::Open(Route::Rename(self.library, Some(Arc::from(items())))),
-            Gap::Poster => Step::Run(Command::GetArtwork(items(), Some(ArtworkKind::Poster))),
-            Gap::Backdrop => Step::Run(Command::GetArtwork(items(), Some(ArtworkKind::Fanart))),
-            Gap::Nfo => Step::Run(Command::WriteNfo(items())),
+            Gap::Poster => Step::Run(Command::GetArtwork(self.library, items(), Some(ArtworkKind::Poster))),
+            Gap::Backdrop => Step::Run(Command::GetArtwork(self.library, items(), Some(ArtworkKind::Fanart))),
+            Gap::Nfo => Step::Run(Command::WriteNfo(self.library, items())),
             Gap::Episodes => Step::CopyList,
         }
     }
@@ -171,7 +170,6 @@ impl LibraryView {
         match step {
             Step::Open(_) | Step::CopyList => None,
             Step::Run(command) => commands::obstacle(command, self.library, cx),
-            Step::Not(reason) => Some(reason),
         }
     }
 
@@ -190,7 +188,6 @@ impl LibraryView {
                 cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
                 toast(t("fix.copied"), window, cx);
             }
-            Step::Not(_) => {}
         }
     }
 }

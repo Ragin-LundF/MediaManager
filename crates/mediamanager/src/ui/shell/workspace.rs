@@ -1,18 +1,19 @@
 //! The content of the main window: title bar, rail and the current page.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    Action, AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use mm_domain::ids::{ItemRef, LibraryId};
 
 use super::{Page, palette, rail, title_bar};
 use crate::app::actions::{
-    AddLibrary, Back, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, ScanLibrary, ShowHistory, ShowMatch,
-    ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers, ToggleActivity,
+    AddLibrary, Back, CloseWindow, Go, LargerCovers, NextLayout, OpenLibrary, OpenPalette, Quit, ScanLibrary,
+    ShowHistory, ShowMatch, ShowPosters, ShowRename, ShowSets, ShowShelf, ShowTable, SmallerCovers, ToggleActivity,
 };
 use crate::app::add_library;
 use crate::app::arrange::Filter;
@@ -70,7 +71,7 @@ impl Workspace {
             let home = data.libraries().first().map_or(Route::FirstRun, |first| Route::library(first.id));
             self.library = None;
             self.libraries.retain(|id, _| LibraryData::global(cx).library(*id).is_some());
-            self.go(home, window, cx);
+            self.show(home, window, cx);
         }
         cx.notify();
     }
@@ -85,25 +86,67 @@ impl Workspace {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        let next = route.clone();
+        let go_on = move |workspace: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            workspace.show(next.clone(), window, cx);
+        };
+        if self.may_leave(go_on, window, cx) {
+            self.show(route, window, cx);
+        }
+    }
+
+    /// Whether the page lets go. If it has to ask first, `go_on` runs when the answer allows it.
+    fn may_leave(
+        &self,
+        go_on: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(guard) = self.page.guard.clone() else { return true };
+        let workspace = cx.entity().downgrade();
+        let go_on = move |window: &mut Window, cx: &mut App| {
+            let _ = workspace.update(cx, |workspace, cx| go_on(workspace, window, cx));
+        };
+        guard(Rc::new(go_on), window, cx)
+    }
+
+    fn show(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let page = build_page(&route, &mut self.libraries, window, cx);
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
         if matches!(self.route, Route::Library { .. }) {
             self.history.clear();
-        } else if self.route != old_route {
+        } else if self.route != old_route && !takes_the_place(&self.route, &old_route) {
             self.history.push((old_route, old_page));
         }
         self.arrived(window, cx);
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_leave(Self::show_last, window, cx) {
+            self.show_last(window, cx);
+        }
+    }
+
+    fn show_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((route, page)) = self.history.pop() {
             (self.route, self.page) = (route, page);
             self.arrived(window, cx);
         } else if let Some(library) =
             self.library.filter(|_| !matches!(self.route, Route::Library { .. } | Route::FirstRun))
         {
-            self.go(Route::library(library), window, cx);
+            self.show(Route::library(library), window, cx);
+        }
+    }
+
+    /// Lets the window close, or the app quit, unless the page has to ask first.
+    fn leave_by(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        let again = action.boxed_clone();
+        let go_on = move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            window.dispatch_action(again.boxed_clone(), cx);
+        };
+        if self.may_leave(go_on, window, cx) {
+            cx.propagate();
         }
     }
 
@@ -140,9 +183,25 @@ impl Workspace {
     }
 }
 
+/// Pages that `Back` does not return to: the last neighbour of a title, and a form that was left.
+fn takes_the_place(route: &Route, old: &Route) -> bool {
+    matches!(
+        (route, old),
+        (Route::Movie(_), Route::Movie(_))
+            | (Route::Show(_), Route::Show(_))
+            | (_, Route::Edit(_) | Route::EditMany(..) | Route::EditSet(..))
+    )
+}
+
 fn library_of(route: &Route, cx: &App) -> Option<LibraryId> {
     let item = match route {
-        Route::Library { id, .. } | Route::Sets(id) | Route::Match(id, _) | Route::Rename(id, _) => return Some(*id),
+        Route::Library { id, .. }
+        | Route::Sets(id)
+        | Route::Set(id, _)
+        | Route::EditSet(id, _)
+        | Route::Match(id, _)
+        | Route::EditMany(id, _)
+        | Route::Rename(id, _) => return Some(*id),
         Route::Movie(id) => ItemRef::Movie(*id),
         Route::Show(id) => ItemRef::Show(*id),
         Route::Edit(item) | Route::Artwork(item, _) => *item,
@@ -160,26 +219,37 @@ fn build_page(
 ) -> Page {
     match route {
         Route::Library { id, show } => {
-            let view = libraries
-                .entry(*id)
-                .or_insert_with(|| cx.new(|cx| LibraryView::new(*id, Filter::default(), cx)))
-                .clone();
+            let view = library_view(*id, libraries, cx);
             if let Some(show) = show {
                 view.update(cx, |view, cx| view.show(show.clone(), cx));
             }
             Page::new(&view, cx)
         }
-        Route::Movie(id) => movie::page(*id, window, cx),
+        Route::Movie(id) => {
+            let library = library_of(route, cx).map(|library| library_view(library, libraries, cx));
+            movie::page(*id, library, window, cx)
+        }
         Route::Show(id) => tv::page(*id, window, cx),
         Route::Sets(library) => sets::page(*library, window, cx),
+        Route::Set(library, set) => sets::set_page(*library, *set, window, cx),
+        Route::EditSet(library, set) => sets::edit_page(*library, *set, window, cx),
         Route::Match(library, titles) => scrape::page(*library, titles.as_deref(), window, cx),
         Route::Edit(ItemRef::Movie(id)) => movie::edit_page(*id, window, cx),
         Route::Edit(item) => tv::edit_page(*item, window, cx),
+        Route::EditMany(library, items) => movie::bulk_edit_page(*library, items, window, cx),
         Route::Artwork(item, kind) => artwork::page(*item, *kind, window, cx),
         Route::Rename(library, titles) => rename::page(*library, titles.as_deref(), window, cx),
         Route::RenameHistory => rename::history_page(window, cx),
         Route::FirstRun => firstrun::page(window, cx),
     }
+}
+
+fn library_view(
+    id: LibraryId,
+    libraries: &mut HashMap<LibraryId, Entity<LibraryView>>,
+    cx: &mut App,
+) -> Entity<LibraryView> {
+    libraries.entry(id).or_insert_with(|| cx.new(|cx| LibraryView::new(id, Filter::default(), cx))).clone()
 }
 
 impl Render for Workspace {
@@ -205,6 +275,10 @@ impl Render for Workspace {
             .text_size(theme.text.body)
             .on_action(cx.listener(|workspace, action: &Go, window, cx| workspace.go(action.0.clone(), window, cx)))
             .on_action(cx.listener(|workspace, _: &Back, window, cx| workspace.back(window, cx)))
+            .on_action(
+                cx.listener(|workspace, action: &CloseWindow, window, cx| workspace.leave_by(action, window, cx)),
+            )
+            .on_action(cx.listener(|workspace, action: &Quit, window, cx| workspace.leave_by(action, window, cx)))
             .on_action(cx.listener(|workspace, action: &OpenLibrary, window, cx| {
                 if let Some(library) = LibraryData::global(cx).libraries().get(action.0) {
                     workspace.go(Route::library(library.id), window, cx);

@@ -195,7 +195,14 @@ fn render(key: &Key, load: &LoadImage) -> Option<Arc<RenderImage>> {
         Key::Cover(image, width) => match load(*image, *width)? {
             ImageBytes::Svg(source) => {
                 let tree = svg::parse(&source).ok()?;
-                svg::rasterize(&tree, *width, *width * 3 / 2).map(from_pixmap)
+                let share = tree.size().height() / tree.size().width();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    clippy::cast_sign_loss,
+                    reason = "small sizes"
+                )]
+                svg::rasterize(&tree, *width, (*width as f32 * share).round() as u32).map(from_pixmap)
             }
             ImageBytes::Encoded(bytes) => decode(&bytes, *width),
         },

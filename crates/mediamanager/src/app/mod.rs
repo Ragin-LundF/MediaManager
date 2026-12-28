@@ -7,6 +7,7 @@ pub mod backend;
 pub mod commands;
 pub mod criteria;
 pub mod demo;
+pub mod edit_values;
 pub mod field;
 pub mod i18n;
 pub mod library_data;

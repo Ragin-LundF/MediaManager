@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, ShowId};
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
 
 use super::title::Gap;
 
@@ -17,9 +17,14 @@ pub enum Route {
     Movie(MovieId),
     Show(ShowId),
     Sets(LibraryId),
+    Set(LibraryId, MovieSetId),
+    /// The texts of a set, or a new one: [`MovieSetId::NEW`].
+    EditSet(LibraryId, MovieSetId),
     /// The files of a library that have no title yet, or the given titles.
     Match(LibraryId, Option<Arc<[ItemRef]>>),
     Edit(ItemRef),
+    /// What several titles have in common.
+    EditMany(LibraryId, Arc<[ItemRef]>),
     Artwork(ItemRef, ArtworkKind),
     /// The files of a library whose names differ, or the given titles.
     Rename(LibraryId, Option<Arc<[ItemRef]>>),

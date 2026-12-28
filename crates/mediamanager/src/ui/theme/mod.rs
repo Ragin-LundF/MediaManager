@@ -71,7 +71,8 @@ pub fn theme(cx: &App) -> Rc<Theme> {
 }
 
 impl Theme {
-    fn new(name: &str, dark: bool) -> Self {
+    /// Views use [`theme`]; only previews of other themes build one.
+    pub fn new(name: &str, dark: bool) -> Self {
         let name = THEMES.into_iter().find(|known| *known == name).unwrap_or(THEMES[0]);
         let tokens = &TOKENS.themes[name];
         let colors = if dark { &tokens.dark } else { &tokens.light }.clone();
@@ -159,6 +160,11 @@ impl Theme {
     #[allow(dead_code, reason = "the features of wave 4 use the rest")]
     pub fn open() -> Transition {
         eased(TOKENS.motion.open, TOKENS.motion.ease_out)
+    }
+
+    /// How long [`Self::open`] takes, for movements that run once.
+    pub fn open_time() -> Duration {
+        Duration::from_millis(TOKENS.motion.open)
     }
 }
 

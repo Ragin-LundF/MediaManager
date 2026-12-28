@@ -48,4 +48,13 @@ pub const TEXTS: &[Text] = &[
     ("error.rate_limited", "Too many requests. Try again later.", "Zu viele Anfragen. Versuche es später erneut."),
     ("error.unauthorized", "The API key is missing or wrong.", "Der API-Schlüssel fehlt oder ist falsch."),
     ("error.no_match", "No title fits well enough.", "Kein Titel passt gut genug."),
+    ("error.no_title", "A title is needed.", "Ein Titel ist nötig."),
+    ("error.locked", "This title is locked.", "Dieser Titel ist gesperrt."),
+    ("error.not_matched", "Match this title first.", "Ordne diesen Titel zuerst zu."),
+    (
+        "error.unused_artwork",
+        "None of your media servers shows this kind of image.",
+        "Keiner deiner Medienserver zeigt diese Art von Bild.",
+    ),
+    ("error.template", "The naming rule has a mistake.", "Die Namensregel hat einen Fehler."),
 ];

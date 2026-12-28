@@ -1,12 +1,10 @@
 //! Words for the facts of a title: filter values and table cells.
 
-use mm_domain::release::{MediaSource, Resolution};
-use mm_domain::streams::HdrFormat;
-
 use crate::app::criteria::{Criterion, Facet};
 use crate::app::field::Field;
 use crate::app::i18n::{self, decimal, t, tr};
 use crate::app::title::{Title, TitleRow};
+use crate::ui::widgets::media::{codec_text, hdr_text, resolution_text, source_text};
 
 pub fn facet_text(facet: Facet) -> &'static str {
     match facet {
@@ -87,58 +85,4 @@ pub fn cell_text(title: &Title, field: Field) -> String {
         _ => None,
     };
     text.unwrap_or_default()
-}
-
-fn resolution_text(resolution: Resolution) -> &'static str {
-    match resolution {
-        Resolution::Sd => "SD",
-        Resolution::P576 => "576p",
-        Resolution::P720 => "720p",
-        Resolution::P1080 => "1080p",
-        Resolution::P1440 => "1440p",
-        Resolution::P2160 => "2160p",
-        Resolution::P4320 => "4320p",
-    }
-}
-
-fn hdr_text(format: HdrFormat) -> &'static str {
-    match format {
-        HdrFormat::Hlg => "HLG",
-        HdrFormat::Hdr10 => "HDR10",
-        HdrFormat::Hdr10Plus => "HDR10+",
-        HdrFormat::DolbyVision => "Dolby Vision",
-    }
-}
-
-fn source_text(source: MediaSource) -> &'static str {
-    match source {
-        MediaSource::UhdBluray => "UHD Blu-ray",
-        MediaSource::Bluray => "Blu-ray",
-        MediaSource::HdDvd => "HD DVD",
-        MediaSource::Dvd => "DVD",
-        MediaSource::DvdScreener => "DVD Screener",
-        MediaSource::WebDl => "WEB-DL",
-        MediaSource::WebRip => "WEBRip",
-        MediaSource::Stream => "Stream",
-        MediaSource::HdRip => "HDRip",
-        MediaSource::Tv => "TV",
-        MediaSource::DVhs => "D-VHS",
-        MediaSource::Vhs => "VHS",
-        MediaSource::LaserDisc => "LaserDisc",
-        MediaSource::R5 => "R5",
-        MediaSource::Telecine => "Telecine",
-        MediaSource::Telesync => "Telesync",
-        MediaSource::Cam => "Cam",
-    }
-}
-
-/// `ffprobe` names: "hevc" is H.265 on every box.
-fn codec_text(codec: &str) -> String {
-    match codec.to_lowercase().as_str() {
-        "h264" | "avc" | "x264" => "H.264".to_owned(),
-        "hevc" | "h265" | "x265" => "H.265".to_owned(),
-        "mpeg2video" => "MPEG-2".to_owned(),
-        "mpeg4" => "MPEG-4".to_owned(),
-        other => other.to_uppercase(),
-    }
 }

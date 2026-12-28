@@ -170,6 +170,20 @@ impl PosterArt {
     }
 }
 
+impl PosterArt {
+    /// The scene alone, 16:9.
+    pub fn backdrop_svg(&self) -> String {
+        let mut random = Random::new(self.seed.wrapping_mul(7919).wrapping_add(13));
+        let palette = PALETTES[self.palette].map(rgb);
+        random.next();
+        let scene = scenes::paint(self.scene, &mut random, palette);
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 100 200 112.5"><rect y="100" width="200" height="120" fill="{}"/>{scene}</svg>"#,
+            hex(palette[0])
+        )
+    }
+}
+
 fn wrap(title: &str, longest: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in title.split(' ') {

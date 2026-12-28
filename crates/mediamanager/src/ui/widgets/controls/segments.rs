@@ -13,10 +13,10 @@ type OnChoose = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// One of a few choices that exclude each other.
 pub struct Segment {
-    label: SharedString,
+    pub(super) label: SharedString,
     icon: Option<&'static str>,
-    selected: bool,
-    on_choose: OnChoose,
+    pub(super) selected: bool,
+    pub(super) on_choose: OnChoose,
 }
 
 impl Segment {

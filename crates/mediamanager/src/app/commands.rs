@@ -2,43 +2,50 @@
 //! that cannot work now, and call [`run`]. What comes of it arrives through `LibraryData` or as a toast.
 
 use gpui_kit::{App, Window};
+use mm_app::BulkChange;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId};
 
-use super::backend::Backend;
+use super::backend::{Backend, error_text};
 use super::i18n::t;
 use super::library_data::{LibraryData, Trouble};
-use crate::ui::widgets::toast;
+use crate::ui::widgets::{toast, toast_anywhere};
 
+/// The items of a command belong to its library.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Reads the folders of a library again.
     Scan(LibraryId),
-    WriteNfo(Vec<ItemRef>),
+    WriteNfo(LibraryId, Vec<ItemRef>),
     /// Downloads the best artwork: one kind, or all that the library lacks.
-    GetArtwork(Vec<ItemRef>, Option<ArtworkKind>),
-    SetWatched(Vec<ItemRef>, bool),
+    GetArtwork(LibraryId, Vec<ItemRef>, Option<ArtworkKind>),
+    Change(LibraryId, Vec<ItemRef>, BulkChange),
+    /// Forgets the items; their files stay.
+    Remove(Vec<ItemRef>),
+    /// Moves the items with their files to the trash.
+    Trash(LibraryId, Vec<ItemRef>),
 }
 
 /// Why `command` cannot run on titles of `library` now, for a tooltip. `None` when it can.
 pub fn obstacle(command: &Command, library: LibraryId, cx: &App) -> Option<&'static str> {
+    match command {
+        // Finds out whether the drive is back.
+        Command::Scan(_) | Command::Remove(_) => Backend::app(cx).is_none().then(|| t("command.demo")),
+        _ => no_changes(library, cx),
+    }
+}
+
+/// Why nothing of `library` can be changed now.
+pub fn no_changes(library: LibraryId, cx: &App) -> Option<&'static str> {
     if Backend::app(cx).is_none() {
         return Some(t("command.demo"));
     }
     let trouble = LibraryData::global(cx).trouble(library);
-    match command {
-        // Finds out whether the drive is back.
-        Command::Scan(_) => None,
-        _ if matches!(trouble, Some(Trouble::DriveMissing { is_whole_library: true, .. })) => {
-            Some(t("command.offline"))
-        }
-        // B11: call the use case in `run` and remove the command from this line.
-        Command::WriteNfo(_) | Command::GetArtwork(..) | Command::SetWatched(..) => Some(t("command.not_ready")),
-    }
+    let is_offline = matches!(trouble, Some(Trouble::DriveMissing { is_whole_library: true, .. }));
+    is_offline.then(|| t("command.offline"))
 }
 
 /// Starts `command`. Progress shows in the activity, problems as a toast.
-#[expect(clippy::needless_pass_by_value, reason = "use cases will take the items")]
 pub fn run(command: Command, window: &mut Window, cx: &mut App) {
     let Some(app) = Backend::app(cx) else {
         toast(t("command.demo"), window, cx);
@@ -48,8 +55,26 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
         Command::Scan(library) => {
             app.start_scan(library);
         }
-        Command::WriteNfo(_) | Command::GetArtwork(..) | Command::SetWatched(..) => {
-            toast(t("command.not_ready"), window, cx);
+        Command::WriteNfo(library, items) => {
+            app.start_nfo_write(library, items, false);
+        }
+        Command::GetArtwork(library, items, kind) => {
+            app.start_artwork(library, items, kind.map(|kind| vec![kind]));
+        }
+        Command::Change(library, items, change) => {
+            app.start_change(library, items, change);
+        }
+        Command::Trash(library, items) => {
+            app.start_trash(library, items);
+        }
+        Command::Remove(items) => {
+            let removed = app.remove_items(items);
+            cx.spawn(async move |cx| {
+                if let Err(error) = removed.await {
+                    cx.update(|cx| toast_anywhere(error_text(&error), cx));
+                }
+            })
+            .detach();
         }
     }
 }

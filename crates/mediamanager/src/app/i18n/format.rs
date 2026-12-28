@@ -28,6 +28,9 @@ pub fn decimal(value: f32) -> String {
 /// A file size: 42.5 GB or 42,5 GB.
 #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "one decimal place is shown")]
 pub fn size(bytes: u64) -> String {
+    if bytes < 1_000_000 {
+        return format!("{} KB", bytes.div_ceil(1000));
+    }
     let (unit, name) = match bytes {
         0..1_000_000_000 => (1e6, "MB"),
         1_000_000_000..1_000_000_000_000 => (1e9, "GB"),
@@ -83,6 +86,7 @@ mod tests {
     #[test]
     fn values_read_well() {
         assert_eq!(number(5_214), "5,214");
+        assert_eq!(size(5_200), "6 KB");
         assert_eq!(size(734_003_200), "734.0 MB");
         assert_eq!(size(12_300_000_000), "12.3 GB");
         assert_eq!(date(Timestamp(1_798_416_000)), "2026-12-28");

@@ -6,7 +6,7 @@ mod gap;
 mod layout;
 mod spine;
 
-pub use board::board;
+pub use board::{board, board_of};
 pub use cover::{Standing, cover, hole, poster_or_sleeve};
 pub use gap::{gap_icon, gap_text};
 pub use layout::{Wall, shelf_rows};

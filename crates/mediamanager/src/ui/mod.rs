@@ -1,6 +1,7 @@
 //! Everything on screen: the frame (`shell`), the shared parts (`theme`, `images`, `widgets`) and one folder per feature.
 
 pub mod artwork;
+pub mod edit;
 pub mod firstrun;
 pub mod images;
 pub mod jobs;

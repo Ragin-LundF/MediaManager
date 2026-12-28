@@ -37,8 +37,6 @@ pub const TEXTS: &[Text] = &[
     ("bulk.artwork", "Get artwork", "Bilder laden"),
     ("bulk.watched", "Mark as watched", "Als gesehen markieren"),
     ("bulk.not_watched", "Mark as not watched", "Als nicht gesehen markieren"),
-    ("bulk.edit_one", "Only one title at a time", "Nur ein Titel auf einmal"),
-    ("command.not_ready", "Not available yet", "Noch nicht verfügbar"),
     ("command.demo", "Not in the demo", "Nicht in der Demo"),
     ("command.offline", "The drive is not connected", "Das Laufwerk ist nicht verbunden"),
     ("filter.title", "Filter", "Filter"),

@@ -14,11 +14,12 @@ use gpui_kit::{
 
 use crate::app::i18n::t;
 use crate::ui::theme::theme;
+use crate::ui::widgets::controls::PushButton;
 
 /// One at a time: a newer one replaces the last.
 struct Toast;
 
-type OnUndo = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn toast(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     show(text.into(), None, window, cx);
@@ -45,7 +46,7 @@ pub fn toast_with_undo(
     show(text.into(), Some(Rc::new(on_undo)), window, cx);
 }
 
-fn show(text: SharedString, on_undo: Option<OnUndo>, window: &mut Window, cx: &mut App) {
+fn show(text: SharedString, on_undo: Option<OnClick>, window: &mut Window, cx: &mut App) {
     let theme = theme(cx);
     let note = Notification::new()
         .id::<Toast>()
@@ -106,5 +107,32 @@ pub fn confirm(
             on_confirm(window, cx);
             true
         })
+    });
+}
+
+/// Asks what happens to changes before their page is left. Closing the question stays on the page.
+pub fn ask_to_save(
+    on_save: impl Fn(&mut Window, &mut App) + 'static,
+    on_discard: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (on_save, on_discard) = (Rc::new(on_save), Rc::new(on_discard));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let choice = |id: &'static str, text: &'static str, action: OnClick| {
+            PushButton::new(id, text).on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                action(window, cx);
+            })
+        };
+        let buttons = div()
+            .flex()
+            .w_full()
+            .justify_end()
+            .gap(px(8.))
+            .child(choice("discard", t("form.discard"), on_discard.clone()).quiet())
+            .child(choice("keep", t("form.keep_editing"), Rc::new(|_, _| {})))
+            .child(choice("save", t("common.save"), on_save.clone()).primary());
+        dialog.title(t("form.leave")).description(t("form.leave_text")).footer(buttons)
     });
 }

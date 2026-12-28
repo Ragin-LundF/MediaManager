@@ -4,6 +4,7 @@
 
 mod art;
 pub mod link;
+pub mod movie;
 mod titles;
 
 use std::collections::HashMap;
@@ -22,15 +23,17 @@ pub const MOVIES: LibraryId = LibraryId(1);
 pub const SERIES: LibraryId = LibraryId(2);
 const KIDS: LibraryId = LibraryId(3);
 const DOCUMENTARIES: LibraryId = LibraryId(4);
+const MOVIE_COUNT: usize = 5214;
+const DOCUMENTARY_COUNT: usize = 640;
 
 /// Fills the app with demo data. `german` picks the names of the libraries, which are user data otherwise. `state` puts
 /// the movies into one of the states of [`link::Link::state`].
 pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
     let shelves = [
-        (MOVIES, titles::movies(MOVIES, 5214, titles::MOVIES)),
+        (MOVIES, titles::movies(MOVIES, MOVIE_COUNT, titles::MOVIES)),
         (SERIES, titles::shows(SERIES, 412, titles::SERIES)),
         (KIDS, titles::shows(KIDS, 86, titles::KIDS)),
-        (DOCUMENTARIES, titles::movies(DOCUMENTARIES, 640, &[])),
+        (DOCUMENTARIES, titles::movies(DOCUMENTARIES, DOCUMENTARY_COUNT, &[])),
     ];
     let mut art = HashMap::new();
     let mut titles = Vec::new();
@@ -44,7 +47,12 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
         }
         titles.push((library, rows));
     }
-    let load: LoadImage = Arc::new(move |image, _| art.get(&image).map(|poster| ImageBytes::Svg(poster.svg())));
+    let load: LoadImage = Arc::new(move |image, _| {
+        if let Some(backdrop) = movie::backdrop_owner(image) {
+            return art.get(&backdrop).map(|poster| ImageBytes::Svg(poster.backdrop_svg()));
+        }
+        art.get(&image).map(|poster| ImageBytes::Svg(poster.svg()))
+    });
     let mut data = LibraryData::new(load);
     data.set_libraries(libraries(german));
     for (library, rows) in titles {
@@ -67,7 +75,7 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
 
 #[cfg(test)]
 pub fn movies() -> Vec<super::title::Title> {
-    titles::movies(MOVIES, 5214, titles::MOVIES).into_iter().map(|movie| movie.title).collect()
+    titles::movies(MOVIES, MOVIE_COUNT, titles::MOVIES).into_iter().map(|movie| movie.title).collect()
 }
 
 fn libraries(german: bool) -> Vec<Library> {

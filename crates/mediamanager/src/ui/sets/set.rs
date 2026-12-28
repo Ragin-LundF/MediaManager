@@ -1,0 +1,341 @@
+//! One set: its movies in their order. Every change is saved at once and can be taken back.
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, div, px, relative,
+};
+use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId};
+use mm_domain::movies::MovieSet;
+
+use super::{Movies, color, count_text};
+use crate::app::actions::{Back, EditTitle, Go};
+use crate::app::backend::{self, code_text, error_text};
+use crate::app::commands;
+use crate::app::i18n::{t, tr};
+use crate::app::library_data::LibraryData;
+use crate::app::route::Route;
+use crate::app::title::Title;
+use crate::ui::shell::Page;
+use crate::ui::theme::theme;
+use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::shelf::{Standing, cover};
+use crate::ui::widgets::{confirm, crumb, empty, toast, toast_with_undo};
+
+const COVER_WIDTH: f32 = 132.;
+
+pub fn page(library: LibraryId, id: MovieSetId, window: &mut Window, cx: &mut App) -> Page {
+    let view = cx.new(|cx| SetPage::new(library, id, window, cx));
+    Page::new(&view, cx)
+}
+
+pub(super) struct SetPage {
+    pub(super) library: LibraryId,
+    id: MovieSetId,
+    pub(super) movies: Movies,
+    /// All of them: a movie that is added leaves its old one.
+    pub(super) sets: Vec<MovieSet>,
+    problem: Option<SharedString>,
+    pub(super) search: Entity<InputState>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    loading: Task<()>,
+    /// Runs while a change is being saved; one that follows meanwhile is saved after it.
+    saving: Option<Task<()>>,
+    changed_again: bool,
+    _subscriptions: [Subscription; 3],
+}
+
+impl SetPage {
+    fn new(library: LibraryId, id: MovieSetId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("sets.search")));
+        let subscriptions = [
+            cx.observe_global::<LibraryData>(|page, cx| {
+                if page.movies.update(page.library, cx) {
+                    page.load(cx);
+                }
+                cx.notify();
+            }),
+            cx.on_focus(&focus, window, |page, _, cx| page.load(cx)),
+            cx.subscribe_in(&search, window, |page, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => page.add_first(window, cx),
+                _ => cx.notify(),
+            }),
+        ];
+        let mut page = Self {
+            library,
+            id,
+            movies: Movies::default(),
+            sets: Vec::new(),
+            problem: None,
+            search,
+            focus,
+            scroll: ScrollHandle::new(),
+            loading: Task::ready(()),
+            saving: None,
+            changed_again: false,
+            _subscriptions: subscriptions,
+        };
+        page.movies.update(library, cx);
+        page.load(cx);
+        page
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        // What is shown is newer than what is stored.
+        if self.saving.is_some() {
+            return;
+        }
+        let sets = backend::movie_sets(cx);
+        self.loading = cx.spawn(async move |page, cx| {
+            let sets = sets.await;
+            let _ = page.update(cx, |page, cx| {
+                match sets {
+                    Ok(sets) => {
+                        page.problem = sets.iter().all(|set| set.id != page.id).then(|| t("error.gone").into());
+                        page.sets = sets;
+                    }
+                    Err(error) => page.problem = Some(error_text(&error).into()),
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    pub(super) fn set(&self) -> Option<&MovieSet> {
+        self.sets.iter().find(|set| set.id == self.id)
+    }
+
+    /// Shows the new order at once and saves it.
+    pub(super) fn change(&mut self, movies: &[MovieId], window: &mut Window, cx: &mut Context<Self>) {
+        if commands::no_changes(self.library, cx).is_some() {
+            return;
+        }
+        let id = self.id;
+        for set in &mut self.sets {
+            if set.id == id {
+                set.movies = movies.to_vec();
+            } else {
+                set.movies.retain(|movie| !movies.contains(movie));
+            }
+        }
+        self.loading = Task::ready(());
+        cx.notify();
+        if self.saving.is_some() {
+            self.changed_again = true;
+        } else {
+            self.save(window, cx);
+        }
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(set) = self.set().cloned() else { return };
+        let saved = backend::save_movie_set(set, cx);
+        self.saving = Some(cx.spawn_in(window, async move |page, cx| {
+            let saved = saved.await;
+            let _ = page.update_in(cx, |page, window, cx| {
+                page.saving = None;
+                match saved {
+                    Err(error) => {
+                        toast(error_text(&error), window, cx);
+                        page.changed_again = false;
+                        // Back to what is stored.
+                        page.load(cx);
+                    }
+                    Ok(saved) => {
+                        if let Some(first) = saved.problems.first() {
+                            let values: [(&str, &dyn std::fmt::Display); 2] =
+                                [("n", &saved.problems.len()), ("cause", &code_text(first.code))];
+                            toast(tr("form.saved_without_files", &values), window, cx);
+                        }
+                        if std::mem::take(&mut page.changed_again) {
+                            page.save(window, cx);
+                        }
+                    }
+                }
+            });
+        }));
+    }
+
+    fn take_out(&mut self, movie: MovieId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.set().map(|set| set.movies.clone()) else { return };
+        let name = self.title(movie, cx).map_or_default(|title| title.name().to_owned());
+        let others: Vec<MovieId> = before.iter().copied().filter(|other| *other != movie).collect();
+        self.change(&others, window, cx);
+        let page = cx.weak_entity();
+        let undo = move |window: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| page.change(&before, window, cx));
+        };
+        toast_with_undo(tr("sets.taken_out", &[("name", &name)]), undo, window, cx);
+    }
+
+    fn shift(&mut self, index: usize, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut movies) = self.set().map(|set| set.movies.clone()) else { return };
+        if let Some(to) = index.checked_add_signed(by).filter(|to| *to < movies.len()) {
+            movies.swap(index, to);
+            self.change(&movies, window, cx);
+        }
+    }
+
+    /// A set may hold movies of other libraries too.
+    fn title<'a>(&'a self, movie: MovieId, cx: &'a App) -> Option<&'a Title> {
+        let elsewhere = || LibraryData::global(cx).find(ItemRef::Movie(movie)).map(|(_, title)| title);
+        self.movies.get(movie).or_else(elsewhere)
+    }
+
+    fn header(&self, set: &MovieSet, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let hint = commands::no_changes(self.library, cx);
+        let page = cx.entity();
+        let name = set.name.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .debug_selector(|| "set-name".into())
+                    .font_family(theme.font_title.clone())
+                    .font_weight(theme.title_weight)
+                    .text_size(theme.text.h1 * theme.title_scale)
+                    .line_height(relative(1.1))
+                    .child(theme.title_case(&set.name)),
+            )
+            .child(div().text_color(theme.colors.text_muted).child(count_text(set.movies.len())))
+            .children(
+                set.plot.clone().map(|plot| {
+                    div().max_w(px(720.)).text_size(theme.text.lead).line_height(relative(1.55)).child(plot)
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .my(px(8.))
+                    .child(
+                        PushButton::new("edit", t("sets.edit"))
+                            .primary()
+                            .with_icon("pencil")
+                            .key("E")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(EditTitle), cx)),
+                    )
+                    .child(PushButton::new("delete", t("sets.delete")).with_icon("trash").hint(hint).on_click(
+                        move |_, window, cx| {
+                            let page = page.clone();
+                            let delete = move |window: &mut Window, cx: &mut App| {
+                                page.update(cx, |page, cx| page.delete(window, cx));
+                            };
+                            let title = tr("sets.delete_ask", &[("name", &name)]);
+                            confirm(title, t("sets.delete_text"), t("sets.delete"), true, delete, window, cx);
+                        },
+                    )),
+            )
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let removed = backend::remove_movie_set(self.id, cx);
+        self.loading = cx.spawn_in(window, async move |_, cx| {
+            let removed = removed.await;
+            let _ = cx.update(|window, cx| match removed {
+                Ok(_) => window.dispatch_action(Box::new(Back), cx),
+                Err(error) => toast(error_text(&error), window, cx),
+            });
+        });
+    }
+
+    fn covers(&self, set: &MovieSet, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let color = color(self.library, cx);
+        let can_change = commands::no_changes(self.library, cx).is_none();
+        let last = set.movies.len().saturating_sub(1);
+        let mut covers: Vec<AnyElement> = Vec::new();
+        for (index, id) in set.movies.iter().copied().enumerate() {
+            // Its library is still loading.
+            let Some(title) = self.title(id, cx).cloned() else { continue };
+            let front = cover(("movie", index), &title, color, px(COVER_WIDTH), Standing::default(), window, cx)
+                .focusable(true)
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(Go(Route::Movie(id))), cx));
+            let tools = div()
+                .flex()
+                .justify_between()
+                .child(
+                    PushButton::icon(("earlier", index), "chevron-left", t("sets.earlier"))
+                        .disabled(!can_change || index == 0)
+                        .on_click(cx.listener(move |page, _, window, cx| page.shift(index, -1, window, cx))),
+                )
+                .child(
+                    PushButton::icon(("take-out", index), "x", t("sets.take_out"))
+                        .disabled(!can_change)
+                        .on_click(cx.listener(move |page, _, window, cx| page.take_out(id, window, cx))),
+                )
+                .child(
+                    PushButton::icon(("later", index), "chevron-right", t("sets.later"))
+                        .disabled(!can_change || index == last)
+                        .on_click(cx.listener(move |page, _, window, cx| page.shift(index, 1, window, cx))),
+                );
+            let year = title.year().map_or_else(String::new, |year| year.to_string());
+            covers.push(
+                div()
+                    .debug_selector(|| format!("set-movie-{index}"))
+                    .flex()
+                    .flex_col()
+                    .w(px(COVER_WIDTH))
+                    .gap(px(4.))
+                    .child(front)
+                    .child(div().mt(px(6.)).truncate().child(title.name().to_owned()))
+                    .child(div().text_size(theme.text.small).text_color(theme.colors.text_muted).child(year))
+                    .child(tools)
+                    .into_any_element(),
+            );
+        }
+        div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(24.)).pt(px(12.)).children(covers)
+    }
+}
+
+impl Focusable for SetPage {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for SetPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let set = self.set().cloned();
+        let content = match (set, &self.problem) {
+            (_, Some(text)) => empty(t("sets.not_there"), text, false, vec![], cx).into_any_element(),
+            (None, None) => div().flex_1().into_any_element(),
+            (Some(set), None) => div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("set")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .px(px(32.))
+                        .pb(px(32.))
+                        .child(self.header(&set, cx))
+                        .child(self.covers(&set, window, cx))
+                        .child(self.add_movies(&set, window, cx)),
+                )
+                .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)))
+                .into_any_element(),
+        };
+        div()
+            .debug_selector(|| "set-page".into())
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_action(cx.listener(|page, _: &EditTitle, window, cx| {
+                window.dispatch_action(Box::new(Go(Route::EditSet(page.library, page.id))), cx);
+            }))
+            .child(crumb(t("shell.sets")))
+            .child(content)
+    }
+}

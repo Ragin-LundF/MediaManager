@@ -2,7 +2,7 @@ use gpui_kit::{
     App, Bounds, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _, canvas, div, fill, point, px, size,
 };
 
-use crate::ui::theme::{BoardPattern, theme};
+use crate::ui::theme::{BoardPattern, Theme, theme};
 use crate::ui::widgets::controls::paint_polygon;
 
 /// Distance between the screws of the steel board.
@@ -10,7 +10,11 @@ const SCREWS: f32 = 24.;
 
 /// The board that covers and spines stand on, as wide as its parent.
 pub fn board(cx: &App) -> impl IntoElement + use<> {
-    let theme = theme(cx);
+    board_of(&theme(cx))
+}
+
+/// The board of any theme, for previews.
+pub fn board_of(theme: &Theme) -> impl IntoElement + use<> {
     let colors = theme.colors.clone();
     let base = div().w_full().flex_none().h(theme.board_height);
     match theme.board {

@@ -1,0 +1,88 @@
+//! System: scanning, the tool for technical data, and where the app keeps its own data.
+
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
+    Window, div, px,
+};
+
+use super::word_list::WordList;
+use crate::app::i18n::t;
+use crate::ui::settings::edits::{change_settings, settings};
+use crate::ui::settings::row::{SettingRow, section};
+use crate::ui::widgets::controls::PushButton;
+
+pub struct SystemPane {
+    skipped: Entity<WordList>,
+    bad_words: Entity<WordList>,
+}
+
+impl SystemPane {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let skipped = cx.new(|cx| {
+            WordList::new(
+                "settings.skipped_folders",
+                "settings.skipped_folders_detail",
+                |settings| &mut settings.scan.skipped_folders,
+                window,
+                cx,
+            )
+        });
+        let bad_words = cx.new(|cx| {
+            WordList::new(
+                "settings.bad_words",
+                "settings.bad_words_detail",
+                |settings| &mut settings.scan.bad_words,
+                window,
+                cx,
+            )
+        });
+        Self { skipped, bad_words }
+    }
+}
+
+impl Render for SystemPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .child(section(t("settings.scanning"), cx))
+            .child(self.skipped.clone())
+            .child(self.bad_words.clone())
+            .child(section(t("settings.tools"), cx))
+            .child(ffprobe(cx))
+            .child(section(t("settings.about"), cx))
+            .child(SettingRow::new("settings.deleted_files").detail(t("settings.deleted_files_detail")))
+            .child(SettingRow::new("settings.version").control(env!("CARGO_PKG_VERSION")))
+    }
+}
+
+fn ffprobe(cx: &App) -> SettingRow {
+    let path = settings(cx).scan.ffprobe_path.as_ref();
+    let reset = path.map(|_| {
+        PushButton::new("reset-ffprobe", t("settings.find_itself"))
+            .quiet()
+            .on_click(|_, _, cx| change_settings(cx, |settings| settings.scan.ffprobe_path = None))
+    });
+    let choose = PushButton::new("choose-ffprobe", t("settings.choose")).on_click(|_, _, cx| choose_ffprobe(cx));
+    let detail = match path {
+        Some(path) => path.display().to_string(),
+        None => t("settings.ffprobe_detail").to_owned(),
+    };
+    SettingRow::new("settings.ffprobe").detail(detail).control(div().flex().gap(px(8.)).children(reset).child(choose))
+}
+
+fn choose_ffprobe(cx: &mut App) {
+    let options = PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t("add_library.choose").into()),
+    };
+    let chosen = cx.prompt_for_paths(options);
+    cx.spawn(async move |cx| {
+        // No answer means the same as cancelling.
+        let path = chosen.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next());
+        if let Some(path) = path {
+            cx.update(|cx| change_settings(cx, |settings| settings.scan.ffprobe_path = Some(path)));
+        }
+    })
+    .detach();
+}

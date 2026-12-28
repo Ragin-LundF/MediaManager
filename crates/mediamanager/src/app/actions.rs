@@ -8,6 +8,7 @@ use super::library_data::LibraryData;
 use super::route::Route;
 use super::settings_model::SettingsModel;
 use crate::ui::theme::{self, THEMES};
+use crate::ui::widgets::form;
 
 actions!(
     mediamanager,
@@ -49,6 +50,11 @@ actions!(
         AddLibrary,
         /// Reads the folders of the current library again.
         ScanLibrary,
+        // On the page of a title.
+        EditTitle,
+        ShowArtwork,
+        MatchAgain,
+        Play,
     ]
 );
 
@@ -104,7 +110,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-down", ExtendDown, PAGE),
         KeyBinding::new("f", OpenFilter, PAGE),
         KeyBinding::new("cmd-r", ScanLibrary, Some("Workspace")),
+        KeyBinding::new("e", EditTitle, PAGE),
+        KeyBinding::new("a", ShowArtwork, PAGE),
+        KeyBinding::new("m", MatchAgain, PAGE),
+        KeyBinding::new("p", Play, PAGE),
     ]);
+    form::init(cx);
     let libraries = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
     let libraries = libraries.into_iter().enumerate();
     cx.bind_keys(libraries.map(|(place, keys)| KeyBinding::new(keys, OpenLibrary(place), Some("Workspace"))));

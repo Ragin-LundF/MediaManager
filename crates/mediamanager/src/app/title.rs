@@ -70,13 +70,12 @@ impl Title {
     }
 
     /// A title of the library. `people` are all words to search for: titles and names, one per line.
-    // shortcut: rows have no file name and no "name differs" yet, so the title stands in; read both once they are there.
     pub fn from_row(row: TitleRow, people: Option<&str>) -> Self {
-        let name = match &row {
-            TitleRow::Movie(row) => row.title.clone(),
-            TitleRow::Show(row) => row.title.clone(),
+        let (name, name_differs) = match &row {
+            TitleRow::Movie(row) => (row.file_name.clone(), row.name_differs),
+            TitleRow::Show(row) => (row.folder_name.clone(), row.name_differs),
         };
-        let mut title = Self::new(row, name);
+        let mut title = Self { name_differs, ..Self::new(row, name) };
         if let Some(people) = people {
             title.search_text.push('\n');
             title.search_text.push_str(&fold(people));

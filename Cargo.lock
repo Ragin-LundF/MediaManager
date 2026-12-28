@@ -4477,7 +4477,6 @@ dependencies = [
  "mm-app",
  "mm-domain",
  "mm-naming",
- "mm-providers",
  "resvg",
  "serde",
  "serde_json",

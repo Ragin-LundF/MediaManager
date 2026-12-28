@@ -6,8 +6,10 @@ mod artwork;
 mod common;
 mod errors;
 mod firstrun;
+mod form;
 mod jobs;
 mod library;
+mod media;
 mod movie;
 mod rename;
 mod scrape;
@@ -21,8 +23,10 @@ pub const ALL: &[&[Text]] = &[
     common::TEXTS,
     errors::TEXTS,
     firstrun::TEXTS,
+    form::TEXTS,
     jobs::TEXTS,
     library::TEXTS,
+    media::TEXTS,
     movie::TEXTS,
     rename::TEXTS,
     scrape::TEXTS,
