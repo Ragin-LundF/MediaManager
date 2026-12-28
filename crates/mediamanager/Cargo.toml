@@ -1,0 +1,27 @@
+[package]
+name = "mediamanager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The MediaManager desktop app."
+
+# Named like the app so the menu bar and Dock show "MediaManager" also under `cargo run`.
+[[bin]]
+name = "MediaManager"
+path = "src/main.rs"
+
+[dependencies]
+mm-app.workspace = true
+mm-domain.workspace = true
+async-channel.workspace = true
+gpui-kit.workspace = true
+sys-locale.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

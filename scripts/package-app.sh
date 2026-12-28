@@ -1,0 +1,49 @@
+#!/bin/bash
+# Builds target/release/MediaManager.app: release binary, Info.plist, icon. Signed ad hoc and not notarized, so
+# Gatekeeper asks on the first launch (right-click > Open), and macOS asks for folder permissions after every build.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH" # rustup proxy, so rust-toolchain.toml applies
+
+cargo build --release --locked -p mediamanager
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+
+app="target/release/MediaManager.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/MediaManager "$app/Contents/MacOS/"
+cp crates/mediamanager/assets/icon/AppIcon.icns "$app/Contents/Resources/"
+
+cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>MediaManager</string>
+  <key>CFBundleDisplayName</key><string>MediaManager</string>
+  <key>CFBundleIdentifier</key><string>dev.ragin.mediamanager</string>
+  <key>CFBundleExecutable</key><string>MediaManager</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>CFBundleVersion</key><string>${version}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
+  <!-- malloc keeps freed image buffers cached until memory pressure; this app frees many. -->
+  <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>
+  <key>NSDesktopFolderUsageDescription</key><string>MediaManager manages the movies and TV shows in the folders you add.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>MediaManager manages the movies and TV shows in the folders you add.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>MediaManager manages the movies and TV shows in the folders you add.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>MediaManager manages the movies and TV shows on drives you add.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>MediaManager manages the movies and TV shows on network volumes you add.</string>
+</dict>
+</plist>
+EOF
+
+plutil -lint "$app/Contents/Info.plist" >/dev/null
+codesign --force --sign - "$app"
+echo "Built $app ($version)"

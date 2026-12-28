@@ -1,0 +1,79 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+
+[workspace.dependencies]
+mm-domain = { path = "crates/mm-domain" }
+mm-parser = { path = "crates/mm-parser" }
+mm-nfo = { path = "crates/mm-nfo" }
+mm-naming = { path = "crates/mm-naming" }
+mm-scan = { path = "crates/mm-scan" }
+mm-probe = { path = "crates/mm-probe" }
+mm-store = { path = "crates/mm-store" }
+mm-providers = { path = "crates/mm-providers" }
+mm-files = { path = "crates/mm-files" }
+mm-app = { path = "crates/mm-app" }
+
+# Pins gpui-component and GPUI together.
+gpui-kit = "=1.1.0"
+async-channel = "2"
+async-trait = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+keyring = "4.2"
+quick-xml = "0.43"
+rayon = "1.12"
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "query", "rustls", "stream"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+tempfile = "3"
+thiserror = "2"
+# "serde-human-readable" writes a `Date` as "2026-12-28".
+time = { version = "0.3", features = ["formatting", "macros", "parsing", "serde-human-readable"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# 5.4.2 is the last release (unmaintained); used in mm-files only, so it stays easy to replace.
+trash = "5.4"
+unicode-normalization = "0.1"
+walkdir = "3.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# shortcut: the crates list their dependencies before the code that needs them; remove this once all have content.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+module_name_repetitions = "allow"
+
+# No debug info for runs and tests: on macOS it stays in the object files of every rebuild and `target/` grows by GBs.
+# Line tables keep file:line in panics and backtraces at a small cost.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = false
+
+[profile.dev.package."*"]
+debug = false
+
+# For stepping through code with variables in RustRover's debugger: `cargo build --profile debugging`
+# (builds into target/debugging; delete that folder when done).
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

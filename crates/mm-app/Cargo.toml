@@ -1,0 +1,31 @@
+[package]
+name = "mm-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Use cases, job queue, events and composition root."
+
+[dependencies]
+mm-domain.workspace = true
+mm-files.workspace = true
+mm-naming.workspace = true
+mm-nfo.workspace = true
+mm-parser.workspace = true
+mm-probe.workspace = true
+mm-providers.workspace = true
+mm-scan.workspace = true
+mm-store.workspace = true
+keyring.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

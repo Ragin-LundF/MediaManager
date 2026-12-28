@@ -4,8 +4,4 @@ dist/
 .DS_Store
 *.log
 .idea/
-.env
-.env.*
-vite.config.ts.timestamp-*
-/src-tauri/gen/
 spec-plan/

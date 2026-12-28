@@ -1,0 +1,16 @@
+[package]
+name = "mm-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Entities, ids, settings and exchange types of MediaManager. Pure, no I/O."
+
+[dependencies]
+serde.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "mm-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reads titles, numbers and release facts from file and folder names. Pure, no I/O."
+
+[dependencies]
+mm-domain.workspace = true
+regex.workspace = true
+time.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

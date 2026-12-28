@@ -1,0 +1,18 @@
+[package]
+name = "mm-nfo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reads and writes NFO files for Kodi, Jellyfin, Emby and Plex. Works on strings, no I/O."
+
+[dependencies]
+mm-domain.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

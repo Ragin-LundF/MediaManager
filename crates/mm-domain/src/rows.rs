@@ -1,0 +1,100 @@
+//! Slim rows for lists. They hold only what grids show, search, filter or sort by.
+
+use time::Date;
+
+use crate::ids::{EpisodeId, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId, Timestamp};
+use crate::release::{Edition, MediaSource, Resolution};
+use crate::streams::HdrFormat;
+use crate::tv::{EpisodeNumber, ShowStatus};
+
+/// Why an item needs attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AttentionFlag {
+    /// No provider id: never scraped, or no match found.
+    Unidentified,
+    /// The automatic match found no certain result; the user has to pick one.
+    NeedsReview,
+    MissingNfo,
+    MissingPoster,
+    MissingFanart,
+    /// A show lacks aired episodes.
+    MissingEpisodes,
+    /// The episode number could not be read from the file name.
+    MissingNumber,
+    /// The video is gone, or its root folder is not mounted.
+    MissingVideo,
+}
+
+/// An image on disk. File and time together identify its content, so caches never show a stale one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageRef {
+    pub file_id: MediaFileId,
+    pub modified: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieRow {
+    pub id: MovieId,
+    pub library_id: LibraryId,
+    pub set_id: Option<MovieSetId>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub sort_title: Option<String>,
+    pub year: Option<u16>,
+    pub poster: Option<ImageRef>,
+    pub genres: Vec<String>,
+    pub certification: Option<String>,
+    /// 0 to 10.
+    pub rating: Option<f32>,
+    pub runtime_minutes: Option<u32>,
+    pub edition: Option<Edition>,
+    pub source: Option<MediaSource>,
+    pub resolution: Option<Resolution>,
+    pub hdr: Vec<HdrFormat>,
+    /// Size of all videos in bytes.
+    pub size: u64,
+    pub watched: bool,
+    pub added: Timestamp,
+    pub attention: Vec<AttentionFlag>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShowRow {
+    pub id: ShowId,
+    pub library_id: LibraryId,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub sort_title: Option<String>,
+    pub year: Option<u16>,
+    pub poster: Option<ImageRef>,
+    pub genres: Vec<String>,
+    pub certification: Option<String>,
+    /// 0 to 10.
+    pub rating: Option<f32>,
+    pub status: Option<ShowStatus>,
+    /// Without the specials.
+    pub season_count: u32,
+    /// Episodes with a video.
+    pub episode_count: u32,
+    pub watched_count: u32,
+    /// Aired episodes without a video.
+    pub missing_count: u32,
+    pub added: Timestamp,
+    pub attention: Vec<AttentionFlag>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeRow {
+    pub id: EpisodeId,
+    pub show_id: ShowId,
+    /// In the order the show uses.
+    pub number: Option<EpisodeNumber>,
+    pub title: String,
+    pub first_aired: Option<Date>,
+    pub thumb: Option<ImageRef>,
+    pub resolution: Option<Resolution>,
+    pub hdr: Vec<HdrFormat>,
+    pub has_video: bool,
+    pub watched: bool,
+    pub attention: Vec<AttentionFlag>,
+}
