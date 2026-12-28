@@ -9,8 +9,10 @@ description = "Walks library roots, groups files into movies and shows, detects 
 mm-domain.workspace = true
 mm-parser.workspace = true
 rayon.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+unicode-normalization.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]

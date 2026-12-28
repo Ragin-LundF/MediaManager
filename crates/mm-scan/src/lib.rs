@@ -1,1 +1,117 @@
 //! Walks library roots, groups files into movies and shows, detects changes. Read-only.
+//!
+//! [`scan_root`] compares one root folder with what the library remembers of it. Only names, sizes and time stamps are
+//! read, never the content of a file.
+
+mod bases;
+mod folders;
+mod movies;
+mod names;
+mod result;
+mod shows;
+mod snapshot;
+mod videos;
+mod walk;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{fs, io};
+
+use mm_domain::files::KnownFile;
+use mm_domain::jobs::{ErrorCode, ItemError};
+use mm_domain::library::{LibraryKind, LibraryRoot};
+
+pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
+
+use crate::snapshot::Snapshot;
+use crate::walk::Walker;
+
+/// Reading folders is waiting, not computing: more threads than cores pay off, most of all on network shares.
+const THREADS: usize = 16;
+
+pub struct ScanRequest<'a> {
+    pub kind: LibraryKind,
+    pub root: &'a LibraryRoot,
+    /// What the library remembers; files of other roots are ignored.
+    pub known: &'a [KnownFile],
+    /// Words of the settings that are never part of a title.
+    pub bad_words: &'a [String],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ScanProgress<'a> {
+    /// Folders and files read so far. The total is not known before the end.
+    pub folders: u32,
+    pub files: u32,
+    /// Relative to the root.
+    pub current: &'a Path,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ScanError {
+    #[error("the scan was cancelled")]
+    Cancelled,
+    /// The root cannot be read, or it is empty although the library has files in it (an unmounted share looks so).
+    #[error("the root folder is offline ({0:?})")]
+    Offline(ErrorCode),
+}
+
+/// Scans one root folder. Blocks; `on_progress` is called from several threads.
+///
+/// # Errors
+/// When the root is offline or `cancel` was set. Nothing is known about any file then.
+pub fn scan_root(
+    request: &ScanRequest<'_>,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(ScanProgress<'_>) + Sync),
+) -> Result<RootScan, ScanError> {
+    let root = &request.root.path;
+    let snapshot = Snapshot::new(request.root.id, request.known);
+    check_online(root, &snapshot)?;
+
+    let walker = Walker::new(root, &snapshot, cancel, on_progress);
+    let tree = match rayon::ThreadPoolBuilder::new().num_threads(THREADS).build() {
+        Ok(pool) => pool.install(|| walker.read_root()),
+        Err(error) => {
+            tracing::warn!(%error, "no threads for the scan");
+            walker.read_root()
+        }
+    };
+    let problems = walker.into_problems();
+    if cancel.load(Ordering::Relaxed) {
+        return Err(ScanError::Cancelled);
+    }
+    // The share may have gone away meanwhile.
+    check_online(root, &snapshot)?;
+
+    let vanished = snapshot.vanished(&tree, &problems);
+    let mut scan = match request.kind {
+        LibraryKind::Movies => movies::group(&tree, &vanished, request.bad_words),
+        LibraryKind::Tv => shows::group(&tree, &vanished, request.bad_words),
+    };
+    scan.missing = vanished.ids;
+    scan.errors = problems
+        .into_iter()
+        .map(|problem| ItemError { item: None, label: problem.path.display().to_string(), code: problem.code })
+        .collect();
+    Ok(scan)
+}
+
+fn check_online(root: &Path, snapshot: &Snapshot<'_>) -> Result<(), ScanError> {
+    let is_empty = fs::read_dir(root)
+        .and_then(|mut entries| {
+            entries.try_fold(true, |is_empty, entry| {
+                Ok(is_empty && entry?.file_name().to_str().is_some_and(names::is_ignored))
+            })
+        })
+        .map_err(|error| ScanError::Offline(error_code(&error)))?;
+    if is_empty && snapshot.has_files() { Err(ScanError::Offline(ErrorCode::NotFound)) } else { Ok(()) }
+}
+
+fn error_code(error: &io::Error) -> ErrorCode {
+    match error.kind() {
+        io::ErrorKind::NotFound => ErrorCode::NotFound,
+        io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+        _ => ErrorCode::Internal,
+    }
+}
