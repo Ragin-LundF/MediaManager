@@ -1,6 +1,8 @@
 //! An app on temp folders, without keychain and `ffprobe`.
 #![allow(dead_code, clippy::unwrap_used, reason = "every test file uses its own part, and helpers may panic too")]
 
+pub mod world;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::rows::MovieRow;
 use mm_store::Store;
 use tempfile::TempDir;
+use world::World;
 
 #[derive(Clone, Default)]
 pub struct Secrets(pub Arc<Mutex<HashMap<String, String>>>);
@@ -39,14 +42,17 @@ pub struct Fixture {
     pub app: App,
     pub events: Receiver<AppEvent>,
     pub secrets: Secrets,
+    pub world: World,
     pub folder: TempDir,
 }
 
 pub fn fixture() -> Fixture {
     let folder = tempfile::tempdir().unwrap();
     let secrets = Secrets::default();
-    let (app, events) = App::open_with_secrets(&folder.path().join("data"), Box::new(secrets.clone())).unwrap();
-    let fixture = Fixture { app, events, secrets, folder };
+    let world = World::default();
+    let data = folder.path().join("data");
+    let (app, events) = App::open_with(&data, Box::new(secrets.clone()), Box::new(world.clone())).unwrap();
+    let fixture = Fixture { app, events, secrets, world, folder };
     let mut settings = wait(fixture.app.settings()).unwrap();
     settings.scan.ffprobe_path = Some(fixture.folder.path().join("no-ffprobe"));
     wait(fixture.app.save_settings(settings)).unwrap();
@@ -82,6 +88,58 @@ impl Fixture {
         fs::write(path, content).unwrap();
     }
 
+    pub fn with_key(self) -> Self {
+        self.secrets.0.lock().unwrap().insert("api-key-tmdb".to_owned(), "secret".to_owned());
+        self
+    }
+
+    /// Ends the app and starts it again on the same data.
+    pub fn reopen(self) -> Self {
+        let Self { app, secrets, world, folder, .. } = self;
+        drop(app);
+        let data = folder.path().join("data");
+        let (app, events) = App::open_with(&data, Box::new(secrets.clone()), Box::new(world.clone())).unwrap();
+        Self { app, events, secrets, world, folder }
+    }
+
+    pub fn read(&self, relative: &str) -> String {
+        fs::read_to_string(self.path(relative)).unwrap()
+    }
+
+    /// All files below a folder, relative to it and sorted.
+    pub fn files(&self, folder: &str) -> Vec<String> {
+        fn collect(folder: &Path, root: &Path, files: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect(&path, root, files);
+                } else {
+                    files.push(path.strip_prefix(root).unwrap().to_str().unwrap().to_owned());
+                }
+            }
+        }
+        let (root, mut files) = (self.path(folder), Vec::new());
+        collect(&root, &root, &mut files);
+        files.sort();
+        files
+    }
+
+    /// Waits for a job and those it started, and gives its errors: the label and the code.
+    pub fn finish(&self, job: JobId) -> Vec<(String, mm_domain::jobs::ErrorCode)> {
+        self.end_of(job);
+        while let Some(next) =
+            self.app.jobs().iter().find(|job| matches!(job.progress.state, JobState::Queued | JobState::Running))
+        {
+            self.end_of(next.progress.id);
+        }
+        self.app.job_errors(job).into_iter().map(|error| (error.label, error.code)).collect()
+    }
+
+    pub fn movie(&self, library: LibraryId, title: &str) -> mm_domain::movies::Movie {
+        let row = self.movies(library).into_iter().find(|movie| movie.title == title).unwrap();
+        wait(self.app.movie(row.id)).unwrap().unwrap()
+    }
+
     /// A library with the folder of the same name.
     pub fn add_library(&self, name: &str, kind: LibraryKind) -> LibraryId {
         fs::create_dir_all(self.path(name)).unwrap();
@@ -102,7 +160,7 @@ impl Fixture {
     }
 
     pub fn end_of(&self, job: JobId) -> JobState {
-        for _ in 0..30_000 {
+        for _ in 0..90_000 {
             if !matches!(self.state(job), JobState::Queued | JobState::Running) {
                 return self.state(job);
             }

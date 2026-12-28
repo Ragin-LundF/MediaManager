@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 use mm_domain::jobs::ErrorCode;
+use mm_files::{FileError, ImageError};
+use mm_naming::template::TemplateError;
+use mm_providers::ProviderError;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -27,6 +30,26 @@ pub enum Error {
     Keychain,
     #[error("database error: {0}")]
     Database(#[source] mm_store::Error),
+    /// A provider gave no answer.
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+    /// An image or a file cannot be used, or the disk refused it.
+    #[error("the file cannot be used ({0:?})")]
+    File(ErrorCode),
+    /// A rename template has a mistake.
+    #[error(transparent)]
+    Template(#[from] TemplateError),
+    #[error("a title is needed")]
+    NoTitle,
+    /// The user locked the item as a whole.
+    #[error("the item is locked")]
+    Locked,
+    /// It has no id of a provider yet, so nobody knows which title it is.
+    #[error("the item has no match yet")]
+    NoMatch,
+    /// No media server of the profile reads such an image.
+    #[error("no media server uses this kind of image")]
+    UnusedArtwork,
     /// A bug, or the app is closing.
     #[error("internal error")]
     Internal,
@@ -42,6 +65,20 @@ impl From<mm_store::Error> for Error {
             E::NewerSchema { .. } => Self::NewerDatabase,
             E::Sqlite(_) => Self::Database(error),
         }
+    }
+}
+
+impl From<FileError> for Error {
+    fn from(error: FileError) -> Self {
+        tracing::warn!(%error, "a file cannot be used");
+        Self::File(error.code())
+    }
+}
+
+impl From<ImageError> for Error {
+    fn from(error: ImageError) -> Self {
+        tracing::warn!(%error, "an image cannot be used");
+        Self::File(error.code())
     }
 }
 

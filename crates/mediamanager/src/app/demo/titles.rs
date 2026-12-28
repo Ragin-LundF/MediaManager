@@ -155,6 +155,8 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                     .iter()
                     .map(|code| (*code).to_owned())
                     .collect(),
+                file_name: format!("{} ({}).mkv", fact.title, fact.year),
+                name_differs: false,
                 size: fact.size,
                 watched: fact.index % 3 == 0,
                 added: fact.added(),
@@ -188,12 +190,24 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 episode_count: fact.seasons * 10 - fact.missing_episodes,
                 watched_count: (fact.seasons * 10 - fact.missing_episodes) * u32::from(fact.index % 5 == 0),
                 missing_count: fact.missing_episodes,
+                folder_name: format!("{} ({})", fact.title, fact.year),
+                name_differs: false,
                 added: fact.added(),
                 attention: fact.attention(),
             };
             fact.finish(TitleRow::Show(row))
         })
         .collect()
+}
+
+/// An invented name.
+pub fn person(random: &mut Random) -> String {
+    format!("{} {}", random.word(FIRST_NAMES), random.word(LAST_NAMES))
+}
+
+/// Who directed the movie at this place, as its poster says.
+pub fn director(index: usize, count: usize) -> String {
+    fact(index, count, String::new(), false).art.director
 }
 
 /// What movies and shows have in common.
@@ -299,7 +313,7 @@ fn fact(index: usize, count: usize, title: String, shows: bool) -> Facts {
     let scene = random.below(SCENE_COUNT);
     let font = random.below(art::FONTS.len());
     let title_on_top = random.next() > 0.5;
-    let director = format!("{} {}", random.word(FIRST_NAMES), random.word(LAST_NAMES));
+    let director = person(&mut random);
     random.next();
     let resolution = [
         Resolution::P2160,

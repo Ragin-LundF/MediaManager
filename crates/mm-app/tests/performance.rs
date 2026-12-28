@@ -6,7 +6,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{fixture, wait};
-use mm_app::AppEvent;
+use mm_app::{AppEvent, BulkChange};
+use mm_domain::ids::ItemRef;
 use mm_domain::jobs::{JobKind, JobState};
 use mm_domain::library::LibraryKind;
 
@@ -59,4 +60,26 @@ fn five_thousand_movies() {
     let start = Instant::now();
     wait(fixture.app.movies(None)).unwrap();
     println!("list: {:?}", start.elapsed());
+
+    let items: Vec<_> = rows.iter().map(|row| ItemRef::Movie(row.id)).collect();
+    let mut settings = wait(fixture.app.settings()).unwrap();
+    "${parent}/${year} ${title}".clone_into(&mut settings.default_profile.templates.movie_folder);
+    "${year} ${title}".clone_into(&mut settings.default_profile.templates.movie_file);
+    wait(fixture.app.save_settings(settings)).unwrap();
+    let start = Instant::now();
+    let plan = wait(fixture.app.preview_rename(library, items.clone())).unwrap();
+    let elapsed = start.elapsed();
+    println!("rename preview: {elapsed:?} for {} items", plan.items.len());
+    assert!(plan.items.len() == 5000 && elapsed < Duration::from_secs(2));
+
+    for (label, change) in
+        [("change with NFO files", BulkChange::Watched(true)), ("without a difference", BulkChange::Watched(true))]
+    {
+        let start = Instant::now();
+        assert_eq!(fixture.finish(fixture.app.start_change(library, items.clone(), change)), []);
+        println!("{label}: {:?}", start.elapsed());
+    }
+    let start = Instant::now();
+    assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+    println!("rename: {:?}", start.elapsed());
 }

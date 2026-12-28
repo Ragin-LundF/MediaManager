@@ -4476,6 +4476,8 @@ dependencies = [
  "image",
  "mm-app",
  "mm-domain",
+ "mm-naming",
+ "mm-providers",
  "resvg",
  "serde",
  "serde_json",
@@ -4563,6 +4565,7 @@ name = "mm-app"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "keyring",
  "mm-domain",
  "mm-files",
@@ -4614,6 +4617,8 @@ version = "0.1.0"
 dependencies = [
  "mm-domain",
  "mm-parser",
+ "mm-scan",
+ "tempfile",
  "thiserror 2.0.26",
  "time",
  "unicode-normalization",

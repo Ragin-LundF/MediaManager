@@ -22,6 +22,8 @@ use crate::snapshot::Snapshot;
 use crate::{ScanProgress, ScanRequest, error_code, names};
 
 const DISC_FOLDERS: &[&str] = &["video_ts", "bdmv", "hvdvd_ts"];
+/// What lies next to `index.bdmv`.
+const BLURAY_FOLDERS: &[&str] = &["stream", "playlist", "clipinf", "backup"];
 
 /// A path that could not be read.
 pub struct Problem {
@@ -107,7 +109,8 @@ impl<'a> Walker<'a> {
         folder.folders.sort_by(|a, b| a.name.cmp(&b.name));
         folder.has_changes = folder.files.iter().any(|file| !matches!(file.change, FileChange::Unchanged(_)))
             || folder.folders.iter().any(|child| child.has_changes);
-        mark_loose_disc(&mut folder.files);
+        mark_loose_dvd(&mut folder.files);
+        mark_loose_bluray(&mut folder);
         self.count(&folder);
         folder
     }
@@ -228,7 +231,9 @@ impl<'a> Walker<'a> {
     }
 }
 
-fn modified_of(metadata: &Metadata) -> Timestamp {
+/// Time of the last change as the library stores it.
+#[must_use]
+pub fn modified_of(metadata: &Metadata) -> Timestamp {
     let Ok(modified) = metadata.modified() else {
         return Timestamp(0);
     };
@@ -240,7 +245,7 @@ fn modified_of(metadata: &Metadata) -> Timestamp {
 }
 
 /// The files of a DVD without its `VIDEO_TS` folder: one is the video, the others belong to it.
-fn mark_loose_disc(files: &mut [File]) {
+fn mark_loose_dvd(files: &mut [File]) {
     let is_disc_file = |file: &File| {
         let name = file.name.to_ascii_lowercase();
         (name.starts_with("video_ts.") || name.starts_with("vts_"))
@@ -257,4 +262,23 @@ fn mark_loose_disc(files: &mut [File]) {
         file.disc = Disc::Part;
     }
     files[main].disc = Disc::Main;
+}
+
+/// The same for a Blu-ray without its `BDMV` folder: `index.bdmv` next to `STREAM`.
+fn mark_loose_bluray(folder: &mut Folder) {
+    let is_piece = |name: &str| BLURAY_FOLDERS.iter().any(|piece| name.eq_ignore_ascii_case(piece));
+    let main = folder.files.iter().position(|file| file.name.eq_ignore_ascii_case("index.bdmv"));
+    let Some(main) = main.filter(|_| folder.folders.iter().any(|child| child.name.eq_ignore_ascii_case("stream")))
+    else {
+        return;
+    };
+    let is_disc_file = |file: &&mut File| file.name.to_ascii_lowercase().ends_with(".bdmv");
+    folder.files.iter_mut().filter(is_disc_file).for_each(|file| file.disc = Disc::Part);
+    folder.folders.iter_mut().filter(|child| is_piece(&child.name)).for_each(mark_parts);
+    folder.files[main].disc = Disc::Main;
+}
+
+fn mark_parts(folder: &mut Folder) {
+    folder.files.iter_mut().for_each(|file| file.disc = Disc::Part);
+    folder.folders.iter_mut().for_each(mark_parts);
 }

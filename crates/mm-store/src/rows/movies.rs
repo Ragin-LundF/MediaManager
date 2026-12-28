@@ -1,10 +1,12 @@
+use std::path::Path;
+
 use mm_domain::ids::{LibraryId, MovieId, MovieSetId, Timestamp};
 use mm_domain::rows::{AttentionFlag, MovieRow};
 use rusqlite::Row;
 
 use super::files::{FileSummary, summarize};
 use super::flags;
-use crate::sql::json;
+use crate::sql::{json, path};
 use crate::{Result, Store};
 
 impl Store {
@@ -17,7 +19,7 @@ impl Store {
             let mut statement = tx.prepare_cached(
                 "SELECT m.id, m.library_id, m.set_id, m.title, m.original_title, m.sort_title, m.year, m.genres, m.tags,
                         m.certification, m.rating, m.runtime_minutes, m.edition, m.source, m.watched, m.added,
-                        m.identified, m.needs_review, r.offline
+                        m.identified, m.needs_review, m.folder, r.offline
                  FROM movies m JOIN library_roots r ON r.id = m.root_id
                  WHERE ?1 IS NULL OR m.library_id = ?1",
             )?;
@@ -59,9 +61,40 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         hdr: files.hdr,
         video_codec: files.video_codec,
         audio_languages: files.audio_languages,
+        file_name: file_name(files.video_path.as_deref(), &path(row, "folder")?),
+        name_differs: false,
         size: files.video_size,
         watched: row.get("watched")?,
         added: Timestamp(row.get("added")?),
         attention,
     })
+}
+
+/// The files of a disc have the same names on every disc.
+fn file_name(video: Option<&Path>, folder: &Path) -> String {
+    let is_disc = |name: &str| {
+        ["video_ts", "bdmv", "hvdvd_ts", "video_ts.ifo", "index.bdmv"]
+            .iter()
+            .any(|disc| name.eq_ignore_ascii_case(disc))
+    };
+    let mut name = video.map_or_default(super::name_of);
+    if name.is_empty() || is_disc(&name) {
+        let own = video.and_then(Path::parent).map(super::name_of);
+        name = own.filter(|name| !name.is_empty()).unwrap_or_else(|| super::name_of(folder));
+    }
+    name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disc_is_called_like_its_folder() {
+        let name = |video: &str| file_name(Some(Path::new(video)), Path::new("Movies/Heat (1995)"));
+        assert_eq!(name("Movies/Heat (1995)/heat.mkv"), "heat.mkv");
+        assert_eq!(name("Movies/Heat (1995)/VIDEO_TS"), "Heat (1995)");
+        assert_eq!(name("Movies/Heat (1995)/index.bdmv"), "Heat (1995)");
+        assert_eq!(file_name(None, Path::new("Movies/Heat (1995)")), "Heat (1995)");
+    }
 }

@@ -1,8 +1,9 @@
 //! The connection to `mm-app`: opens it, brings its data into the globals the views read, and saves what the user
 //! changes. Demo mode runs without it.
 //!
-//! Commands to `mm-app` go through `app/commands.rs`, details of one item through [`Backend::app`].
+//! Work in the background starts in `app/commands.rs`; [`details`] loads and saves single items.
 
+mod details;
 mod errors;
 mod loading;
 mod saving;
@@ -19,6 +20,7 @@ use mm_domain::settings::Settings;
 
 use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
+pub use details::{movie, movie_sets, remove_movie_set, save_movie, save_movie_set};
 pub use errors::{code_text, error_text};
 use loading::Libraries;
 pub use loading::reload_libraries;

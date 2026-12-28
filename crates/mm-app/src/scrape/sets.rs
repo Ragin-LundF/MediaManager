@@ -1,0 +1,56 @@
+use mm_domain::ids::MovieSetId;
+use mm_domain::locks::LockableField;
+use mm_domain::movies::MovieSet;
+use mm_domain::scraped::ScrapedMovieSet;
+use mm_providers::{MovieSetProvider, ProviderError, ScrapeLocale, SearchQuery};
+
+use super::{Applied, ScrapeOptions};
+use crate::app::Core;
+use crate::artwork;
+use crate::sets;
+
+/// By id, or by the only result with the same name.
+pub async fn find(
+    provider: &dyn MovieSetProvider,
+    set: &MovieSet,
+    locale: &ScrapeLocale,
+) -> std::result::Result<Option<ScrapedMovieSet>, ProviderError> {
+    for id in &set.ids {
+        match provider.movie_set(id, locale).await {
+            Err(ProviderError::NotFound | ProviderError::UnsupportedId) => {}
+            found => return found.map(Some),
+        }
+    }
+    let query = SearchQuery { title: set.name.clone(), ..SearchQuery::default() };
+    let results = provider.search_sets(&query, locale).await?;
+    let name = set.name.trim().to_lowercase();
+    let mut same = results.iter().filter(|result| result.title.trim().to_lowercase() == name);
+    match (same.next(), same.next()) {
+        (Some(result), None) => provider.movie_set(&result.id, locale).await.map(Some),
+        _ => Ok(None),
+    }
+}
+
+pub fn apply(
+    core: &Core,
+    id: MovieSetId,
+    scraped: ScrapedMovieSet,
+    options: &ScrapeOptions,
+) -> mm_store::Result<Option<Applied>> {
+    let _changes = core.change_items();
+    let Some(mut set) = sets::find(&core.store, id)? else { return Ok(None) };
+    let locks = options.locks(&set.locked);
+    if !locks.contains(LockableField::Title) && !scraped.name.trim().is_empty() {
+        set.name = scraped.name;
+    }
+    if !locks.contains(LockableField::Plot) && scraped.plot.is_some() {
+        set.plot = scraped.plot;
+    }
+    if !scraped.ids.is_empty() {
+        set.ids = scraped.ids;
+    }
+    let artwork = scraped.artwork;
+    let (set, problems) = sets::store(core, set, false)?;
+    let orders = if options.artwork { artwork::for_set(core, &set, &artwork, None)? } else { Vec::new() };
+    Ok(Some(Applied { problems, orders }))
+}

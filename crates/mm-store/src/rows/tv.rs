@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use super::files::{FileSummary, summarize};
 use super::flags;
 use crate::files::VIDEO;
-use crate::sql::json;
+use crate::sql::{json, path};
 use crate::{Result, Store};
 
 impl Store {
@@ -21,7 +21,8 @@ impl Store {
             let mut episodes = count_episodes(tx, library)?;
             let mut statement = tx.prepare_cached(
                 "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
-                        s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, r.offline
+                        s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, s.folder,
+                        r.offline
                  FROM shows s JOIN library_roots r ON r.id = s.root_id
                  WHERE ?1 IS NULL OR s.library_id = ?1",
             )?;
@@ -134,6 +135,8 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         episode_count: episodes.with_video,
         watched_count: episodes.watched,
         missing_count: episodes.missing,
+        folder_name: super::name_of(&path(row, "folder")?),
+        name_differs: false,
         added: Timestamp(row.get("added")?),
         attention,
     })

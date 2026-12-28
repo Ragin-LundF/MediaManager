@@ -4,15 +4,15 @@ mod index;
 mod scale;
 
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use mm_domain::ids::Timestamp;
 
-use crate::images::{ImageError, MAX_IMAGE_BYTES};
+use crate::images::{ImageError, read_image};
 use index::{FileKind, Index, Key};
 
 /// Widths in pixels. Smaller images keep their size.
@@ -192,10 +192,4 @@ fn key_of(source: &ThumbnailSource, width: ThumbnailWidth) -> Key {
     let mut hasher = DefaultHasher::new();
     source.hash(&mut hasher);
     Key { source: hasher.finish(), width: width.pixels() }
-}
-
-fn read_image(path: &Path) -> Result<Vec<u8>, ImageError> {
-    let mut content = Vec::new();
-    File::open(path)?.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut content)?;
-    if content.len() as u64 > MAX_IMAGE_BYTES { Err(ImageError::TooLarge) } else { Ok(content) }
 }

@@ -249,6 +249,7 @@ fn save_file(tx: &Transaction<'_>, owner: ItemRef, file: &MediaFile) -> Result<i
              season_id = excluded.season_id, role = excluded.role, size = excluded.size,
              modified = excluded.modified, part = excluded.part, version = excluded.version,
              missing = excluded.missing,
+             damaged = damaged AND size = excluded.size AND modified = excluded.modified,
              info = CASE WHEN excluded.info IS NOT NULL THEN excluded.info
                          WHEN size = excluded.size AND modified = excluded.modified THEN info END
          RETURNING id",

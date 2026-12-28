@@ -16,6 +16,7 @@ mm-providers.workspace = true
 mm-scan.workspace = true
 mm-store.workspace = true
 async-channel.workspace = true
+async-trait.workspace = true
 keyring.workspace = true
 rayon.workspace = true
 serde.workspace = true

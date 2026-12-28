@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use mm_domain::ids::{MediaFileId, Timestamp};
 use mm_domain::release::Resolution;
@@ -7,7 +8,7 @@ use mm_domain::streams::HdrFormat;
 use rusqlite::{Params, Row, Transaction};
 
 use crate::files::{FANART, NFO, POSTER, THUMB, VIDEO};
-use crate::sql::{json, size};
+use crate::sql::{json, path, size};
 
 /// What a list shows of the files of one item. Missing files do not count.
 #[derive(Default)]
@@ -24,6 +25,8 @@ pub struct FileSummary {
     pub hdr: Vec<HdrFormat>,
     pub video_codec: Option<String>,
     pub audio_languages: Vec<String>,
+    /// Path of the first video.
+    pub video_path: Option<PathBuf>,
 }
 
 /// Summarises files per item. `owner` is the column with the id of the item, `source` the rest of the query after
@@ -35,7 +38,7 @@ pub fn summarize(
     params: impl Params,
 ) -> rusqlite::Result<HashMap<i64, FileSummary>> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT {owner} AS owner, f.id, f.role, f.size, f.modified, f.width, f.height, f.hdr, f.video_codec,
+        "SELECT {owner} AS owner, f.id, f.path, f.role, f.size, f.modified, f.width, f.height, f.hdr, f.video_codec,
                 (SELECT json_group_array(DISTINCT value ->> 'language') FROM json_each(f.info, '$.audio')
                  WHERE value ->> 'language' IS NOT NULL) AS audio_languages
          FROM {source} AND NOT f.missing
@@ -64,6 +67,9 @@ impl FileSummary {
 
     fn add_video(&mut self, row: &Row<'_>) -> rusqlite::Result<()> {
         self.has_video = true;
+        if self.video_path.is_none() {
+            self.video_path = Some(path(row, "path")?);
+        }
         self.video_size += size(row, "size")?;
         for language in json::<Vec<String>>(row, "audio_languages")? {
             if !self.audio_languages.contains(&language) {

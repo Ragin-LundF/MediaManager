@@ -195,6 +195,22 @@ fn a_disc_is_one_video() {
 }
 
 #[test]
+fn a_blu_ray_without_its_folder_is_one_video_too() {
+    let scan = scan(&[
+        "Ran (1985)/index.bdmv",
+        "Ran (1985)/MovieObject.bdmv",
+        "Ran (1985)/STREAM/00001.m2ts",
+        "Ran (1985)/STREAM/00002.m2ts",
+        "Ran (1985)/BACKUP/index.bdmv",
+        "Ran (1985)/poster.jpg",
+    ]);
+    assert_eq!(scan.movies.len(), 1);
+    let ran = movie(&scan, "Ran");
+    assert_eq!((ran.layout, videos(&ran.files)), (MovieLayout::OwnFolder, vec!["index.bdmv"]));
+    assert_eq!(ran.files.len(), 6);
+}
+
+#[test]
 fn folders_that_group_movies_give_no_title() {
     let scan = scan(&[
         "2010s/Inception.mkv",

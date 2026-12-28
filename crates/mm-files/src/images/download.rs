@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 
 use super::address::is_public;
-use super::decode::{ImageKind, MAX_IMAGE_BYTES, inspect};
+use super::decode::{ImageKind, MAX_IMAGE_BYTES, inspect, read_image};
 use super::error::ImageError;
 
 const MAX_REDIRECTS: usize = 5;
@@ -76,8 +77,22 @@ impl ImageDownloader {
             }
             bytes.extend_from_slice(&chunk);
         }
+        DownloadedImage::new(bytes)
+    }
+}
+
+impl DownloadedImage {
+    /// Reads an image the user picked on this computer.
+    ///
+    /// # Errors
+    /// The file cannot be read, or is no image or too large.
+    pub fn read(path: &Path) -> Result<Self, ImageError> {
+        Self::new(read_image(path)?)
+    }
+
+    fn new(bytes: Vec<u8>) -> Result<Self, ImageError> {
         let (kind, width, height) = inspect(&bytes)?;
-        Ok(DownloadedImage { bytes, kind, width, height })
+        Ok(Self { bytes, kind, width, height })
     }
 }
 

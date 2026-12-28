@@ -3,12 +3,13 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use mm_domain::ids::{EpisodeId, LibraryId, MediaFileId, MovieId, ShowId};
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, ShowId};
 use mm_domain::movies::{Movie, MovieSet};
 use mm_domain::rows::{AttentionFlag, EpisodeRow, MovieRow, ShowRow};
 use mm_domain::tv::{Episode, Season, Show};
 
 use crate::app::Core;
+use crate::rename::refresh;
 use crate::{App, Reply, Result};
 
 /// A show with everything below it.
@@ -21,9 +22,16 @@ pub struct ShowDetail {
 
 impl App {
     /// The movies of one library, or of all, in no particular order.
+    ///
+    /// `name_differs` is compared in the background; `AppEvent::ItemsChanged` follows when it turns out different.
     pub fn movies(&self, library: Option<LibraryId>) -> Reply<Vec<MovieRow>> {
+        refresh(&self.core);
         self.run(move |core| {
+            let wrong_names = core.wrong_names.items();
             let mut rows = core.store.movie_rows(library)?;
+            for row in &mut rows {
+                row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Movie(row.id)));
+            }
             let without_nfo = libraries_without_nfo(core)?;
             for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
                 forget_missing_nfo(&mut row.attention);
@@ -33,9 +41,16 @@ impl App {
     }
 
     /// The shows of one library, or of all, in no particular order.
+    ///
+    /// `name_differs` is as in [`Self::movies`].
     pub fn shows(&self, library: Option<LibraryId>) -> Reply<Vec<ShowRow>> {
+        refresh(&self.core);
         self.run(move |core| {
+            let wrong_names = core.wrong_names.items();
             let mut rows = core.store.show_rows(library)?;
+            for row in &mut rows {
+                row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Show(row.id)));
+            }
             let without_nfo = libraries_without_nfo(core)?;
             for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
                 forget_missing_nfo(&mut row.attention);

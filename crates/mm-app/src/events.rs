@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use async_channel::Sender;
 use mm_domain::ids::LibraryId;
 
@@ -15,11 +18,36 @@ pub enum AppEvent {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Events(pub Sender<AppEvent>);
+pub(crate) struct Events {
+    sender: Sender<AppEvent>,
+    changes: Arc<AtomicU64>,
+}
 
 impl Events {
+    pub fn new(sender: Sender<AppEvent>) -> Self {
+        Self { sender, changes: Arc::default() }
+    }
+
     /// Never blocks: the channel has no limit. Without a listener the event is lost.
     pub fn send(&self, event: AppEvent) {
-        let _ = self.0.try_send(event);
+        if !matches!(event, AppEvent::Job(_)) {
+            self.note_change();
+        }
+        let _ = self.sender.try_send(event);
+    }
+
+    /// Lists show something new although no item changed.
+    pub fn show_again(&self, library: LibraryId) {
+        let _ = self.sender.try_send(AppEvent::ItemsChanged(library));
+    }
+
+    /// What was derived from items, libraries or settings so far is out of date.
+    pub fn note_change(&self) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Different after every change.
+    pub fn change_count(&self) -> u64 {
+        self.changes.load(Ordering::SeqCst)
     }
 }

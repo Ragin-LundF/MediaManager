@@ -24,12 +24,12 @@ use crate::app::{Core, now};
 use crate::jobs::{JobContext, Stop};
 use crate::{App, AppEvent, Reply, probe};
 use index::FileIndex;
+pub(crate) use nfo::{offset_at, read_bytes};
 
 impl App {
     /// Compares a library with its folders and stores the difference. Then a probe job follows when there are new videos.
     pub fn start_scan(&self, library: LibraryId) -> JobId {
-        let core = Arc::clone(&self.core);
-        self.core.jobs.start_once(JobKind::Scan, library, move |job| run(&core, library, job))
+        start(&self.core, library)
     }
 
     /// Videos that belong to no movie or show, with their absolute paths, as the last scan since the start of the app
@@ -42,6 +42,11 @@ impl App {
     }
 }
 
+pub(crate) fn start(core: &Arc<Core>, library: LibraryId) -> JobId {
+    let shared = Arc::clone(core);
+    core.jobs.start_once(JobKind::Scan, library, move |job| run(&shared, library, job))
+}
+
 /// Videos without an item by root.
 // shortcut: kept in memory only, so it is empty until the first scan; needs a table when it must survive a restart.
 #[derive(Default)]
@@ -52,7 +57,7 @@ impl Unassigned {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(root, videos);
     }
 
-    fn of(&self, library: &Library) -> Vec<PathBuf> {
+    pub fn of(&self, library: &Library) -> Vec<PathBuf> {
         let videos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let of_root = |root: &LibraryRoot| {
             videos.get(&root.id).into_iter().flatten().map(|path| root.path.join(path)).collect::<Vec<_>>()

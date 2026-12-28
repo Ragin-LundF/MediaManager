@@ -6,6 +6,7 @@ use mm_domain::locks::LockedFields;
 use mm_domain::metadata::UserState;
 use mm_domain::parsed::ParsedName;
 use mm_domain::tv::{Episode, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, Show};
+use mm_naming::names::video_bases;
 use mm_nfo::tv::episodes::EpisodeNfo;
 use mm_scan::{EpisodeGroup, ShowGroup};
 
@@ -76,10 +77,10 @@ fn build_group(
     }
     let old_files = owned.first().map_or(&[][..], |episode| &episode.files);
     let mut files = files::merge(&group.files, old_files, import.root.id, &import.index);
-    let videos: Vec<_> =
-        files.iter().filter(|file| file.role == FileRole::Video).map(|file| file.path.clone()).collect();
+    let bases = video_bases(&files);
     let candidates = nfo::candidates(&files, |path| {
-        Some(u8::from(videos.iter().all(|video| video.file_stem() != path.file_stem())))
+        let stem = path.file_stem()?.to_str()?.to_lowercase();
+        Some(u8::from(bases.iter().all(|base| base.to_lowercase() != stem)))
     });
     let (nfos, notes) = nfo::read_changed(&import.root.path, &mut files, &candidates, old_files, |bytes| {
         mm_nfo::tv::episodes::read(bytes, nfo::offset_at)

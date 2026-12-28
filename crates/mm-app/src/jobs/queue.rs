@@ -130,6 +130,15 @@ impl JobQueue {
         }
     }
 
+    /// For blocking threads that wait for the network.
+    pub fn is_closed(&self) -> bool {
+        self.lock().is_closed
+    }
+
+    pub fn runtime(&self) -> &Handle {
+        &self.0.runtime
+    }
+
     pub(super) fn send(&self, event: AppEvent) {
         self.0.events.send(event);
     }
@@ -262,7 +271,7 @@ mod tests {
     fn queue() -> (Runtime, JobQueue, Receiver<AppEvent>) {
         let runtime = Runtime::new().unwrap();
         let (sender, events) = async_channel::unbounded();
-        let queue = JobQueue::new(Events(sender), runtime.handle().clone());
+        let queue = JobQueue::new(Events::new(sender), runtime.handle().clone());
         (runtime, queue, events)
     }
 

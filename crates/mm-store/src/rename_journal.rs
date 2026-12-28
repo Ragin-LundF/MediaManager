@@ -1,10 +1,10 @@
 //! The journal of renames. It is written before the first file moves, so an interrupted run can be undone.
 
 use mm_domain::ids::{RenameOperationId, RenameRunId, RootId, Timestamp};
-use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRun, RenameRunState};
-use rusqlite::params;
+use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRun, RenameRunState};
+use rusqlite::{Transaction, params};
 
-use crate::sql::{Json, json};
+use crate::sql::{Json, json, path_text};
 use crate::{Result, Store};
 
 impl Store {
@@ -37,6 +37,27 @@ impl Store {
             for operation in operations {
                 statement.execute(params![done, operation.0])?;
             }
+            Ok(())
+        })
+    }
+
+    /// Notes one operation as done or taken back, and gives the files and folders it moved their new paths in the same
+    /// step. The disk must hold them at the new place already.
+    pub fn note_rename_operation(&self, operation: RenameOperationId, done: bool) -> Result<()> {
+        self.write(|tx| {
+            let (root, operation_kind, was_done) = tx
+                .prepare_cached("SELECT root_id, operation, done FROM rename_operations WHERE id = ?1")?
+                .query_row([operation.0], |row| {
+                    Ok((RootId(row.get("root_id")?), json(row, "operation")?, row.get::<_, bool>("done")?))
+                })?;
+            if let RenameOperation::Move { from, to } = operation_kind
+                && was_done != done
+            {
+                let (from, to) = if done { (from, to) } else { (to, from) };
+                move_paths(tx, root, path_text(&from)?, path_text(&to)?)?;
+            }
+            tx.prepare_cached("UPDATE rename_operations SET done = ?1 WHERE id = ?2")?
+                .execute(params![done, operation.0])?;
             Ok(())
         })
     }
@@ -85,4 +106,39 @@ impl Store {
             Ok(operations.collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+/// Gives a file, or a folder with everything in it, another path in all tables.
+fn move_paths(tx: &Transaction<'_>, root: RootId, from: &str, to: &str) -> Result<()> {
+    // One statement per condition: with OR, SQLite reads the whole table instead of using the index. '0' comes right
+    // after '/', so the range holds exactly what is below the folder.
+    let itself = "{path} = {at}";
+    let below = "{path} > {at} || '/' AND {path} < {at} || '0'";
+    let condition = |template: &str, column: &str, at: &str| template.replace("{path}", column).replace("{at}", at);
+    // Nothing was at the target on the disk, so what the library remembers there is long gone.
+    for part in [itself, below] {
+        tx.prepare_cached(&format!(
+            "DELETE FROM media_files WHERE root_id = ?1 AND {} AND NOT ({} OR {})",
+            condition(part, "path", "?3"),
+            condition(itself, "path", "?2"),
+            condition(below, "path", "?2"),
+        ))?
+        .execute(params![root.0, from, to])?;
+    }
+    let update = |table: &str, column: &str, part: &str| -> Result<usize> {
+        let sql = format!(
+            "UPDATE {table} SET {column} = ?3 || substr({column}, length(?2) + 1) WHERE root_id = ?1 AND {}",
+            condition(part, column, "?2")
+        );
+        Ok(tx.prepare_cached(&sql)?.execute(params![root.0, from, to])?)
+    };
+    update("media_files", "path", itself)?;
+    // Only a folder with files can be the one of a movie or show; they have no index on it.
+    if update("media_files", "path", below)? > 0 {
+        for table in ["movies", "shows"] {
+            update(table, "folder", itself)?;
+            update(table, "folder", below)?;
+        }
+    }
+    Ok(())
 }

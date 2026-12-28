@@ -20,6 +20,17 @@ impl Store {
         })
     }
 
+    /// The show an item belongs to; `None` for movies, sets and items that are gone.
+    pub fn show_of(&self, item: ItemRef) -> Result<Option<ShowId>> {
+        let (sql, id) = match item {
+            ItemRef::Show(id) => ("SELECT id FROM shows WHERE id = ?1", id.0),
+            ItemRef::Season(id) => ("SELECT show_id FROM seasons WHERE id = ?1", id.0),
+            ItemRef::Episode(id) => ("SELECT show_id FROM episodes WHERE id = ?1", id.0),
+            ItemRef::Movie(_) | ItemRef::MovieSet(_) => return Ok(None),
+        };
+        self.read(|tx| Ok(tx.prepare_cached(sql)?.query_row([id], |row| row.get(0).map(ShowId)).optional()?))
+    }
+
     /// Stores shows with their own files and returns their ids in the same order.
     pub fn save_shows(&self, shows: &[Show]) -> Result<Vec<ShowId>> {
         self.write(|tx| shows.iter().map(|show| save_show(tx, show)).collect())

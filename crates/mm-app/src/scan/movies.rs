@@ -14,6 +14,7 @@ use rayon::prelude::*;
 use super::nfo::{self, Note};
 use super::{Import, files, index};
 use crate::jobs::Stop;
+use crate::sets::Sets;
 
 /// Movies per transaction. The UI sees them as soon as they are stored.
 const BATCH: usize = 100;
@@ -188,7 +189,11 @@ fn recognize_images(import: &Import, group: &MovieGroup, files: &mut [MediaFile]
 fn save(import: &Import, imported: &[Imported]) -> Result<(), Stop> {
     let store = &import.core.store;
     let changed: Vec<_> = imported.iter().filter(|imported| imported.changed).collect();
-    let movies: Vec<_> = changed.iter().map(|imported| imported.movie.clone()).collect();
+    let mut movies: Vec<_> = changed.iter().map(|imported| imported.movie.clone()).collect();
+    if movies.iter().any(|movie| movie.metadata.set.is_some() || movie.set_id.is_some()) {
+        let mut sets = Sets::load(store)?;
+        movies.iter_mut().try_for_each(|movie| sets.link(store, movie))?;
+    }
     let ids = match store.save_movies(&movies) {
         Ok(ids) => ids.into_iter().map(Some).collect(),
         // One of them is the problem; the others can be stored.

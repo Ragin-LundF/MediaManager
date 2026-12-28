@@ -38,7 +38,12 @@ impl App {
     }
 
     pub fn save_settings(&self, settings: Settings) -> Reply<()> {
-        self.run(move |core| Ok(core.store.save_settings(&settings)?))
+        self.run(move |core| {
+            core.store.save_settings(&settings)?;
+            // Other templates make other names.
+            core.events.note_change();
+            Ok(())
+        })
     }
 
     pub fn has_api_key(&self, provider: Provider) -> Reply<bool> {

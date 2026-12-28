@@ -22,6 +22,7 @@ use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::library::{LibraryKind, LibraryRoot};
 
 pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
+pub use walk::modified_of;
 
 use crate::snapshot::Snapshot;
 use crate::walk::Walker;

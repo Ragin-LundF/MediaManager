@@ -55,6 +55,10 @@ pub struct MovieRow {
     pub video_codec: Option<String>,
     /// Of all versions, without duplicates.
     pub audio_languages: Vec<String>,
+    /// Name of the first video; for a disc the name of its folder.
+    pub file_name: String,
+    /// The rename template would give it another name.
+    pub name_differs: bool,
     /// Size of all videos in bytes.
     pub size: u64,
     pub watched: bool,
@@ -84,6 +88,9 @@ pub struct ShowRow {
     pub watched_count: u32,
     /// Aired episodes without a video, not counting the specials.
     pub missing_count: u32,
+    pub folder_name: String,
+    /// The rename templates would give the show or one of its episodes another name.
+    pub name_differs: bool,
     pub added: Timestamp,
     pub attention: Vec<AttentionFlag>,
 }

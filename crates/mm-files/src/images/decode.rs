@@ -1,4 +1,6 @@
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{Cursor, Read};
+use std::path::Path;
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
@@ -53,6 +55,12 @@ pub fn decode(content: &[u8]) -> Result<DynamicImage, ImageError> {
         image::ImageError::Limits(_) => ImageError::TooLarge,
         _ => ImageError::Unreadable,
     })
+}
+
+pub fn read_image(path: &Path) -> Result<Vec<u8>, ImageError> {
+    let mut content = Vec::new();
+    File::open(path)?.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut content)?;
+    if content.len() as u64 > MAX_IMAGE_BYTES { Err(ImageError::TooLarge) } else { Ok(content) }
 }
 
 fn reader(content: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, ImageError> {

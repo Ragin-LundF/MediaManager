@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use mm_domain::ids::{JobId, Timestamp};
+use mm_domain::ids::{JobId, RenameRunId, Timestamp};
 use mm_domain::jobs::ItemError;
 use mm_files::ThumbnailCache;
 use mm_store::Store;
@@ -18,7 +19,10 @@ use tokio::task::JoinHandle;
 
 use crate::events::Events;
 use crate::jobs::{JobQueue, JobStatus};
+use crate::rename::{WrongNames, open_runs};
 use crate::scan::Unassigned;
+use crate::scrape::Suggestions;
+use crate::services::{Online, Services};
 use crate::settings::{Keychain, SecretStore};
 use crate::{AppEvent, Error, Result};
 
@@ -41,7 +45,12 @@ pub(crate) struct Core {
     pub thumbnails: ThumbnailCache,
     pub jobs: JobQueue,
     pub events: Events,
+    pub services: Box<dyn Services>,
     pub unassigned: Unassigned,
+    pub suggestions: Suggestions,
+    pub wrong_names: WrongNames,
+    /// Renames the app did not finish before it was started.
+    pub interrupted_renames: HashSet<RenameRunId>,
     item_changes: Mutex<()>,
 }
 
@@ -68,6 +77,22 @@ impl App {
     /// # Errors
     /// The same.
     pub fn open_with_secrets(data_folder: &Path, secrets: Box<dyn SecretStore>) -> Result<(Self, Receiver<AppEvent>)> {
+        let services = Online::new().map_err(|error| {
+            tracing::error!(%error, "no secure connections possible");
+            Error::Internal
+        })?;
+        Self::open_with(data_folder, secrets, Box::new(services))
+    }
+
+    /// Like [`Self::open`], with nothing of the outside world but what is passed in.
+    ///
+    /// # Errors
+    /// The same.
+    pub fn open_with(
+        data_folder: &Path,
+        secrets: Box<dyn SecretStore>,
+        services: Box<dyn Services>,
+    ) -> Result<(Self, Receiver<AppEvent>)> {
         fs::create_dir_all(data_folder).map_err(Error::DataFolder)?;
         let store = Store::open(&data_folder.join("library.db"))?;
         let thumbnails =
@@ -79,7 +104,8 @@ impl App {
             .build()
             .map_err(Error::DataFolder)?;
         let (sender, receiver) = async_channel::unbounded();
-        let events = Events(sender);
+        let events = Events::new(sender);
+        let interrupted_renames = open_runs(&store)?;
         let jobs = JobQueue::new(events.clone(), runtime.handle().clone());
         let core = Core {
             store,
@@ -87,7 +113,11 @@ impl App {
             thumbnails,
             jobs,
             events,
+            services,
             unassigned: Unassigned::default(),
+            suggestions: Suggestions::default(),
+            wrong_names: WrongNames::default(),
+            interrupted_renames,
             item_changes: Mutex::new(()),
         };
         Ok((Self { core: Arc::new(core), runtime: Some(runtime) }, receiver))

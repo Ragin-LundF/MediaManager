@@ -7,9 +7,10 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{file, fixture, library, movie, saved_library};
-use mm_domain::files::FileRole;
+use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{ItemRef, MovieId, RootId, Timestamp};
 use mm_domain::library::LibraryKind;
+use mm_domain::movies::Movie;
 use mm_domain::profile::Profile;
 use mm_domain::rename::{ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan, RenameRunState};
 use mm_domain::settings::Settings;
@@ -134,6 +135,39 @@ fn the_journal_holds_what_an_undo_needs() {
     assert_eq!((history[0].state, history[0].item_count), (RenameRunState::Open, 1));
     store.set_rename_run_state(run, RenameRunState::Undone).unwrap();
     assert_eq!(store.rename_runs().unwrap()[0].state, RenameRunState::Undone);
+}
+
+#[test]
+fn a_noted_rename_moves_the_paths_and_an_undo_brings_them_back() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let library = saved_library(store, "Movies", LibraryKind::Movies);
+    let video = |path: &str| file(&library, path, FileRole::Video);
+    let moved =
+        Movie { folder: "Old%".into(), ..movie(&library, "Old", vec![video("Old%/a.mkv"), video("Old%/x/b.srt")]) };
+    let near = Movie { folder: "Old%2".into(), ..movie(&library, "Near", vec![video("Old%2/a.mkv")]) };
+    let stale = movie(&library, "New", vec![MediaFile { missing: true, ..video("New/a.mkv") }]);
+    let ids = store.save_movies(&[moved, near, stale]).unwrap();
+    let mut item = rename(ids[0].0, library.roots[0].id, "New", vec![]);
+    item.operations = vec![RenameOperation::Move { from: "Old%".into(), to: "New".into() }];
+    let run = store.begin_rename(&RenamePlan { items: vec![item] }, Timestamp(5)).unwrap();
+    let operation = store.rename_operations(run).unwrap()[0].id;
+    let paths = |index: usize| {
+        let movie = store.movie(ids[index]).unwrap().unwrap();
+        let files = movie.files.iter().map(|file| file.path.display().to_string());
+        std::iter::once(movie.folder.display().to_string()).chain(files).collect::<Vec<_>>()
+    };
+
+    // The second note must not move anything again.
+    for _ in 0..2 {
+        store.note_rename_operation(operation, true).unwrap();
+        assert_eq!(paths(0), ["New", "New/a.mkv", "New/x/b.srt"]);
+    }
+    assert_eq!(paths(1), ["Old%2", "Old%2/a.mkv"]);
+    assert_eq!(paths(2), ["New"]);
+    store.note_rename_operation(operation, false).unwrap();
+    assert_eq!(paths(0), ["Old%", "Old%/a.mkv", "Old%/x/b.srt"]);
+    assert!(!store.rename_operations(run).unwrap()[0].done);
 }
 
 #[test]

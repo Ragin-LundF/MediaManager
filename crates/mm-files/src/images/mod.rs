@@ -5,7 +5,7 @@ mod decode;
 mod download;
 mod error;
 
-pub(crate) use decode::decode;
 pub use decode::{ImageKind, MAX_IMAGE_BYTES};
+pub(crate) use decode::{decode, read_image};
 pub use download::{DownloadedImage, ImageDownloader};
 pub use error::ImageError;

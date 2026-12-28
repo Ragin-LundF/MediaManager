@@ -1,15 +1,19 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use mm_domain::ids::{JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobProgress, JobState};
+use tokio::time::timeout;
 
 use super::queue::panic_text;
 use super::{JobQueue, Stop};
 use crate::AppEvent;
 
+/// How long a cancelled job may wait on.
+const CANCEL_INTERVAL: Duration = Duration::from_millis(100);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// A list is loaded again for each of these events.
 const ITEMS_INTERVAL: Duration = Duration::from_millis(500);
@@ -50,6 +54,19 @@ impl JobContext {
     /// To be asked between two items.
     pub fn check(&self) -> Result<(), Stop> {
         if self.is_cancelled() { Err(Stop::Cancelled) } else { Ok(()) }
+    }
+
+    /// Waits for the network. A cancelled job drops the request.
+    pub fn wait<T>(&self, work: impl Future<Output = T>) -> Result<T, Stop> {
+        self.queue.runtime().block_on(async {
+            let mut work = pin!(work);
+            loop {
+                self.check()?;
+                if let Ok(result) = timeout(CANCEL_INTERVAL, work.as_mut()).await {
+                    return Ok(result);
+                }
+            }
+        })
     }
 
     pub fn set_progress(&self, done: u32, total: Option<u32>, current: impl FnOnce() -> String) {

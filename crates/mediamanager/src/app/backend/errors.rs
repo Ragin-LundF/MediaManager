@@ -17,6 +17,13 @@ pub fn error_text(error: &Error) -> String {
         Error::DataFolder(_) => t("error.data_folder").to_owned(),
         Error::Keychain => t("error.keychain").to_owned(),
         Error::Database(_) => t("error.database").to_owned(),
+        Error::Provider(error) => code_text(error.code()).to_owned(),
+        Error::File(code) => code_text(*code).to_owned(),
+        Error::Template(_) => t("error.template").to_owned(),
+        Error::NoTitle => t("error.no_title").to_owned(),
+        Error::Locked => t("error.locked").to_owned(),
+        Error::NoMatch => t("error.not_matched").to_owned(),
+        Error::UnusedArtwork => t("error.unused_artwork").to_owned(),
         Error::Internal => t("error.internal").to_owned(),
     }
 }

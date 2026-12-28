@@ -1,0 +1,129 @@
+//! Renames files by the templates of the profile: a preview, then exactly this preview, with a journal for undo.
+
+mod check;
+mod names;
+mod run;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use mm_domain::ids::{ItemRef, JobId, LibraryId, MovieId, RenameRunId};
+use mm_domain::jobs::JobKind;
+use mm_domain::movies::{Movie, MovieSet};
+use mm_domain::profile::RenameTemplates;
+use mm_domain::rename::{RenamePlan, RenameRun, RenameRunState};
+use mm_naming::plan::{ExistingFiles, MovieToRename, ShowToRename, plan_movies, plan_shows};
+use mm_store::Store;
+use rayon::prelude::*;
+
+pub(crate) use names::{WrongNames, refresh};
+
+use crate::items::{Scope, Target, targets};
+use crate::series::Series;
+use crate::{App, Reply, Result};
+
+impl App {
+    /// Shows what a rename would do; nothing on disk changes. Items with the right names are not in it. A show includes
+    /// its seasons and episodes.
+    pub fn preview_rename(&self, library: LibraryId, items: Vec<ItemRef>) -> Reply<RenamePlan> {
+        self.run(move |core| {
+            let scope = Scope::load(&core.store, library)?;
+            plan(&core.store, &scope, &targets(&core.store, &items)?)
+        })
+    }
+
+    /// Runs a preview, without the items the user took out of it. Items with a conflict, and those whose files are not as
+    /// the preview saw them, are reported and left alone.
+    pub fn start_rename(&self, library: LibraryId, plan: RenamePlan) -> JobId {
+        let core = Arc::clone(&self.core);
+        self.core.jobs.start(JobKind::Rename, Some(library), move |job| run::rename(&core, library, plan, job))
+    }
+
+    /// The rename history, newest first.
+    pub fn rename_runs(&self) -> Reply<Vec<RenameRun>> {
+        self.run(|core| Ok(core.store.rename_runs()?))
+    }
+
+    /// Renames that were cut off when the app ended the last time, newest first. An undo puts everything back; without
+    /// it, a scan finds the files where they are now.
+    pub fn interrupted_renames(&self) -> Reply<Vec<RenameRun>> {
+        self.run(|core| {
+            let mut runs = core.store.rename_runs()?;
+            runs.retain(|run| run.state == RenameRunState::Open && core.interrupted_renames.contains(&run.id));
+            Ok(runs)
+        })
+    }
+
+    /// Takes a rename back, as far as nothing else has the old names now.
+    pub fn undo_rename(&self, run: RenameRunId) -> JobId {
+        let core = Arc::clone(&self.core);
+        self.core.jobs.start(JobKind::UndoRename, None, move |job| run::undo(&core, run, job))
+    }
+}
+
+/// To be called before the first job: every open run was interrupted then.
+pub(crate) fn open_runs(store: &Store) -> mm_store::Result<HashSet<RenameRunId>> {
+    let runs = store.rename_runs()?.into_iter().filter(|run| run.state == RenameRunState::Open);
+    Ok(runs.map(|run| run.id).collect())
+}
+
+fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> {
+    let library = scope.library.id;
+    let known = store.known_files(library)?;
+    let existing = || {
+        let mut existing = ExistingFiles::default();
+        known.iter().filter(|file| !file.missing).for_each(|file| existing.insert(file.root_id, &file.path));
+        existing
+    };
+    let templates = &scope.profile().templates;
+    let movies = targets.par_iter().filter_map(|target| match target {
+        Target::Movie(id) => store.movie(*id).transpose(),
+        _ => None,
+    });
+    let mut movies = movies.collect::<mm_store::Result<Vec<Movie>>>()?;
+    movies.retain(|movie| movie.library_id == library);
+    if !movies.is_empty() {
+        let sets = store.movie_sets()?;
+        let places = places(&sets);
+        let movies: Vec<_> =
+            movies.iter().map(|movie| MovieToRename { movie, set: places.get(&movie.id).copied() }).collect();
+        return Ok(plan_movies(&movies, templates, existing())?);
+    }
+
+    let shows = targets.par_iter().filter_map(|target| match target {
+        Target::Show(id, picked) => {
+            let series = Series::load(store, *id).transpose()?;
+            Some(series.map(|mut series| {
+                let wanted = series.resolve(picked);
+                series.episodes.retain(|episode| wanted.episodes.contains(&episode.id));
+                (series, picked.show)
+            }))
+        }
+        _ => None,
+    });
+    let mut shows = shows.collect::<mm_store::Result<Vec<(Series, bool)>>>()?;
+    shows.retain(|(series, _)| series.show.library_id == library);
+    // A few episodes do not take the folder of their show along.
+    let without_folder = RenameTemplates { show_folder: String::new(), ..templates.clone() };
+    let mut plan = RenamePlan::default();
+    for (is_whole, templates) in [(true, templates), (false, &without_folder)] {
+        let shows = shows.iter().filter(|(_, whole)| *whole == is_whole).map(|(series, _)| ShowToRename {
+            show: &series.show,
+            seasons: &series.seasons,
+            episodes: &series.episodes,
+        });
+        let shows: Vec<_> = shows.collect();
+        if !shows.is_empty() {
+            plan.items.extend(plan_shows(&shows, templates, existing())?.items);
+        }
+    }
+    Ok(plan)
+}
+
+/// Name of the set and place in it, from 1.
+fn places(sets: &[MovieSet]) -> HashMap<MovieId, (&str, Option<u32>)> {
+    let places = sets.iter().flat_map(|set| {
+        set.movies.iter().zip(1_u32..).map(|(movie, place)| (*movie, (set.name.as_str(), Some(place))))
+    });
+    places.collect()
+}
