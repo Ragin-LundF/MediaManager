@@ -44,18 +44,21 @@ impl Store {
     /// decided from now on, `other` lost videos to it, and `gone` have none left. Returns the id of `first`.
     pub fn sort_movies(&self, first: &Movie, other: Option<&Movie>, gone: &[ItemRef]) -> Result<MovieId> {
         self.write(|tx| {
-            let had_rating = tx
-                .prepare_cached("SELECT 1 FROM movies WHERE id = ?1 AND user_rating IS NOT NULL")?
-                .exists([first.id.0])?;
             // Before the others: it takes over the files with all that is known of them.
-            let id = save_movie(tx, first)?;
-            if !had_rating {
-                keep_time_of_rating(tx, id, gone)?;
-            }
+            let id = save_with_rating_of(tx, first, gone)?;
             tx.prepare_cached("UPDATE movies SET by_hand = 1 WHERE id = ?1")?.execute([id.0])?;
             other.map(|movie| save_movie(tx, movie)).transpose()?;
             items::remove(tx, gone)?;
             Ok(id)
+        })
+    }
+
+    /// Stores a movie that took over what the user did with `gone`, and forgets that one, all or nothing.
+    pub fn replace_movie(&self, movie: &Movie, gone: MovieId) -> Result<()> {
+        self.write(|tx| {
+            let gone = [ItemRef::Movie(gone)];
+            save_with_rating_of(tx, movie, &gone)?;
+            items::remove(tx, &gone)
         })
     }
 
@@ -76,6 +79,17 @@ impl Store {
             Ok(texts.collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+/// Saves a movie that may have its rating from one of `others`.
+fn save_with_rating_of(tx: &Connection, movie: &Movie, others: &[ItemRef]) -> Result<MovieId> {
+    let had_rating =
+        tx.prepare_cached("SELECT 1 FROM movies WHERE id = ?1 AND user_rating IS NOT NULL")?.exists([movie.id.0])?;
+    let id = save_movie(tx, movie)?;
+    if !had_rating {
+        keep_time_of_rating(tx, id, others)?;
+    }
+    Ok(id)
 }
 
 /// A rating taken over from one of `others` is as old as it was there, not of now as the trigger thinks.

@@ -63,6 +63,14 @@ pub struct ShowGroup {
     pub episodes: Vec<EpisodeGroup>,
 }
 
+impl ShowGroup {
+    /// Also those of the seasons and episodes.
+    pub fn all_files(&self) -> impl Iterator<Item = &ScannedFile> {
+        let seasons = self.seasons.iter().flat_map(|season| &season.files);
+        self.files.iter().chain(seasons).chain(self.episodes.iter().flat_map(|episode| &episode.files))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeasonGroup {
     pub season: u32,
@@ -86,8 +94,16 @@ pub struct RootScan {
     pub shows: Vec<ShowGroup>,
     /// Videos that belong to no movie or show, e.g. directly in the root of a TV library.
     pub unassigned: Vec<ScannedFile>,
+    /// Those of [`Only::unassigned`](crate::Only::unassigned) that lie outside of what the scan was about.
+    pub still_unassigned: Vec<PathBuf>,
     /// Files that vanished since the last scan.
     pub missing: Vec<MediaFileId>,
     /// Files and folders that could not be read; labels are paths relative to the root.
     pub errors: Vec<ItemError>,
+}
+
+/// The files of all movies and shows.
+pub fn all_files(scan: &RootScan) -> impl Iterator<Item = &ScannedFile> {
+    let movies = scan.movies.iter().flat_map(|movie| &movie.files);
+    movies.chain(scan.shows.iter().flat_map(ShowGroup::all_files))
 }

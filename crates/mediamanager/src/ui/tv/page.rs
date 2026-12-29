@@ -297,6 +297,7 @@ impl ShowPage {
                 Act::Trailer,
                 Act::Subtitles,
                 Act::Ratings,
+                Act::Scan,
             ];
             acts.extend(other_kind(shown.library, &[item], cx).map(|_| Act::IsMovie));
             acts.extend([Act::hide(!shown.title.is_hidden()), Act::Remove, Act::Trash]);

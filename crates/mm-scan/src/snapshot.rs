@@ -11,6 +11,7 @@ use mm_domain::ids::{MediaFileId, Timestamp};
 use mm_domain::library::LibraryRoot;
 
 use crate::names::{composed, folded};
+use crate::part::Part;
 use crate::result::FileChange;
 use crate::walk::{Folder, Problem};
 
@@ -40,6 +41,10 @@ impl<'a> Snapshot<'a> {
         let files: ByPath<_> = files.filter_map(|file| Some((key(&file.path)?, file))).collect();
         let missing = files.iter().filter(|(_, file)| file.missing).map(|(path, file)| (folded(path), *file)).collect();
         Self { root: &root.path, files, folded: OnceLock::new(), missing }
+    }
+
+    pub fn known(&self) -> impl Iterator<Item = &'a KnownFile> {
+        self.files.values().copied()
     }
 
     pub fn has_files(&self) -> bool {
@@ -85,8 +90,9 @@ impl<'a> Snapshot<'a> {
         at_or_below(&self.files, &path).any(|file| !file.missing && !seen.contains(&file.id))
     }
 
-    /// Files that were there and are not any more. What lies behind an unreadable path is unknown, not gone.
-    pub fn vanished(&self, tree: &Folder, problems: &[Problem]) -> Vanished {
+    /// Files that were there and are not any more. What lies behind an unreadable path or outside of `part` is unknown, not
+    /// gone.
+    pub fn vanished(&self, tree: &Folder, problems: &[Problem], part: Option<&Part>) -> Vanished {
         let mut seen = HashSet::with_capacity(self.files.len());
         collect_ids(tree, &mut seen);
         let unreadable: Vec<_> = problems.iter().filter_map(|problem| key(&problem.path)).collect();
@@ -96,6 +102,9 @@ impl<'a> Snapshot<'a> {
         let mut vanished = Vanished { ids: Vec::new(), folders: HashSet::new(), from_root: false };
         for (path, file) in &self.files {
             if file.missing || seen.contains(&file.id) || is_unreadable(path) {
+                continue;
+            }
+            if part.is_some_and(|part| !part.holds(&file.path)) {
                 continue;
             }
             vanished.ids.push(file.id);

@@ -13,6 +13,9 @@ First version.
   folder was taken for the wrong kind, the menu of the title corrects it, also for several titles.
 - Scan with NFO files, artwork, discs, movies in several files, versions and files with several episodes; technical data
   through `ffprobe`, with a second try for videos on a network drive that was asleep.
+- A movie whose file was replaced by one with another name stays one entry, with your notes, ratings and locked fields.
+- A title whose files were deleted leaves the library with the next scan. The filter "Video not found" still shows it, to
+  remove it for good; if its files come back, so do your notes and ratings. While a drive is away, its titles stay.
 - NFO files and artwork for Plex, Emby, Jellyfin and Kodi (untested). Tags of other programs are kept.
 - Metadata and artwork from TMDB (with your own key) and TVmaze; a queue for matches that are not certain.
 - More sources with your own keys: TheTVDB for series and movies, fanart.tv for artwork, OMDb for the ratings of IMDb,
@@ -37,7 +40,7 @@ First version.
   offers a restore when it starts.
 - Offline mode: a copy of the library with small images in a folder of your choice, which follows the library by itself
   (Settings, System). "Open offline library…" shows it in a second window that can only be read. The app also takes images
-  from it while a drive is away.
+  from it, which is quicker than reading them from a network drive and works while a drive is away.
 - `MediaManager scan`, `match` and `rename` work without a window. They only list changes unless `--write` is given, and
   unwanted files stay unless `--trash` is given.
 - Your own commands for selected titles, and if wanted after matching or renaming (Settings, Commands). Each one has to be
@@ -59,6 +62,8 @@ First version.
   German and English; command palette.
 - Libraries are scanned by themselves when their folders change (on network drives only for changes from this Mac), and if
   wanted every hour, every 6 hours or once a day (Settings, System).
+- "Scan folder again" in the menu of titles and of folders reads only these folders, and says when nothing has changed. A
+  button beside the layouts scans the whole library, like ⌘R.
 - Jellyfin, Emby, Plex and Kodi (untested) look at the changed folders after files have changed, also when they see them
   under another path (Settings, Connections).
 - Trakt: sync of watched state, ratings and collection with your own Trakt app, in the direction you choose. It asks

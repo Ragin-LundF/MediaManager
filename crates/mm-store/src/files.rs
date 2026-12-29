@@ -34,12 +34,31 @@ pub struct ShownImage {
     pub path: PathBuf,
 }
 
+/// Movies whose videos were all deleted. On a drive that is away nothing is newly missing.
+pub fn gone_movies(tx: &Connection) -> rusqlite::Result<HashSet<MovieId>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT movie_id FROM media_files WHERE movie_id IS NOT NULL AND role = ?1
+         GROUP BY movie_id HAVING min(missing)",
+    )?;
+    statement.query_map([VIDEO], |row| Ok(MovieId(row.get(0)?)))?.collect()
+}
+
+/// The same for shows. One that never had a video is not gone.
+pub fn gone_shows(tx: &Connection) -> rusqlite::Result<HashSet<ShowId>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT e.show_id FROM media_files f
+         JOIN episode_files l ON l.file_id = f.id JOIN episodes e ON e.id = l.episode_id
+         WHERE f.role = ?1 GROUP BY e.show_id HAVING min(f.missing)",
+    )?;
+    statement.query_map([VIDEO], |row| Ok(ShowId(row.get(0)?)))?.collect()
+}
+
 impl Store {
     /// Every file of a library, to compare with what a scan finds on disk.
     pub fn known_files(&self, library: LibraryId) -> Result<Vec<KnownFile>> {
         self.read(|tx| {
             let mut statement = tx.prepare_cached(
-                "SELECT f.id, f.root_id, f.path, f.size, f.modified, f.missing,
+                "SELECT f.id, f.root_id, f.path, f.role, f.size, f.modified, f.missing,
                         f.movie_id, f.set_id, f.show_id, f.season_id, e.episode_id
                  FROM library_roots r
                  JOIN media_files f ON f.root_id = r.id
@@ -58,6 +77,7 @@ impl Store {
                         id,
                         root_id: RootId(row.get("root_id")?),
                         path: path(row, "path")?,
+                        role: json(row, "role")?,
                         size: size(row, "size")?,
                         modified: Timestamp(row.get("modified")?),
                         missing: row.get("missing")?,

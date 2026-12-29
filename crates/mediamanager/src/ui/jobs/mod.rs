@@ -42,9 +42,17 @@ pub fn indicator(open: bool, wide: bool, cx: &mut Context<Workspace>) -> Option<
     Some(popover)
 }
 
-/// What a job does, with the name of its library.
+/// What a job does, with the name of its library and of the folder that it is limited to.
 pub fn job_text(job: &Job, cx: &App) -> String {
     let name = job.library.map_or("", |id| LibraryData::global(cx).name_of(id));
+    match &job.folders[..] {
+        [] => {}
+        [folder] => {
+            let folder = folder.path.file_name().unwrap_or(folder.path.as_os_str()).to_string_lossy();
+            return tr("job.scan_folder", &[("folder", &folder), ("name", &name)]);
+        }
+        folders => return tr("job.scan_folders", &[("n", &number(folders.len())), ("name", &name)]),
+    }
     let key = match job.progress.kind {
         JobKind::Scan => "job.scan",
         JobKind::Probe => "job.probe",

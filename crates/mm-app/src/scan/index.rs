@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use mm_domain::files::{FileRole, KnownFile};
 use mm_domain::ids::{ItemRef, MediaFileId, Timestamp};
-use mm_domain::library::LibraryKind;
-use mm_parser::classify;
+use mm_domain::parsed::ParsedName;
+use mm_parser::parse_movie;
 use mm_scan::{FileChange, MovieGroup, ScannedFile, ShowGroup};
 
 /// What the library knows of its files, to find the item a scanned file belongs to.
@@ -17,18 +18,35 @@ pub struct FileIndex<'a> {
     gone_by_folder: HashMap<&'a Path, Vec<&'a KnownFile>>,
     /// Known files that are in one of the groups.
     found: HashSet<MediaFileId>,
+    /// Items with a video that is still there and in none of the groups.
+    staying: HashSet<&'a ItemRef>,
+    /// Made when first asked for: reading the names takes a while.
+    gone_by_name: OnceLock<HashMap<(PathBuf, Name), Vec<ItemRef>>>,
+}
+
+/// What the name of a video says about which movie it is.
+#[derive(PartialEq, Eq, Hash)]
+struct Name {
+    title: String,
+    year: Option<u16>,
+    edition: Option<String>,
+}
+
+impl Name {
+    fn of(parsed: &ParsedName) -> Self {
+        let edition = parsed.edition.as_ref().map(|edition| edition.as_str().to_lowercase());
+        Self { title: parsed.title.to_lowercase(), year: parsed.year, edition }
+    }
 }
 
 impl<'a> FileIndex<'a> {
     pub fn new(known: &'a [KnownFile], missing: &[MediaFileId], movies: &[MovieGroup], shows: &[ShowGroup]) -> Self {
-        let in_shows = shows.iter().flat_map(|show| {
-            let seasons = show.seasons.iter().flat_map(|season| &season.files);
-            show.files.iter().chain(seasons).chain(show.episodes.iter().flat_map(|episode| &episode.files))
-        });
-        let found = movies.iter().flat_map(|movie| &movie.files).chain(in_shows).filter_map(known_id).collect();
+        let in_shows = shows.iter().flat_map(ShowGroup::all_files);
+        let found: HashSet<_> =
+            movies.iter().flat_map(|movie| &movie.files).chain(in_shows).filter_map(known_id).collect();
         let mut gone: HashSet<_> = missing.iter().copied().collect();
         gone.extend(known.iter().filter(|file| file.missing).map(|file| file.id));
-        gone.retain(|id| !HashSet::contains(&found, id));
+        gone.retain(|id| !found.contains(id));
 
         let mut gone_by_content = HashMap::new();
         let mut gone_by_folder: HashMap<_, Vec<_>> = HashMap::new();
@@ -38,8 +56,14 @@ impl<'a> FileIndex<'a> {
             }
             gone_by_folder.entry(file.path.parent().unwrap_or(Path::new(""))).or_default().push(file);
         }
+        let mut staying = HashSet::new();
+        if !gone_by_content.is_empty() {
+            let is_left = |file: &&KnownFile| !gone.contains(&file.id) && !found.contains(&file.id);
+            staying
+                .extend(known.iter().filter(is_left).filter(|file| is_movie_video(file)).flat_map(|file| &file.owners));
+        }
         let known = known.iter().map(|file| (file.id, file)).collect();
-        Self { known, gone, gone_by_content, gone_by_folder, found }
+        Self { known, gone, gone_by_content, gone_by_folder, found, staying, gone_by_name: OnceLock::new() }
     }
 
     pub fn is_gone(&self, file: MediaFileId) -> bool {
@@ -61,6 +85,10 @@ impl<'a> FileIndex<'a> {
         same.filter(|_| file.change == FileChange::New).map_or(&[], |known| &known.owners)
     }
 
+    pub fn stays(&self, item: &ItemRef) -> bool {
+        self.staying.contains(item)
+    }
+
     /// Items of files that were directly in the folder and are gone.
     pub fn gone_owners(&self, folder: &Path) -> impl Iterator<Item = ItemRef> {
         self.gone_by_folder.get(folder).into_iter().flatten().flat_map(|file| file.owners.iter().copied())
@@ -68,18 +96,40 @@ impl<'a> FileIndex<'a> {
 
     /// The same for videos alone.
     pub fn gone_video_owners(&self, folder: &Path) -> impl Iterator<Item = ItemRef> {
-        let is_video = |file: &&&KnownFile| {
-            let name = file.path.file_name().and_then(|name| name.to_str());
-            name.is_some_and(|name| classify(name, LibraryKind::Movies) == FileRole::Video)
-        };
-        let gone = self.gone_by_folder.get(folder).into_iter().flatten().filter(is_video);
+        let gone = self.gone_by_folder.get(folder).into_iter().flatten().filter(|file| is_movie_video(file));
         gone.flat_map(|file| file.owners.iter().copied())
+    }
+
+    /// Movies without any video now, whose video was in the folder of the group and had the same title, year and edition in
+    /// its name.
+    pub fn replaced_owners(&self, group: &MovieGroup, bad_words: &[String]) -> &[ItemRef] {
+        let key = (group.folder.clone(), Name::of(&group.parsed));
+        self.gone_by_name.get_or_init(|| self.name_gone(bad_words)).get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    fn name_gone(&self, bad_words: &[String]) -> HashMap<(PathBuf, Name), Vec<ItemRef>> {
+        let there = self.known.values().filter(|file| is_movie_video(file) && !self.is_gone(file.id));
+        let with_video: HashSet<_> = there.flat_map(|file| &file.owners).collect();
+        let mut named: HashMap<_, Vec<_>> = HashMap::new();
+        for (folder, files) in &self.gone_by_folder {
+            for file in files.iter().filter(|file| is_movie_video(file)) {
+                let Some(stem) = file.path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+                let owners = file.owners.iter().filter(|owner| !with_video.contains(owner)).copied();
+                let name = Name::of(&parse_movie(None, stem, bad_words));
+                named.entry((folder.to_path_buf(), name)).or_default().extend(owners);
+            }
+        }
+        named
     }
 
     /// Whether the library still has files in or below the folder, apart from gone ones.
     pub fn is_in_use(&self, folder: &Path) -> bool {
         self.known.values().any(|file| !self.is_gone(file.id) && file.path.starts_with(folder))
     }
+}
+
+pub fn is_movie_video(file: &KnownFile) -> bool {
+    file.role == FileRole::Video
 }
 
 fn known_id(file: &ScannedFile) -> Option<MediaFileId> {

@@ -86,7 +86,7 @@ impl App {
         let (task, errors) = core.jobs.task(job)?;
         let failed: Vec<ItemRef> = errors.iter().filter_map(|error| error.item).collect();
         Some(match task {
-            Task::Scan(library) => scan::start(core, library),
+            Task::Scan(library) => scan::start_in(core, library, core.jobs.folders(job)),
             Task::Scrape(library, items, options, before) => {
                 let files = if matches!(before, Files::AppOnly) { before } else { files };
                 scrape::start(core, library, items, options, files, Some(failed))

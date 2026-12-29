@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 
 use super::files::{FileSummary, summarize};
 use super::flags;
-use crate::files::VIDEO;
+use crate::files::{VIDEO, gone_shows};
 use crate::sql::{json, path};
 use crate::{Result, Store};
 
@@ -20,6 +20,7 @@ impl Store {
             let source = "shows s JOIN media_files f ON f.show_id = s.id WHERE (?1 IS NULL OR s.library_id = ?1)";
             let mut files = summarize(tx, "s.id", source, "1", [library])?;
             let mut episodes = count_episodes(tx, library)?;
+            let gone = gone_shows(tx)?;
             let mut statement = tx.prepare_cached(
                 "SELECT s.id, s.library_id, s.title, s.original_title, s.sort_title, s.year, s.genres, s.tags,
                         s.certification, s.rating, s.status, s.added, s.identified, s.needs_review, s.hidden,
@@ -29,7 +30,7 @@ impl Store {
             )?;
             let shows = statement.query_map([library], |row| {
                 let id = row.get("id")?;
-                show_row(row, &files.remove(&id).unwrap_or_default(), &episodes.remove(&id).unwrap_or_default())
+                show_row(row, &files.remove(&id).unwrap_or_default(), &episodes.remove(&id).unwrap_or_default(), &gone)
             })?;
             Ok(shows.collect::<rusqlite::Result<_>>()?)
         })
@@ -119,9 +120,16 @@ fn count_episodes(tx: &Connection, library: Option<i64>) -> Result<HashMap<i64, 
     Ok(counts)
 }
 
-fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rusqlite::Result<ShowRow> {
+fn show_row(
+    row: &Row<'_>,
+    files: &FileSummary,
+    episodes: &EpisodeCounts,
+    gone: &HashSet<ShowId>,
+) -> rusqlite::Result<ShowRow> {
     let hidden = row.get("hidden")?;
     let home = Home { root: RootId(row.get("root_id")?), folder: path(row, "folder")?, is_shared: false };
+    let id = ShowId(row.get("id")?);
+    let gone = gone.contains(&id);
     let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
@@ -132,11 +140,9 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         (AttentionFlag::MissingNumber, episodes.without_number),
         (AttentionFlag::MissingVideo, episodes.with_video == 0 || row.get("offline")?),
     ]);
-    if hidden {
-        attention.clear();
-    }
+    super::calm(&mut attention, hidden, gone);
     Ok(ShowRow {
-        id: ShowId(row.get("id")?),
+        id,
         library_id: LibraryId(row.get("library_id")?),
         title: row.get("title")?,
         original_title: row.get("original_title")?,
@@ -158,6 +164,7 @@ fn show_row(row: &Row<'_>, files: &FileSummary, episodes: &EpisodeCounts) -> rus
         name_differs: false,
         added: Timestamp(row.get("added")?),
         hidden,
+        gone,
         attention,
     })
 }

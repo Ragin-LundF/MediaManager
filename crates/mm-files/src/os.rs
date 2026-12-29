@@ -56,6 +56,7 @@ pub fn volume(_: &Metadata) -> u64 {
 
 /// Whether `path` lies on a drive of another computer.
 #[cfg(target_os = "macos")]
+#[must_use]
 pub fn is_network(path: &Path) -> bool {
     /// `MNT_LOCAL`
     const LOCAL: u32 = 0x1000;
@@ -65,6 +66,7 @@ pub fn is_network(path: &Path) -> bool {
 // shortcut: a network drive without a trash counts as a local one, so files stay there; needs the type of the volume
 // once other systems are supported.
 #[cfg(not(target_os = "macos"))]
+#[must_use]
 pub fn is_network(_: &Path) -> bool {
     false
 }

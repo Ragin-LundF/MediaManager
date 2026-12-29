@@ -29,7 +29,8 @@ fn scan(kind: LibraryKind, files: &[String]) -> RootScan {
         fs::write(path, "").unwrap();
     }
     let root = LibraryRoot { id: RootId(1), path: temp.path().to_owned() };
-    let request = ScanRequest { kind, root: &root, known: &[], folders: &[], bad_words: &[], skipped_folders: &[] };
+    let request =
+        ScanRequest { kind, root: &root, known: &[], folders: &[], bad_words: &[], skipped_folders: &[], only: None };
     scan_root(&request, &AtomicBool::new(false), &|_| {}).unwrap()
 }
 

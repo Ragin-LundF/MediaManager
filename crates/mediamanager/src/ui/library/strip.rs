@@ -16,6 +16,7 @@ use super::LibraryView;
 use super::facts::field_text;
 use super::table::gaps_of;
 use crate::app::arrange::Filter;
+use crate::app::commands::{self, Command};
 use crate::app::field::Field;
 use crate::app::i18n::t;
 use crate::app::library_data::{LibraryData, Shelf};
@@ -23,7 +24,7 @@ use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::title::Gap;
 use crate::ui::shell::WIDE;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{Segment, gap_label, icon, segments};
+use crate::ui::widgets::controls::{PushButton, Segment, gap_label, icon, segments};
 use crate::ui::widgets::shelf::gap_text;
 
 impl LibraryView {
@@ -60,6 +61,7 @@ impl LibraryView {
                     .on_click(cx.listener(move |view, _, _, cx| view.filter_by(next, cx)))
             })
             .collect();
+        let scan = Command::Scan(self.library);
         let filter = self.filter_button(wide, window, cx);
         let theme = theme(cx);
         div()
@@ -95,6 +97,11 @@ impl LibraryView {
                 )
             })
             .child(layout_choice(self.library, layout, cx))
+            .child(
+                PushButton::icon("scan-library", "refresh-cw", t("library.scan"))
+                    .hint(commands::obstacle(&scan, self.library, cx))
+                    .on_click(move |_, window, cx| commands::run(scan.clone(), window, cx)),
+            )
     }
 
     fn filter_by(&mut self, gap: Option<Gap>, cx: &mut Context<Self>) {

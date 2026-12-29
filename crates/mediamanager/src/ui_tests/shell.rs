@@ -85,6 +85,23 @@ fn theme_and_language_change_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_running_job_leaves_an_open_menu_alone(cx: &mut TestAppContext) {
+    let (_, cx) = start("lib/movies", cx);
+    let content = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::app::actions::menu_content(cx));
+    let before = content(cx);
+    cx.update(|_, cx| LibraryData::update(cx, |data| data.set_jobs(Vec::new())));
+    assert_eq!(content(cx), before);
+    cx.update(|_, cx| {
+        LibraryData::update(cx, |data| {
+            let mut libraries = data.libraries().to_vec();
+            libraries[0].name = "Films".to_owned();
+            data.set_libraries(libraries);
+        });
+    });
+    assert_eq!(content(cx).0[0], "Films");
+}
+
+#[gpui_kit::test]
 fn activity_opens_from_the_title_bar(cx: &mut TestAppContext) {
     let (_, cx) = start("lib/movies?open=activity", cx);
     cx.dispatch_action(crate::app::actions::ToggleActivity);

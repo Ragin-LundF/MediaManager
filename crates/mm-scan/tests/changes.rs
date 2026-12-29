@@ -2,8 +2,10 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -12,7 +14,7 @@ use mm_domain::files::KnownFile;
 use mm_domain::ids::{MediaFileId, Timestamp};
 use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
-use mm_scan::{FileChange, RootScan, ScanError, ScanRequest, scan_root};
+use mm_scan::{FileChange, Only, RootScan, ScanError, ScanRequest, scan_root};
 
 const FILES: &[&str] =
     &["Heat (1995)/Heat.mkv", "Heat (1995)/Heat.nfo", "Up (2009)/VIDEO_TS/VIDEO_TS.IFO", "loose.mkv", "loose.nfo"];
@@ -155,6 +157,7 @@ fn progress_counts_and_cancel_stops() {
         folders: &[],
         bad_words: &[],
         skipped_folders: &[],
+        only: None,
     };
     let (cancel, folders, files) = (AtomicBool::new(false), AtomicU32::new(0), AtomicU32::new(0));
     scan_root(&request, &cancel, &|progress| {
@@ -168,6 +171,44 @@ fn progress_counts_and_cancel_stops() {
     assert_eq!(result, Err(ScanError::Cancelled));
 }
 
+/// Which folders are read, and that all others stay as they are.
+#[test]
+fn a_scan_of_a_folder_reads_only_what_belongs_to_it() {
+    let files =
+        ["Heat CD1/a.cd1.mkv", "Drama/Up/up.mkv", "Drama/Big Fish/fish.mkv", "Alien/Subs/alien.srt", "Alien/alien.mkv"];
+    let library = Library::new(LibraryKind::Movies, &files);
+    let known = remember(&library.scan(&[]));
+    library.write("Heat CD2/a.cd2.mkv", "new");
+    library.write("New/new.mkv", "new");
+    fs::remove_file(library.path("Drama/Big Fish/fish.mkv")).unwrap();
+    let read = |folder: &str| {
+        let folders = [PathBuf::from(folder)];
+        let request = ScanRequest {
+            kind: LibraryKind::Movies,
+            root: &library.root,
+            known: &known,
+            folders: &[],
+            bad_words: &[],
+            skipped_folders: &[],
+            only: Some(Only { folders: &folders, unassigned: &[] }),
+        };
+        let read = Mutex::new(BTreeSet::new());
+        let scan = scan_root(&request, &AtomicBool::new(false), &|progress| {
+            read.lock().unwrap().insert(progress.current.to_str().unwrap().to_owned());
+        });
+        let scan = scan.unwrap();
+        let folders =
+            scan.movies.into_iter().map(|movie| movie.folder.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+        (read.into_inner().unwrap().into_iter().collect::<Vec<_>>().join(", "), folders, scan.missing.len())
+    };
+    let none = Vec::<String>::new;
+    assert_eq!(read("Drama/Up"), (", Drama, Drama/Up".to_owned(), none(), 0));
+    assert_eq!(read("Alien"), (", Alien, Alien/Subs".to_owned(), none(), 0));
+    assert_eq!(read(""), (String::new(), none(), 0));
+    assert_eq!(read("Heat CD1"), (", Heat CD1, Heat CD2".to_owned(), vec!["Heat CD1".to_owned()], 0));
+    assert_eq!(read("Drama"), (", Drama, Drama/Big Fish, Drama/Up".to_owned(), none(), 1));
+}
+
 #[test]
 fn skipped_folders_are_not_read() {
     let library = Library::new(LibraryKind::Movies, &["Heat (1995)/heat.mkv", "Old/Backup/Alien (1979)/alien.mkv"]);
@@ -178,6 +219,7 @@ fn skipped_folders_are_not_read() {
         folders: &[],
         bad_words: &[],
         skipped_folders: &["backup".to_owned()],
+        only: None,
     };
     let scan = scan_root(&request, &AtomicBool::new(false), &|_| {}).unwrap();
     assert_eq!(movies(&scan), [("Heat", vec!["heat.mkv"])]);
@@ -196,6 +238,7 @@ fn single_paths_tell_whether_a_scan_is_worth_it() {
             folders: &[],
             bad_words: &[],
             skipped_folders: &skipped,
+            only: None,
         };
         mm_scan::has_changes(&request, &[], [&PathBuf::from(path)], &AtomicBool::new(false))
     };
@@ -235,6 +278,7 @@ fn files_a_scan_has_no_use_for_are_no_change() {
             folders: &[],
             bad_words: &[],
             skipped_folders: &[],
+            only: None,
         };
         mm_scan::has_changes(&request, &[], [&PathBuf::from(path)], &AtomicBool::new(false))
     };
@@ -268,6 +312,7 @@ fn unassigned_videos_count_when_they_are_gone() {
             folders: &[],
             bad_words: &[],
             skipped_folders: &[],
+            only: None,
         };
         mm_scan::has_changes(&request, &unassigned, [&PathBuf::from(path)], &AtomicBool::new(false))
     };
@@ -289,6 +334,7 @@ fn many_deleted_files_are_compared_quickly() {
             id: MediaFileId(i64::from(number)),
             root_id: library.root.id,
             path: file(number),
+            role: mm_domain::files::FileRole::Video,
             size: 0,
             modified: Timestamp(0),
             missing: false,
@@ -303,6 +349,7 @@ fn many_deleted_files_are_compared_quickly() {
         folders: &[],
         bad_words: &[],
         skipped_folders: &[],
+        only: None,
     };
     let start = Instant::now();
     assert!(!mm_scan::has_changes(&request, &[], &gone, &AtomicBool::new(false)));

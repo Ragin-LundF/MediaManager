@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use mm_domain::ids::{LibraryId, MovieId, MovieSetId, RootId, Timestamp};
@@ -7,6 +8,7 @@ use rusqlite::Row;
 
 use super::files::{FileSummary, summarize};
 use super::flags;
+use crate::files::gone_movies;
 use crate::sql::{json, path};
 use crate::{Result, Store};
 
@@ -20,6 +22,7 @@ impl Store {
             let is_home = "CASE m.folder WHEN '' THEN instr(f.path, '/') = 0
                            ELSE substr(f.path, 1, length(m.folder) + 1) = m.folder || '/' END";
             let mut files = summarize(tx, "m.id", source, is_home, [library])?;
+            let gone = gone_movies(tx)?;
             let mut statement = tx.prepare_cached(
                 "SELECT m.id, m.library_id, m.set_id, m.title, m.original_title, m.sort_title, m.year, m.genres, m.tags,
                         m.certification, m.rating, m.runtime_minutes, m.edition, m.source, m.watched, m.added,
@@ -29,20 +32,22 @@ impl Store {
             )?;
             let movies = statement.query_map([library], |row| {
                 let files = files.remove(&row.get("id")?).unwrap_or_default();
-                movie_row(row, files)
+                movie_row(row, files, &gone)
             })?;
             Ok(movies.collect::<rusqlite::Result<_>>()?)
         })
     }
 }
 
-fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
+fn movie_row(row: &Row<'_>, files: FileSummary, gone: &HashSet<MovieId>) -> rusqlite::Result<MovieRow> {
     let hidden = row.get("hidden")?;
     let home = Home {
         root: RootId(row.get("root_id")?),
         folder: path(row, "folder")?,
         is_shared: json::<MovieLayout>(row, "layout")? == MovieLayout::SharedFolder,
     };
+    let id = MovieId(row.get("id")?);
+    let gone = gone.contains(&id);
     let mut attention = flags([
         (AttentionFlag::Unidentified, !row.get::<_, bool>("identified")?),
         (AttentionFlag::NeedsReview, row.get("needs_review")?),
@@ -51,11 +56,9 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         (AttentionFlag::MissingFanart, !files.has_fanart),
         (AttentionFlag::MissingVideo, !files.has_video || row.get("offline")?),
     ]);
-    if hidden {
-        attention.clear();
-    }
+    super::calm(&mut attention, hidden, gone);
     Ok(MovieRow {
-        id: MovieId(row.get("id")?),
+        id,
         library_id: LibraryId(row.get("library_id")?),
         set_id: row.get::<_, Option<i64>>("set_id")?.map(MovieSetId),
         title: row.get("title")?,
@@ -81,6 +84,7 @@ fn movie_row(row: &Row<'_>, files: FileSummary) -> rusqlite::Result<MovieRow> {
         watched: row.get("watched")?,
         added: Timestamp(row.get("added")?),
         hidden,
+        gone,
         attention,
     })
 }

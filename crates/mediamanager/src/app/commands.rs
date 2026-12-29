@@ -1,14 +1,18 @@
 //! The one place where the UI asks `mm-app` to do something. Views build a [`Command`], show [`obstacle`] on a control
 //! that cannot work now, and call [`run`]. What comes of it arrives through `LibraryData` or as a toast.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Task, Window};
 use mm_app::names::actor_image;
-use mm_app::{BulkChange, Files, ItemWork, KindChange, Patience, Reply, Retry, ScrapeOptions, check_command};
+use mm_app::{
+    BulkChange, Files, ItemWork, KindChange, Patience, Reply, Retry, ScanFolder, ScrapeOptions, check_command,
+};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::commands::UserCommand;
-use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, MediaFileId, MovieId, RenameRunId};
+use mm_domain::ids::{EpisodeId, ItemRef, JobId, LibraryId, MediaFileId, MovieId, RenameRunId, RootId};
 use mm_domain::library::LibraryKind;
 use mm_domain::profile::Profile;
 use mm_domain::rename::RenamePlan;
@@ -35,6 +39,10 @@ const OFFLINE_PAUSE: Duration = Duration::from_mins(10);
 pub enum Command {
     /// Reads the folders of a library again.
     Scan(LibraryId),
+    /// Reads some folders of a library again.
+    ScanFolders(LibraryId, Vec<ScanFolder>),
+    /// The same for the folders of movies and shows.
+    ScanTitles(LibraryId, Vec<ItemRef>),
     WriteNfo(LibraryId, Vec<ItemRef>),
     /// Like [`Self::WriteNfo`], also over files that cannot be read as a whole; those go to the trash.
     ReplaceNfo(LibraryId, Vec<ItemRef>),
@@ -82,7 +90,11 @@ pub enum WithFiles {
 pub fn obstacle(command: &Command, library: LibraryId, cx: &App) -> Option<&'static str> {
     match command {
         // Finds out whether the drive is back.
-        Command::Scan(_) | Command::Remove(_) | Command::Hide(..) => locked(cx),
+        Command::Scan(_)
+        | Command::ScanFolders(..)
+        | Command::ScanTitles(..)
+        | Command::Remove(_)
+        | Command::Hide(..) => locked(cx),
         Command::RunProgram(_, _, command) if check_command(command).is_err() => Some(t("command.unfinished")),
         _ => no_changes(library, cx),
     }
@@ -334,6 +346,16 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
         Command::Scan(library) => {
             app.start_scan(library);
         }
+        Command::ScanFolders(library, folders) => {
+            app.start_folder_scan(library, folders);
+        }
+        Command::ScanTitles(library, items) => {
+            let folders = folders_of(library, &items, cx);
+            // None of them would mean the whole library.
+            if !folders.is_empty() {
+                app.start_folder_scan(library, folders);
+            }
+        }
         Command::Retry(job) => retry(job, window, cx),
         Command::Match(library, items, options, with_files) => {
             let files = if with_files == WithFiles::Yes { Files::Write } else { Files::AppOnly };
@@ -387,6 +409,25 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
             }
         }
     }
+}
+
+/// The folders that `items` lie in, each once.
+fn folders_of(library: LibraryId, items: &[ItemRef], cx: &App) -> Vec<ScanFolder> {
+    let data = LibraryData::global(cx);
+    let (Some(library), Some(shelf)) = (data.library(library), data.shelf(library)) else { return Vec::new() };
+    let items: HashSet<ItemRef> = items.iter().copied().collect();
+    let homes: HashSet<_> = shelf
+        .titles
+        .iter()
+        .filter(|title| items.contains(&title.item()))
+        .map(|title| (title.home().root, &title.home().folder))
+        .collect();
+    let folder = |(root, folder): (RootId, &PathBuf)| {
+        let root = library.roots.iter().find(|known| known.id == root)?;
+        let is_loose = folder.as_os_str().is_empty();
+        Some(ScanFolder { path: if is_loose { root.path.clone() } else { root.path.join(folder) }, is_loose })
+    };
+    homes.into_iter().filter_map(folder).collect()
 }
 
 /// The other kind that `items` can be made: when all are movies or all are series, in a library that has both.
@@ -445,7 +486,7 @@ fn tell_failure(work: Reply<()>, cx: &App) {
 pub fn update_ratings(library: LibraryId, window: &mut Window, cx: &mut App) {
     let shelf = LibraryData::global(cx).shelf(library);
     let known =
-        shelf.iter().flat_map(|shelf| shelf.titles.iter()).filter(|title| !title.is_hidden() && !title.has(Gap::Match));
+        shelf.iter().flat_map(|shelf| shelf.titles.iter()).filter(|title| title.is_listed() && !title.has(Gap::Match));
     let command = Command::UpdateRatings(library, known.map(Title::item).collect());
     match obstacle(&command, library, cx) {
         Some(reason) => toast_problem(reason, window, cx),

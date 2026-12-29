@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 
 use common::{Fixture, fixture, wait};
-use mm_app::AppEvent;
+use mm_app::{AppEvent, ScanFolder};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::FileRole;
 use mm_domain::ids::LibraryId;
@@ -104,18 +104,157 @@ fn a_movie_renamed_or_moved_outside_the_app_stays_the_same_item() {
 }
 
 #[test]
+fn a_better_file_with_another_name_replaces_the_old_one_and_its_images() {
+    let (fixture, library) = scanned(&[
+        ("Crime/Heat [1995].avi", "old"),
+        ("Crime/Heat [1995]-poster.jpg", "old image"),
+        ("Crime/Heat [1995].nfo", &nfo("Heat", "")),
+        ("Crime/Ran [1985].avi", "other"),
+        ("Crime/Up [2009].avi", "third"),
+    ]);
+    let old = fixture.movie(library, "Heat");
+    for ending in [".avi", "-poster.jpg", ".nfo"] {
+        fs::remove_file(fixture.path(&format!("Movies/Crime/Heat [1995]{ending}"))).unwrap();
+    }
+    fs::remove_file(fixture.path("Movies/Crime/Up [2009].avi")).unwrap();
+    fixture.write("Movies/Crime/Heat [1995 1080p].mkv", "much better");
+    // As Jellyfin names them.
+    for ending in ["-poster.jpg", "-backdrop.jpg", "-landscape.jpg", "-logo.png"] {
+        fixture.write(&format!("Movies/Crime/Heat [1995 1080p]{ending}"), "image");
+    }
+    fixture.write("Movies/Crime/Ran [1985 1080p].mkv", "a second version");
+    fixture.write("Movies/Crime/Up [2010].mkv", "another movie");
+    fixture.scan(library);
+
+    let new = fixture.movie(library, "Heat");
+    assert_eq!((new.id, &new.metadata), (old.id, &old.metadata));
+    assert!(new.files.len() == 5 + 1 && new.files.iter().filter(|file| file.missing).count() == 1, "{:?}", new.files);
+    let titles: Vec<_> = fixture.movies(library).into_iter().map(|movie| (movie.title, movie.year)).collect();
+    let titles: Vec<_> = titles.iter().map(|(title, year)| (title.as_str(), year.unwrap_or_default())).collect();
+    assert_eq!(titles, [("Heat", 1995), ("Ran", 1985), ("Up", 2009), ("Up", 2010)]);
+}
+
+#[test]
+fn a_movie_without_files_joins_the_same_movie_with_other_ones() {
+    let ids = |tmdb: u32| format!("<uniqueid type=\"tmdb\">{tmdb}</uniqueid>");
+    let site = "<uniqueid type=\"website\">https://example.com</uniqueid>";
+    let (fixture, library) = scanned(&[
+        ("Crime/Heat [1995].avi", "old"),
+        ("Crime/Heat [1995].nfo", &nfo("Heat", &ids(949))),
+        ("Crime/Ran [1985].avi", "other"),
+        ("Crime/Ran [1985].nfo", &nfo("Ran", &format!("{}{site}", ids(11645)))),
+    ]);
+    let mut old = fixture.movie(library, "Heat");
+    old.metadata.plot = Some("Mine".to_owned());
+    old.locked.fields.insert(LockableField::Plot);
+    old.user.note = Some("Lent to Kim".to_owned());
+    fixture.store().save_movies(&[old]).unwrap();
+
+    // The new one is there first, so both are in the library.
+    fixture.write("Movies/Pacino/Heat - Director [1080p].mkv", "much better");
+    let better = nfo("Heat", &format!("<plot>Theirs</plot><tagline>New</tagline>{}", ids(949)));
+    fixture.write("Movies/Pacino/Heat - Director [1080p].nfo", &better);
+    // The same website is no sign, and neither is a drive that is away.
+    fixture.write("Movies/Kurosawa/Kagemusha.mkv", "another");
+    fixture.write("Movies/Kurosawa/Kagemusha.nfo", &nfo("Kagemusha", &format!("{}{site}", ids(11953))));
+    fixture.scan(library);
+    assert_eq!(fixture.movies(library).len(), 4);
+    fs::rename(fixture.path("Movies"), fixture.path("away")).unwrap();
+    fixture.scan(library);
+    assert_eq!(fixture.movies(library).len(), 4);
+    fs::rename(fixture.path("away"), fixture.path("Movies")).unwrap();
+
+    fs::remove_file(fixture.path("Movies/Crime/Heat [1995].avi")).unwrap();
+    fs::remove_file(fixture.path("Movies/Crime/Heat [1995].nfo")).unwrap();
+    fs::remove_file(fixture.path("Movies/Crime/Ran [1985].avi")).unwrap();
+    fixture.scan(library);
+    let titles: Vec<_> = fixture.movies(library).into_iter().map(|movie| movie.title).collect();
+    assert_eq!(titles, ["Heat", "Kagemusha", "Ran"]);
+    let heat = fixture.movie(library, "Heat");
+    assert_eq!((heat.metadata.plot.as_deref(), heat.metadata.tagline.as_deref()), (Some("Mine"), Some("New")));
+    assert_eq!(heat.user.note.as_deref(), Some("Lent to Kim"));
+    assert!(heat.files.len() == 2 && heat.files.iter().all(|file| !file.missing), "{:?}", heat.files);
+}
+
+#[test]
+fn of_two_copies_the_one_that_stays_keeps_what_the_user_did_with_it() {
+    let info = nfo("Heat", "<uniqueid type=\"tmdb\">949</uniqueid><plot>Read</plot>");
+    let (fixture, library) = scanned(&[
+        ("A/Heat [1995].avi", "old"),
+        ("A/Heat [1995].nfo", &info),
+        ("A/Ran [1985].avi", "other"),
+        ("B/Heat [1995].mkv", "better"),
+        ("B/Heat [1995].nfo", &info),
+    ]);
+    let id_in = |folder: &str| {
+        fixture.movies(library).iter().find(|row| row.home.folder == *folder && row.title == "Heat").map(|row| row.id)
+    };
+    let movie = |folder: &str| wait(fixture.app.movie(id_in(folder).unwrap())).unwrap().unwrap();
+    let (mut old, mut new) = (movie("A"), movie("B"));
+    for (movie, word, rating) in [(&mut old, "old", 3.), (&mut new, "new", 9.)] {
+        movie.metadata.plot = Some(word.to_owned());
+        movie.locked.fields.insert(LockableField::Plot);
+        movie.user.note = Some(word.to_owned());
+        movie.user.rating = Some(rating);
+    }
+    old.metadata.tagline = Some("old".to_owned());
+    old.locked.fields.insert(LockableField::Tagline);
+    fixture.store().save_movies(&[old, new.clone()]).unwrap();
+
+    fs::rename(fixture.path("Movies/A/Heat [1995].avi"), fixture.path("Heat.avi")).unwrap();
+    let folder = ScanFolder { path: fixture.path("Movies/A"), is_loose: false };
+    fixture.end_of(fixture.app.start_folder_scan(library, vec![folder]));
+    assert!(id_in("A").is_some(), "it can be in a folder that was not scanned");
+    fixture.scan(library);
+    assert_eq!(id_in("A"), None);
+    let kept = movie("B");
+    let text = |text: &Option<String>| text.clone().unwrap_or_default();
+    assert_eq!((kept.id, kept.user.rating), (new.id, new.user.rating));
+    assert_eq!([&kept.metadata.plot, &kept.metadata.tagline, &kept.user.note].map(text), ["new", "old", "new\n\nold"]);
+}
+
+#[test]
+fn a_movie_with_a_disc_left_or_of_another_edition_or_on_an_unmounted_drive_stays() {
+    let info = |title: &str, id: u32| nfo(title, &format!("<uniqueid type=\"tmdb\">{id}</uniqueid>"));
+    let (fixture, library) = scanned(&[
+        ("Heat (1995)/VIDEO_TS/VIDEO_TS.IFO", "disc"),
+        ("Heat (1995)/movie.nfo", &info("Heat", 1)),
+        ("Other/Heat (1995).avi", "a version"),
+        ("Copies/Heat (1995).mkv", "copy"),
+        ("Copies/Heat (1995).nfo", &info("Heat", 1)),
+        ("Ran/Ran (1985) Uncut.avi", "uncut"),
+        ("Ran/Ran (1985) Uncut.nfo", &info("Ran", 2)),
+        ("Copies/Ran (1985).mkv", "normal"),
+        ("Copies/Ran (1985).nfo", &info("Ran", 2)),
+        ("Mounted/Up/up.mkv", "up"),
+        ("Mounted/Up/up.nfo", &info("Up", 3)),
+        ("Copies/Up (2009).mkv", "up again"),
+        ("Copies/Up (2009).nfo", &info("Up", 3)),
+    ]);
+    let id_in = |folder: &str| {
+        let rows = fixture.movies(library);
+        rows.iter().find(|row| row.home.folder == *folder && row.title == "Heat").map(|row| row.id)
+    };
+    let disc = id_in("Heat (1995)").unwrap();
+    fixture.finish(fixture.app.start_merge(library, disc, vec![id_in("Other").unwrap()]));
+    let before = fixture.movies(library).len();
+    assert_eq!(before, 6);
+    fs::remove_file(fixture.path("Movies/Other/Heat (1995).avi")).unwrap();
+    fs::remove_file(fixture.path("Movies/Ran/Ran (1985) Uncut.avi")).unwrap();
+    fs::remove_dir_all(fixture.path("Movies/Mounted/Up")).unwrap();
+    fixture.scan(library);
+    let rows = fixture.movies(library);
+    assert_eq!((rows.len(), rows.iter().filter(|row| row.gone).count()), (before, 2));
+    assert!(rows.iter().any(|row| row.id == disc), "{rows:?}");
+}
+
+#[test]
 fn vanished_movies_stay_and_come_back() {
     let (fixture, library) = scanned(&[("Heat (1995)/heat.mkv", "a video"), ("Alien (1979)/alien.mkv", "another")]);
     let before = fixture.movies(library);
     fs::rename(fixture.path("Movies/Heat (1995)"), fixture.path("away")).unwrap();
     fixture.scan(library);
-    let gone = |fixture: &Fixture| {
-        fixture
-            .movies(library)
-            .iter()
-            .map(|movie| movie.attention.contains(&AttentionFlag::MissingVideo))
-            .collect::<Vec<_>>()
-    };
+    let gone = |fixture: &Fixture| fixture.movies(library).iter().map(|movie| movie.gone).collect::<Vec<_>>();
     assert_eq!(gone(&fixture), [false, true]);
 
     fs::rename(fixture.path("away"), fixture.path("Movies/Heat (1995)")).unwrap();

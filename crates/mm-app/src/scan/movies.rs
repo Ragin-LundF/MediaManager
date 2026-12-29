@@ -10,10 +10,10 @@ use mm_domain::movies::{Movie, MovieLayout, MovieMetadata};
 use mm_domain::parsed::ParsedName;
 use mm_naming::names::{recognize_movie_image, video_bases};
 use mm_nfo::movies::MovieNfo;
-use mm_scan::MovieGroup;
+use mm_scan::{FileChange, MovieGroup};
 use rayon::prelude::*;
 
-use super::assigned::{self, Found};
+use super::assigned::{self, ByHand, Found};
 use super::nfo::{self, Note};
 use super::{Import, files, index};
 use crate::jobs::Stop;
@@ -29,8 +29,9 @@ struct Imported {
     notes: Vec<Note>,
 }
 
-pub fn import(import: &Import, groups: &[Found]) -> Result<(), Stop> {
-    let ids = match_movies(import, groups);
+pub fn import(import: &Import, groups: &[Found], by_hand: &ByHand) -> Result<(), Stop> {
+    let bad_words = import.core.store.settings()?.scan.bad_words;
+    let ids = match_movies(import, groups, &bad_words, by_hand);
     let (store, job) = (&import.core.store, import.job);
     for (groups, ids) in groups.chunks(BATCH).zip(ids.chunks(BATCH)) {
         let _changes = import.core.change_items();
@@ -73,11 +74,17 @@ type OwnersOf<'a> = dyn Fn(&MovieGroup) -> Vec<ItemRef> + 'a;
 
 /// Finds the stored movie of each group. The surest signs count first, over all groups. Those the user put together have
 /// theirs already.
-fn match_movies(import: &Import, groups: &[Found]) -> Vec<Option<MovieId>> {
+fn match_movies(import: &Import, groups: &[Found], bad_words: &[String], by_hand: &ByHand) -> Vec<Option<MovieId>> {
     let index = &import.index;
-    let signs: [&OwnersOf; 3] = [
+    let signs: [&OwnersOf; 4] = [
         &|group| index::videos(&group.files).flat_map(|video| index.owners(video)).copied().collect(),
-        &|group| index::videos(&group.files).flat_map(|video| index.former_owners(video)).copied().collect(),
+        // One version that has left the others is a movie of its own, unless the user put them together.
+        &|group| {
+            let owners = index::videos(&group.files).flat_map(|video| index.former_owners(video)).copied();
+            owners
+                .filter(|item| !index.stays(item) || movie_id(item).is_some_and(|id| by_hand.contains_key(&id)))
+                .collect()
+        },
         // Another video in the same folder, or with the same NFO next to it.
         &|group| {
             let mut owners: Vec<_> = group.files.iter().flat_map(|file| index.owners(file)).copied().collect();
@@ -85,6 +92,11 @@ fn match_movies(import: &Import, groups: &[Found]) -> Vec<Option<MovieId>> {
                 owners.extend(index.gone_owners(&group.folder));
             }
             owners
+        },
+        // `Heat [1995].avi` made room for `Heat [1995 1080p].mkv`, in a folder with other movies.
+        &|group| {
+            let is_new = index::videos(&group.files).all(|video| video.change == FileChange::New);
+            if is_new { index.replaced_owners(group, bad_words).to_vec() } else { Vec::new() }
         },
     ];
     let mut ids: Vec<_> = groups.iter().map(|found| found.movie).collect();
@@ -98,7 +110,7 @@ fn match_movies(import: &Import, groups: &[Found]) -> Vec<Option<MovieId>> {
     ids
 }
 
-fn movie_id(item: &ItemRef) -> Option<MovieId> {
+pub fn movie_id(item: &ItemRef) -> Option<MovieId> {
     if let ItemRef::Movie(id) = item { Some(*id) } else { None }
 }
 
@@ -230,6 +242,9 @@ fn recognize_images(import: &Import, group: &MovieGroup, files: &mut [MediaFile]
 fn save(import: &Import, imported: &[Imported]) -> Result<(), Stop> {
     let store = &import.core.store;
     let changed: Vec<_> = imported.iter().filter(|imported| imported.changed).collect();
+    if !changed.is_empty() {
+        import.job.note_news();
+    }
     let mut movies: Vec<_> = changed.iter().map(|imported| imported.movie.clone()).collect();
     if movies.iter().any(|movie| movie.metadata.set.is_some() || movie.set_id.is_some()) {
         let mut sets = Sets::load(store)?;

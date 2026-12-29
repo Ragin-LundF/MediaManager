@@ -88,7 +88,8 @@ pub fn search_start(titles: &[Title], text: &str, open: &Place) -> (Place, usize
 /// `fitting` are indices into `titles`, in the order they are shown. Runs on a worker, like the arranging before it.
 pub fn level(titles: &[Title], fitting: &[usize], roots: &[LibraryRoot], wanted: &Place, filter: &Filter) -> Level {
     let homes = homes(titles);
-    let open = nearest(titles, &homes, roots, wanted, filter.criteria.contains(&Criterion::Hidden));
+    let shows_unlisted = filter.criteria.iter().any(|one| matches!(one, Criterion::Hidden | Criterion::VideoGone));
+    let open = nearest(titles, &homes, roots, wanted, shows_unlisted);
     let below: Vec<usize> =
         fitting.iter().copied().filter(|index| open.holds(titles[*index].home().root, homes[*index])).collect();
     let mut listed = Vec::new();
@@ -155,12 +156,12 @@ fn homes(titles: &[Title]) -> Vec<&Path> {
     homes
 }
 
-/// A folder is there as long as a title lies in it, even if the filter shows none of them. Hidden titles count only
-/// when they are what the page shows.
-fn nearest(titles: &[Title], homes: &[&Path], roots: &[LibraryRoot], wanted: &Place, shows_hidden: bool) -> Place {
+/// A folder is there as long as a title lies in it, even if the filter shows none of them. Hidden titles and
+/// those that are gone count only when they are what the page shows.
+fn nearest(titles: &[Title], homes: &[&Path], roots: &[LibraryRoot], wanted: &Place, shows_unlisted: bool) -> Place {
     let exists = |place: &Place| {
         let mut all = titles.iter().zip(homes);
-        all.any(|(title, home)| (shows_hidden || !title.is_hidden()) && place.holds(title.home().root, home))
+        all.any(|(title, home)| (shows_unlisted || title.is_listed()) && place.holds(title.home().root, home))
     };
     let first = match roots {
         [root] => Place { root: Some(root.id), folder: PathBuf::new() },

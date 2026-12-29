@@ -160,7 +160,7 @@ impl RenamePage {
         let items = self
             .items
             .clone()
-            .unwrap_or_else(|| titles.iter().filter(|title| !title.is_hidden()).map(Title::item).collect());
+            .unwrap_or_else(|| titles.iter().filter(|title| title.is_listed()).map(Title::item).collect());
         let planned = backend::rename::preview(self.library, items, cx);
         self.loading = cx.spawn(async move |page, cx| {
             let built = match planned.await {

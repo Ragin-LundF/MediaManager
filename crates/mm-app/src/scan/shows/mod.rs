@@ -178,6 +178,9 @@ fn apply(nfo: ShowNfo, show: &mut Show, is_new: bool) -> seasons::Texts {
 fn save(import: &Import, imported: Imported) -> mm_store::Result<()> {
     let store = &import.core.store;
     let Imported { show, mut seasons, mut episodes, absorbed } = imported;
+    if show.changed || seasons.iter().any(|season| season.changed) || episodes.iter().any(|episode| episode.changed) {
+        import.job.note_news();
+    }
     let mut show_id = show.item.id;
     if show.changed {
         show_id = store.save_shows(std::slice::from_ref(&show.item))?.first().copied().unwrap_or(show_id);

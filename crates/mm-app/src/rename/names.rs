@@ -105,9 +105,9 @@ fn find(core: &Core) -> Result<HashSet<(LibraryId, ItemRef)>> {
     let mut wrong = HashSet::new();
     for library in store.libraries()? {
         let scope = Scope::load(store, library.id)?;
-        let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden);
+        let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden && !movie.gone);
         let whole = || Picked { show: true, ..Picked::default() };
-        let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden);
+        let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden && !show.gone);
         let targets: Vec<Target> = movies
             .map(|movie| Target::Movie(movie.id))
             .chain(shows.map(|show| Target::Show(show.id, whole())))

@@ -21,7 +21,7 @@ pub struct Found {
     pub is_sorted: bool,
 }
 
-type ByHand = HashMap<MovieId, PathBuf>;
+pub type ByHand = HashMap<MovieId, PathBuf>;
 
 /// `by_hand`: the movies the user sorted, with their folders.
 pub fn regroup(groups: Vec<MovieGroup>, by_hand: &ByHand, index: &FileIndex) -> Vec<Found> {
@@ -205,6 +205,7 @@ mod tests {
             id: MediaFileId(id),
             root_id: RootId(1),
             path: path.into(),
+            role: FileRole::Video,
             size: 1,
             modified: Timestamp(1),
             missing: false,

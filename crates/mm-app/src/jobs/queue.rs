@@ -8,7 +8,7 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use tokio::runtime::Handle;
 
 use super::conflict::{conflict, conflicts_with_placing, key, uses_files};
-use super::{JobContext, JobStatus, Stop};
+use super::{JobContext, JobStatus, ScanFolder, Stop};
 use crate::AppEvent;
 use crate::events::Events;
 use crate::record::{ChangedFile, ChangedFiles, ERRORS_PER_JOB, EndedJob};
@@ -69,7 +69,7 @@ impl JobQueue {
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
         let mut state = self.lock();
-        let id = self.add(&mut state, kind, library, false, Box::new(work));
+        let id = self.add(&mut state, kind, library, Vec::new(), false, Box::new(work));
         self.run_next(&mut state);
         id
     }
@@ -81,7 +81,7 @@ impl JobQueue {
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
         let mut state = self.lock();
-        let id = self.add(&mut state, kind, None, true, Box::new(work));
+        let id = self.add(&mut state, kind, None, Vec::new(), true, Box::new(work));
         self.run_next(&mut state);
         id
     }
@@ -95,17 +95,41 @@ impl JobQueue {
         is_quiet: bool,
         work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
     ) -> JobId {
+        self.start_once_in(Vec::new(), kind, library, is_quiet, work)
+    }
+
+    /// [`Self::start_once`] for some folders; `work` finds them in [`JobContext::folders`]. A waiting job for the whole
+    /// library is enough, and one for other folders takes these as well.
+    pub fn start_once_in(
+        &self,
+        folders: Vec<ScanFolder>,
+        kind: JobKind,
+        library: impl Into<Option<LibraryId>>,
+        is_quiet: bool,
+        work: impl FnOnce(&JobContext) -> Result<(), Stop> + Send + 'static,
+    ) -> JobId {
         let library = library.into();
-        let is_same = |job: &&mut Job| {
+        let is_enough = |job: &&mut Job| {
             let progress = &job.status.progress;
-            progress.state == JobState::Queued && progress.kind == kind && job.status.library == library
+            progress.state == JobState::Queued
+                && progress.kind == kind
+                && job.status.library == library
+                && (job.status.folders.is_empty() || !folders.is_empty())
         };
         let mut state = self.lock();
-        if let Some(waiting) = state.jobs.iter_mut().find(is_same) {
-            waiting.status.is_quiet &= is_quiet;
-            return waiting.status.progress.id;
+        if let Some(waiting) = state.jobs.iter_mut().filter(is_enough).min_by_key(|job| !job.status.folders.is_empty())
+        {
+            let status = &mut waiting.status;
+            status.is_quiet &= is_quiet;
+            status.wants_answer |= !folders.is_empty();
+            if !status.folders.is_empty() {
+                let more: Vec<_> = folders.into_iter().filter(|folder| !status.folders.contains(folder)).collect();
+                status.folders.extend(more);
+                self.0.events.send(AppEvent::Job(status.clone()));
+            }
+            return status.progress.id;
         }
-        let id = self.add(&mut state, kind, library, is_quiet, Box::new(work));
+        let id = self.add(&mut state, kind, library, folders, is_quiet, Box::new(work));
         self.run_next(&mut state);
         id
     }
@@ -116,6 +140,16 @@ impl JobQueue {
 
     pub(super) fn is_quiet(&self, id: JobId) -> bool {
         self.lock().find(id).is_some_and(|job| job.status.is_quiet)
+    }
+
+    pub fn folders(&self, id: JobId) -> Vec<ScanFolder> {
+        self.lock().find(id).map_or_default(|job| job.status.folders.clone())
+    }
+
+    pub(super) fn note_news(&self, id: JobId) {
+        if let Some(job) = self.lock().find(id) {
+            job.status.has_news = true;
+        }
     }
 
     pub(super) fn say_aloud(&self, id: JobId) {
@@ -272,12 +306,21 @@ impl JobQueue {
         self.0.events.send(event);
     }
 
-    fn add(&self, state: &mut State, kind: JobKind, library: Option<LibraryId>, is_quiet: bool, work: Work) -> JobId {
+    fn add(
+        &self,
+        state: &mut State,
+        kind: JobKind,
+        library: Option<LibraryId>,
+        folders: Vec<ScanFolder>,
+        is_quiet: bool,
+        work: Work,
+    ) -> JobId {
         state.last_id += 1;
         let id = JobId(state.last_id);
         let job_state = if state.is_closed { JobState::Cancelled } else { JobState::Queued };
         let progress = JobProgress { id, kind, state: job_state, done: 0, total: None, current: None, error_count: 0 };
-        let status = JobStatus { progress, library, is_quiet };
+        let status =
+            JobStatus { progress, library, is_quiet, wants_answer: !folders.is_empty(), folders, has_news: false };
         self.0.events.send(AppEvent::Job(status.clone()));
         let work = (!state.is_closed).then_some(work);
         state.jobs.push(Job {
@@ -553,6 +596,27 @@ mod tests {
         assert!(!is_quiet(third));
         drop(end);
         wait_for(&queue, third, JobState::Done);
+    }
+
+    #[test]
+    fn a_waiting_scan_takes_more_folders_and_never_loses_one() {
+        let (_runtime, queue, _events) = queue();
+        let (_running, end) = blocked(&queue, JobKind::Scan, A);
+        let folder = |name: &str| ScanFolder { path: name.into(), is_loose: false };
+        let start = |names: &[&str]| {
+            let folders = names.iter().map(|name| folder(name)).collect();
+            queue.start_once_in(folders, JobKind::Scan, A, false, |_| Ok(()))
+        };
+        let some = start(&["Heat"]);
+        assert_eq!(start(&["Alien", "Heat"]), some);
+        let all = start(&[]);
+        assert_ne!(all, some, "it does not stop at the folders");
+        assert_eq!((start(&["Up"]), start(&[])), (all, all), "the whole library has every folder");
+        assert!(queue.statuses().iter().any(|job| job.progress.id == all && job.wants_answer));
+        assert_eq!((queue.folders(some), queue.folders(all)), (vec![folder("Heat"), folder("Alien")], vec![]));
+        drop(end);
+        wait_for(&queue, all, JobState::Done);
+        assert_eq!(state(&queue, some), JobState::Done);
     }
 
     #[test]

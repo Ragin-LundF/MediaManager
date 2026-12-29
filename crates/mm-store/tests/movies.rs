@@ -126,12 +126,43 @@ fn attention_follows_the_files_on_disk() {
     store.set_movies_need_review(&[bare.id], true).unwrap();
     assert!(flags().contains(&Flag::NeedsReview));
 
+    let is_gone = || store.movie_rows(None).unwrap().remove(0).gone;
     store.set_files_missing(&[bare.files[0].id], true).unwrap();
-    assert!(flags().contains(&Flag::MissingVideo));
+    assert_eq!((is_gone(), flags()), (true, vec![Flag::MissingVideo]));
+    store.set_root_offline(library.roots[0].id, true).unwrap();
+    assert!(is_gone(), "it does not come back when the drive is away");
+    store.set_root_offline(library.roots[0].id, false).unwrap();
     store.set_files_missing(&[bare.files[0].id], false).unwrap();
     assert!(!flags().contains(&Flag::MissingVideo));
     store.set_root_offline(library.roots[0].id, true).unwrap();
-    assert!(flags().contains(&Flag::MissingVideo));
+    assert!(flags().contains(&Flag::MissingVideo) && !is_gone());
+}
+
+#[test]
+fn a_movie_that_was_deleted_is_missing_in_its_set() {
+    let (fixture, library) = with_library();
+    let store = &fixture.store;
+    let mut heat = movie(&library, "Heat", vec![file(&library, "Heat/heat.mkv", FileRole::Video)]);
+    heat.metadata.ids = vec![id(Provider::Tmdb, "1")];
+    let heat = save(store, &heat);
+    let set = MovieSet {
+        id: MovieSetId::NEW,
+        name: "Heats".to_owned(),
+        sort_name: None,
+        plot: None,
+        ids: vec![id(Provider::Tmdb, "9")],
+        locked: LockedFields::default(),
+        movies: vec![heat.id],
+        files: vec![],
+    };
+    let set = store.save_movie_sets(&[set]).unwrap()[0];
+    store.save_set_list(set, &id(Provider::Tmdb, "9"), &[set_movie("1", "Heat", None)]).unwrap();
+    let owners = || store.set_lists().unwrap().remove(&set).unwrap().remove(0).owners;
+    assert_eq!(owners(), [heat.id]);
+    store.set_files_missing(&[heat.files[0].id], true).unwrap();
+    assert_eq!(owners(), []);
+    store.set_root_offline(library.roots[0].id, true).unwrap();
+    assert_eq!(owners(), []);
 }
 
 #[test]

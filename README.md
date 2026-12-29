@@ -17,7 +17,8 @@ All titles and posters in the pictures are invented (demo mode).
   ([measurements](docs/performance.md)).
 - **Up to date by itself**: changed folders are scanned after a moment, and if you like all libraries once an hour, every
   6 hours or once a day (Settings > System). For changes that other computers make on a NAS, choose such an interval:
-  macOS does not report them.
+  macOS does not report them. Or scan again right away: the whole library with ⌘R, or only the folder of a title or a
+  folder of the folder view with a right click.
 - **NFO files and artwork** with the names each of your media servers reads.
 - **Matching** by ID, title and year. What is not certain waits for your decision.
 - **Movie sets** that show which movies you do not have yet.
@@ -93,6 +94,8 @@ Every sync first shows what would change and asks.
 ## Your files are safe
 
 - A scan only reads. Files are written when you match, edit, choose artwork, rename, or ask for NFO files.
+- A title whose files you deleted leaves the lists with the next scan. The filter "Video not found" shows it, and it comes
+  back with notes and ratings if its files do. While a drive is away, its titles stay visible.
 - A rename shows every new name first, never replaces an existing file, and can be undone in the history, also after a
   crash.
 - The log (View > Log) lists what happened since you opened the app: messages, finished jobs with their problems, and every
@@ -128,8 +131,8 @@ you have set, allowed or tested them in the settings. What you have allowed is s
 
 For a library on a NAS that you want to look things up in on the road: choose an empty folder on your notebook or a stick
 in Settings > System > Offline library. The app keeps a copy of the library there, with small images but without your
-videos, and updates it by itself some minutes after the library has changed. While a drive is away, the app shows
-the images from it.
+videos, and updates it by itself some minutes after the library has changed. The app also shows the
+images from it, which is quicker than reading them from the NAS and works while a drive is away.
 
 "Open offline library…", also on the first page of a new app, opens such a folder in a second window. Search, filters,
 details and exports work there, but nothing can be changed. The folder can be copied to another computer. Servers, your

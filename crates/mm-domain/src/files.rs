@@ -60,6 +60,7 @@ pub struct KnownFile {
     pub root_id: RootId,
     /// Relative to the root.
     pub path: PathBuf,
+    pub role: FileRole,
     pub size: u64,
     pub modified: Timestamp,
     pub missing: bool,

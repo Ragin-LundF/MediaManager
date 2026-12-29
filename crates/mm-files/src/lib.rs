@@ -15,6 +15,7 @@ mod write;
 
 pub use error::FileError;
 pub use images::{DownloadedImage, ImageDownloader, ImageError, ImageKind, MAX_IMAGE_BYTES};
+pub use os::is_network;
 pub use rename::{
     ItemOutcome, ItemState, JournalError, PathFailure, RenameObserver, execute_rename, is_same_entry, settle_detours,
     undo_rename,

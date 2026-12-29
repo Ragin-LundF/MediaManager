@@ -190,6 +190,9 @@ fn jobs() -> Vec<Job> {
         progress: JobProgress { id: JobId(id), kind, state, done, total: Some(total), current: None, error_count },
         library: Some(library),
         is_quiet: false,
+        folders: Vec::new(),
+        has_news: false,
+        wants_answer: false,
     };
     vec![
         job(1, JobKind::Scan, JobState::Running, 255, 412, 0, SERIES),

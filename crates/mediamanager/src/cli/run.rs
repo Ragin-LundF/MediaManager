@@ -217,12 +217,14 @@ fn show(plan: &RenamePlan, console: &mut Console) {
     }
 }
 
-/// All but the hidden ones.
+/// All but the hidden ones and those that are gone.
 fn titles(app: &App, library: &Library, is_wanted: impl Fn(&[AttentionFlag]) -> bool) -> Result<Vec<ItemRef>> {
     let movies = block_on(app.movies(Some(library.id)))?.into_iter();
-    let movies = movies.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Movie(row.id));
+    let movies =
+        movies.filter(|row| !row.hidden && !row.gone && is_wanted(&row.attention)).map(|row| ItemRef::Movie(row.id));
     let shows = block_on(app.shows(Some(library.id)))?.into_iter();
-    let shows = shows.filter(|row| !row.hidden && is_wanted(&row.attention)).map(|row| ItemRef::Show(row.id));
+    let shows =
+        shows.filter(|row| !row.hidden && !row.gone && is_wanted(&row.attention)).map(|row| ItemRef::Show(row.id));
     Ok(movies.chain(shows).collect())
 }
 
@@ -233,8 +235,7 @@ fn finish(app: &App, library: &Library, console: &mut Console) -> End {
         End::Problems => "cli.done_with_problems",
         _ => "cli.failed",
     };
-    let movies = block_on(app.movies(Some(library.id))).map_or(0, |rows| rows.len());
-    let count = movies + block_on(app.shows(Some(library.id))).map_or(0, |rows| rows.len());
+    let count = titles(app, library, |_| true).map_or(0, |titles| titles.len());
     console.problem(&tr(key, &[("name", &library.name), ("n", &number(count))]));
     end
 }

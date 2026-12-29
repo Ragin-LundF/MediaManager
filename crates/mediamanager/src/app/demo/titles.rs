@@ -168,6 +168,7 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                 added: fact.added(),
                 attention: fact.attention(),
                 hidden: false,
+                gone: false,
             };
             fact.finish(TitleRow::Movie(row))
         })
@@ -210,6 +211,7 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 added: fact.added(),
                 attention: fact.attention(),
                 hidden: false,
+                gone: false,
             };
             fact.finish(TitleRow::Show(row))
         })

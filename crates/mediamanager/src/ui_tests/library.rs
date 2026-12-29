@@ -207,7 +207,14 @@ fn an_empty_library_shows_how_far_its_first_scan_is(cx: &mut TestAppContext) {
                 let id = data.libraries()[0].id;
                 let kind = JobKind::Scan;
                 let progress = JobProgress { id: JobId(1), kind, state, done, total, current: None, error_count: 0 };
-                let job = Job { progress, library: Some(id), is_quiet: false };
+                let job = Job {
+                    progress,
+                    library: Some(id),
+                    is_quiet: false,
+                    folders: Vec::new(),
+                    has_news: false,
+                    wants_answer: false,
+                };
                 assert_eq!(percent(&job), total.map(|_| 25), "an unknown amount is not 100 %");
                 data.set_shelf(id, Shelf::new(Vec::new()));
                 data.set_jobs(vec![job]);

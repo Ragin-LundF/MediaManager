@@ -60,7 +60,7 @@ pub use edit::Saved;
 pub use error::{Error, Result};
 pub use events::AppEvent;
 pub use export::ListedTitle;
-pub use jobs::JobStatus;
+pub use jobs::{JobStatus, ScanFolder};
 pub use kinds::KindChange;
 pub use mm_files::{DownloadedImage, FileError, ImageError, ImageKind, ThumbnailWidth};
 /// Names of artwork and NFO files, for the settings page.

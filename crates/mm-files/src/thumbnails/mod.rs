@@ -25,6 +25,12 @@ pub enum ThumbnailWidth {
 }
 
 impl ThumbnailWidth {
+    /// Whether the image file is wider than this. Reads only its beginning.
+    #[must_use]
+    pub fn is_exceeded_by(self, path: &Path) -> bool {
+        image::image_dimensions(path).is_ok_and(|(width, _)| width > self.pixels())
+    }
+
     #[must_use]
     pub fn pixels(self) -> u32 {
         match self {
@@ -103,6 +109,23 @@ impl ThumbnailCache {
         self.get_or_create(&ThumbnailSource::File { path, size, modified }, width, || read_image(path))
     }
 
+    /// As [`Self::of_file`], but made from the copy that `copy` finds, if that is a usable image.
+    ///
+    /// # Errors
+    /// As [`Self::of_file`].
+    pub fn of_file_or_copy(
+        &self,
+        path: &Path,
+        modified: Timestamp,
+        width: ThumbnailWidth,
+        copy: impl FnOnce() -> Option<PathBuf>,
+    ) -> Result<PathBuf, ImageError> {
+        let scaled = |path: &Path| read_image(path).and_then(|content| scale::scale(&content, width.pixels()));
+        self.get_or_make(key_of(&ThumbnailSource::File { path, size: 0, modified }, width), || {
+            copy().and_then(|copy| scaled(&copy).ok()).map_or_else(|| scaled(path), Ok)
+        })
+    }
+
     /// Ending and content of a thumbnail for a place outside of the cache. A new one is not kept here, where it would push
     /// out what the screen needs. With `is_away` the file itself is not touched, as its drive could hang.
     ///
@@ -152,7 +175,14 @@ impl ThumbnailCache {
         width: ThumbnailWidth,
         load: impl FnOnce() -> Result<Vec<u8>, ImageError>,
     ) -> Result<PathBuf, ImageError> {
-        let key = key_of(source, width);
+        self.get_or_make(key_of(source, width), || load().and_then(|content| scale::scale(&content, width.pixels())))
+    }
+
+    fn get_or_make(
+        &self,
+        key: Key,
+        make: impl FnOnce() -> Result<(FileKind, Vec<u8>), ImageError>,
+    ) -> Result<PathBuf, ImageError> {
         let mut state = self.lock();
         loop {
             match self.look_up_key(key, &mut state) {
@@ -164,7 +194,7 @@ impl ThumbnailCache {
         }
         drop(state);
         let _work = Work { cache: self, key };
-        let (kind, content) = match load().and_then(|content| scale::scale(&content, width.pixels())) {
+        let (kind, content) = match make() {
             Ok(thumbnail) => thumbnail,
             Err(error @ (ImageError::Unreadable | ImageError::TooLarge)) => {
                 self.store(key, FileKind::Unusable, &[])?;

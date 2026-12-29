@@ -45,6 +45,7 @@ pub struct Home {
     pub is_shared: bool,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent facts of a row")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct MovieRow {
     pub id: MovieId,
@@ -79,6 +80,9 @@ pub struct MovieRow {
     pub added: Timestamp,
     /// Kept out of the way by the user: it needs no attention.
     pub hidden: bool,
+    /// All its videos were deleted: the library no longer lists it. It comes back with a video. One whose drive is away
+    /// is not gone.
+    pub gone: bool,
     pub attention: Vec<AttentionFlag>,
 }
 
@@ -113,6 +117,9 @@ pub struct ShowRow {
     pub added: Timestamp,
     /// Kept out of the way by the user: it needs no attention.
     pub hidden: bool,
+    /// All its videos were deleted: the library no longer lists it. It comes back with a video. One whose drive is away
+    /// is not gone.
+    pub gone: bool,
     pub attention: Vec<AttentionFlag>,
 }
 

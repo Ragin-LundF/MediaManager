@@ -5,6 +5,8 @@ mod connection;
 mod context;
 mod queue;
 
+use std::path::PathBuf;
+
 use mm_domain::ids::LibraryId;
 use mm_domain::jobs::{ErrorCode, ItemError, JobProgress};
 
@@ -23,6 +25,21 @@ pub struct JobStatus {
     pub library: Option<LibraryId>,
     /// Nobody asked for it, so its problems are not worth a message.
     pub is_quiet: bool,
+    /// What a scan is limited to; empty for a whole library and for all other jobs.
+    pub folders: Vec<ScanFolder>,
+    /// A scan stored something that the library did not know.
+    pub has_news: bool,
+    /// Somebody pointed to a folder and wants to know that it was looked at.
+    pub wants_answer: bool,
+}
+
+/// A folder to scan again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanFolder {
+    /// With the path of the library folder it lies in.
+    pub path: PathBuf,
+    /// For titles that lie right in a library folder: only the files there, and nothing below.
+    pub is_loose: bool,
 }
 
 /// Why a job ends before its work is done.

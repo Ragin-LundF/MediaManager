@@ -173,7 +173,8 @@ impl Watcher {
             }
             Signal::Refresh => self.needs_refresh = true,
             Signal::JobEnded(job) => {
-                if let (JobKind::Scan, Some(library)) = (job.progress.kind, job.library) {
+                // A scan of some folders says nothing about the others.
+                if let (JobKind::Scan, Some(library), []) = (job.progress.kind, job.library, &job.folders[..]) {
                     let is_own = self.started.remove(&job.progress.id);
                     if job.progress.state == JobState::Done {
                         self.last_scans.insert(library, clock);
@@ -302,6 +303,7 @@ impl Watcher {
                 folders: &[],
                 bad_words: &self.settings.bad_words,
                 skipped_folders: &self.settings.skipped_folders,
+                only: None,
             };
             let has_changes = |paths| {
                 let inside = unassigned.iter().filter_map(|video| video.strip_prefix(&root.path).ok());

@@ -8,6 +8,7 @@ mod folders;
 mod mixed;
 mod movies;
 mod names;
+mod part;
 mod result;
 mod shows;
 mod snapshot;
@@ -26,11 +27,13 @@ use mm_domain::library::{LibraryKind, LibraryRoot};
 pub use bases::Bases;
 pub use mixed::show_folder_of;
 pub use names::{before_marker, is_ignore_marker, is_ignored, is_ignored_folder, is_useful, stem};
-pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup};
+pub use part::Only;
+pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup, all_files};
 pub use touched::{has_changes, is_noise};
 pub use videos::version_label;
 pub use walk::{is_disc_folder, modified_of};
 
+use crate::part::Part;
 use crate::snapshot::Snapshot;
 use crate::walk::Walker;
 
@@ -42,12 +45,14 @@ pub struct ScanRequest<'a> {
     pub root: &'a LibraryRoot,
     /// What the library remembers; files of other roots are ignored.
     pub known: &'a [KnownFile],
-    /// Only a mixed library asks for them; those of all its roots.
+    /// Of all roots of the library. Only a mixed one asks for them, and a scan of some folders.
     pub folders: &'a [KnownFolder],
     /// Words of the settings that are never part of a title.
     pub bad_words: &'a [String],
     /// Names of folders that are not scanned, in any case. Files the library has in them count as vanished.
     pub skipped_folders: &'a [String],
+    /// `None` scans the whole root.
+    pub only: Option<Only<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,8 +86,30 @@ pub fn scan_root(
     let snapshot = Snapshot::new(request.root, request.known);
     check_online(root, &snapshot)?;
 
-    let walker = Walker::new(request, &snapshot, cancel, on_progress);
-    let tree = match rayon::ThreadPoolBuilder::new().num_threads(THREADS).build() {
+    let Some(only) = request.only else {
+        return scan_part(request, None, &snapshot, cancel, on_progress);
+    };
+    let mut part = Part::new(only.folders.to_vec(), &snapshot, request);
+    loop {
+        let mut scan = scan_part(request, Some(&part), &snapshot, cancel, on_progress)?;
+        let more = part.lacks(&scan, &snapshot, root);
+        if more.is_empty() {
+            part.limit(&mut scan, only.unassigned);
+            return Ok(scan);
+        }
+        part = part.with(more, &snapshot, request);
+    }
+}
+
+fn scan_part(
+    request: &ScanRequest<'_>,
+    part: Option<&Part>,
+    snapshot: &Snapshot<'_>,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(ScanProgress<'_>) + Sync),
+) -> Result<RootScan, ScanError> {
+    let walker = Walker::new(request, part, snapshot, cancel, on_progress);
+    let mut tree = match rayon::ThreadPoolBuilder::new().num_threads(THREADS).build() {
         Ok(pool) => pool.install(|| walker.read_root()),
         Err(error) => {
             tracing::warn!(%error, "no threads for the scan");
@@ -94,9 +121,12 @@ pub fn scan_root(
         return Err(ScanError::Cancelled);
     }
     // The share may have gone away meanwhile.
-    check_online(root, &snapshot)?;
+    check_online(&request.root.path, snapshot)?;
 
-    let vanished = snapshot.vanished(&tree, &problems);
+    if let Some(part) = part {
+        part.fill(&mut tree, snapshot);
+    }
+    let vanished = snapshot.vanished(&tree, &problems, part);
     let mut scan = match request.kind {
         LibraryKind::Movies => movies::group(&tree, &vanished, request.bad_words),
         LibraryKind::Tv => shows::group(&tree, &vanished, request.bad_words),
@@ -105,6 +135,7 @@ pub fn scan_root(
     scan.missing = vanished.ids;
     scan.errors = problems
         .into_iter()
+        .filter(|problem| part.is_none_or(|part| part.holds(&problem.path) || part.is_above(&problem.path)))
         .map(|problem| ItemError { item: None, label: problem.path.display().to_string(), code: problem.code })
         .collect();
     Ok(scan)

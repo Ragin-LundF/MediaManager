@@ -3,18 +3,20 @@
 use std::fs;
 use std::path::Path;
 
-use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use mm_domain::ids::RootId;
+use gpui_kit::{App, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window};
+use mm_domain::ids::{ItemRef, RootId};
 use mm_domain::library::LibraryRoot;
 
 use super::harness::{start, wait};
-use super::movie::{click, go, real_library, route, titles};
+use super::movie::{click, go, movie_named, real_library, route, titles};
 use crate::app::actions::Back;
 use crate::app::backend::Backend;
+use crate::app::commands::{Command, run};
 use crate::app::demo::MOVIES;
 use crate::app::field::Field;
 use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::library_look::{Layout, Looks, Order};
+use crate::app::logbook::Logbook;
 use crate::app::route::{Route, Show};
 use crate::app::title::Gap;
 use crate::ui::shell::Workspace;
@@ -267,4 +269,47 @@ fn the_levels_are_the_folders_that_the_scan_found(cx: &mut TestAppContext) {
     click("folder-path-0", cx);
     click("folder-0", cx);
     assert_eq!(shape(cx), (0, 2, 2, "Comedy".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_folder_is_scanned_again_from_its_menu(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, cx) = real_library(temp.path(), &["Salt Road (1998)"], cx);
+    let add = |video: &str| {
+        let video = temp.path().join("Films").join(video);
+        fs::create_dir_all(video.parent().unwrap()).unwrap();
+        fs::write(video, b"not a video").unwrap();
+    };
+    add("Comedy/Tin Moon (2003).mkv");
+    add("Comedy/Blue Hour (1957).mkv");
+    cx.update(|_, cx| Looks::change(library, cx, |look| look.layout = Layout::Folders));
+    go(&workspace, Route::library(library), cx);
+    click("PushButton scan-library", cx);
+    wait(cx, "all are there", move |_, cx| titles(library, cx).len() == 3);
+
+    let scan_comedy = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("folder-0").unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_keystrokes("down down enter");
+    };
+    let log_has =
+        |text: &'static str| move |_: &mut Window, cx: &mut App| cx.global::<Logbook>().plain(false).contains(text);
+    scan_comedy(cx);
+    wait(cx, "it says that nothing is new", log_has("Nothing has changed"));
+    wait(cx, "the log names the folder", log_has("Scanning “Comedy” in Films (Done"));
+
+    add("Comedy/Low Tide (1961).mkv");
+    add("Night Ferry (1970)/Night Ferry.mkv");
+    scan_comedy(cx);
+    wait(cx, "the new one in the folder is there", move |_, cx| titles(library, cx).len() == 4);
+
+    // The folder of a title.
+    add("Salt Road (1998)/Salt Road (1998) - 4K.mkv");
+    let size = move |cx: &App| titles(library, cx).iter().find(|title| title.name() == "Salt Road").unwrap().size();
+    let before = cx.update(|_, cx| size(cx));
+    let item = ItemRef::Movie(movie_named(library, "Salt Road", cx));
+    cx.update(|window, cx| run(Command::ScanTitles(library, vec![item]), window, cx));
+    wait(cx, "it has two versions", move |_, cx| size(cx) > before);
+    assert_eq!(cx.update(|_, cx| titles(library, cx).len()), 4, "what lies elsewhere waits for its own scan");
 }

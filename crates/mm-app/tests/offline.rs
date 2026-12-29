@@ -307,6 +307,30 @@ fn a_cancelled_update_leaves_the_copy_from_before() {
 }
 
 #[test]
+fn images_come_from_the_offline_library_first_where_they_are_wide_enough() {
+    let (fixture, library) = with_images();
+    let folder = accept(&fixture);
+    let [poster, fanart] =
+        [ArtworkKind::Poster, ArtworkKind::Fanart].map(|kind| image_of(&fixture, library, "Heat", kind));
+    // Other widths than the app would write tell where an image comes from.
+    for (image, width) in [(poster, 500), (fanart, 1100)] {
+        image::RgbImage::new(width, 40).save(folder.join(name_of(image))).unwrap();
+    }
+    let shown = |image, width| width_of(&fixture.app.thumbnail(image, width).unwrap().unwrap());
+    assert_eq!(shown(poster, ThumbnailWidth::W640), 500);
+    assert_eq!(shown(fanart, ThumbnailWidth::W1280), 1100);
+    assert_eq!(shown(poster, ThumbnailWidth::W1280), 1280, "the original has more to show");
+
+    fs::write(folder.join(name_of(poster)), "damaged").unwrap();
+    assert_eq!(shown(poster, ThumbnailWidth::W320), 320);
+
+    // What was on the screen once is shown again without either of them.
+    fs::rename(&folder, fixture.path("Unplugged copy")).unwrap();
+    fs::rename(fixture.path("Movies"), fixture.path("Unplugged")).unwrap();
+    assert_eq!(shown(poster, ThumbnailWidth::W640), 500);
+}
+
+#[test]
 fn images_of_a_drive_that_is_away_are_skipped_and_shown_from_the_offline_library() {
     let (fixture, library) = with_images();
     let folder = accept(&fixture);

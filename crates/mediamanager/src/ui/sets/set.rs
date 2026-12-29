@@ -213,15 +213,20 @@ impl SetPage {
 
     fn shift(&mut self, index: usize, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut movies) = self.set().map(|set| set.movies.clone()) else { return };
-        if let Some(to) = index.checked_add_signed(by).filter(|to| *to < movies.len()) {
+        let places = std::iter::successors(index.checked_add_signed(by), |place| place.checked_add_signed(by));
+        // Past those that are not shown.
+        let shown = places.take_while(|to| *to < movies.len()).find(|to| self.title(movies[*to], cx).is_some());
+        if let Some(to) = shown {
             movies.swap(index, to);
             self.change(&movies, window, cx);
         }
     }
 
-    /// A set may hold movies of other libraries too.
+    /// A set may hold movies of other libraries too. `None` for one that is gone.
     fn title<'a>(&'a self, movie: MovieId, cx: &'a App) -> Option<&'a Title> {
-        let elsewhere = || LibraryData::global(cx).find(ItemRef::Movie(movie)).map(|(_, title)| title);
+        let elsewhere = || {
+            LibraryData::global(cx).find(ItemRef::Movie(movie)).map(|(_, title)| title).filter(|title| !title.is_gone())
+        };
         self.movies.get(movie).or_else(elsewhere)
     }
 
@@ -229,6 +234,9 @@ impl SetPage {
         let theme = theme(cx);
         let hint = commands::no_changes(self.library, cx);
         let missing = missing_text(missing_count(&self.list));
+        let data = LibraryData::global(cx);
+        let is_gone = |id: &&MovieId| data.find(ItemRef::Movie(**id)).is_some_and(|(_, title)| title.is_gone());
+        let count = set.movies.len() - set.movies.iter().filter(is_gone).count();
         div()
             .flex()
             .flex_col()
@@ -249,7 +257,7 @@ impl SetPage {
                     .flex()
                     .gap(px(10.))
                     .text_color(theme.colors.text_muted)
-                    .child(count_text(set.movies.len()))
+                    .child(count_text(count))
                     .children(missing.map(|text| div().text_color(theme.colors.warn).child(text))),
             )
             .children(
@@ -303,7 +311,8 @@ impl SetPage {
         let theme = theme(cx);
         let color = color(self.library, cx);
         let can_change = commands::no_changes(self.library, cx).is_none();
-        let last = set.movies.len().saturating_sub(1);
+        let is_shown = |id: &MovieId| self.title(*id, cx).is_some();
+        let (first, last) = (set.movies.iter().position(is_shown), set.movies.iter().rposition(is_shown));
         let mut covers: Vec<AnyElement> = Vec::new();
         let room = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE;
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few covers")]
@@ -330,7 +339,7 @@ impl SetPage {
                 .debug_selector(|| format!("set-tools-{index}"))
                 .child(
                     PushButton::icon(("earlier", index), "chevron-left", t("sets.earlier"))
-                        .disabled(!can_change || index == 0)
+                        .disabled(!can_change || Some(index) == first)
                         .on_click(cx.listener(move |page, _, window, cx| page.shift(index, -1, window, cx))),
                 )
                 .child(
@@ -340,7 +349,7 @@ impl SetPage {
                 )
                 .child(
                     PushButton::icon(("later", index), "chevron-right", t("sets.later"))
-                        .disabled(!can_change || index == last)
+                        .disabled(!can_change || Some(index) == last)
                         .on_click(cx.listener(move |page, _, window, cx| page.shift(index, 1, window, cx))),
                 );
             let year = title.year().map_or_else(String::new, |year| year.to_string());

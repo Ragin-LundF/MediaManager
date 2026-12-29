@@ -127,6 +127,23 @@ So whoever writes a file into a library must store it under `Core::change_items`
 that is cancelled or fails is made up for after ten minutes. Tests and demo mode have no watcher unless they call
 `App::scan_by_itself`.
 
+## Scans of some folders
+
+`App::start_folder_scan` is a `JobKind::Scan` with `JobStatus::folders`; the watcher and the time of the last scan do not
+count it. It must store for the titles in these folders what a scan of the whole library would. Grouping looks at
+neighbours, so `mm-scan/src/part.rs` puts the known files of all folders that are not read into the tree as unchanged ones,
+and the usual rules run on the whole tree. Then:
+
+- Titles without a file in the wanted folders are left out of the result, and files elsewhere are never missing.
+- A title with files on both sides, or a new file that has left another folder, makes the scan read these folders as well
+  and start over. So a season reads its show, and `Heat CD1` the other parts.
+- Of the folders above only the files are read, and in those below the root also subfolders that the library does not
+  know: they can decide what the folder is.
+- A library folder that was away is scanned as a whole.
+
+A new rule for grouping needs nothing here as long as it only looks at the tree. `mm-app/tests/scan_folders.rs` compares
+both kinds of scan; its ignored test does so for random folders.
+
 ## Files are written after a question
 
 Whatever changes files in media folders takes a `mm_app::Files`: write, write exactly what a preview showed, change only

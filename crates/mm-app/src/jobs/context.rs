@@ -10,7 +10,7 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobProgress, JobState};
 use tokio::time::timeout;
 
 use super::queue::panic_text;
-use super::{JobQueue, Stop};
+use super::{JobQueue, ScanFolder, Stop};
 use crate::AppEvent;
 
 /// How long a cancelled job may wait on.
@@ -53,6 +53,16 @@ impl JobContext {
 
     pub fn is_quiet(&self) -> bool {
         self.queue.is_quiet(self.id)
+    }
+
+    /// What a scan is limited to.
+    pub fn folders(&self) -> Vec<ScanFolder> {
+        self.queue.folders(self.id)
+    }
+
+    /// A scan stored something new.
+    pub fn note_news(&self) {
+        self.queue.note_news(self.id);
     }
 
     /// The user hears how it ends although nobody asked for it.

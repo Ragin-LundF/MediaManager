@@ -36,7 +36,7 @@ pub struct Shelf {
     /// Videos that belong to no title, with their absolute paths.
     pub unassigned: Vec<PathBuf>,
     gaps: HashMap<Gap, usize>,
-    /// Without the hidden ones.
+    /// Without the hidden ones and those that are gone.
     count: usize,
 }
 
@@ -48,7 +48,7 @@ impl Shelf {
         for gap in Gap::ALL {
             gaps.insert(gap, titles.iter().filter(|title| title.has(gap)).count());
         }
-        let count = titles.iter().filter(|title| !title.is_hidden()).count();
+        let count = titles.iter().filter(|title| title.is_listed()).count();
         Self { facets: facets(&titles), titles: titles.into(), unassigned: Vec::new(), gaps, count }
     }
 
@@ -56,7 +56,7 @@ impl Shelf {
         Self { unassigned, ..self }
     }
 
-    /// How many titles there are, without the hidden ones.
+    /// How many titles there are, without the hidden ones and those that are gone.
     pub fn count(&self) -> usize {
         self.count
     }

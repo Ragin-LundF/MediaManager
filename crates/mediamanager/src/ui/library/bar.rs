@@ -32,6 +32,7 @@ pub enum Bulk {
     Trailers,
     Subtitles,
     Ratings,
+    Scan,
     Watched,
     NotWatched,
     Match,
@@ -63,7 +64,7 @@ enum Step {
 }
 
 impl Bulk {
-    const MENU: [Self; 11] = [
+    const MENU: [Self; 12] = [
         Self::Match,
         Self::Edit,
         Self::Nfo,
@@ -74,6 +75,7 @@ impl Bulk {
         Self::Ratings,
         Self::Watched,
         Self::NotWatched,
+        Self::Scan,
         Self::Export,
     ];
     /// Left of the primary action, which is to match.
@@ -96,6 +98,7 @@ impl Bulk {
             Self::Trailers => t("bulk.trailers"),
             Self::Subtitles => t("bulk.subtitles"),
             Self::Ratings => t("bulk.ratings"),
+            Self::Scan => t("bulk.scan"),
             Self::Watched => t("bulk.watched"),
             Self::NotWatched => t("bulk.not_watched"),
             Self::Match => t("library.match"),
@@ -117,6 +120,7 @@ impl Bulk {
             Self::Trailers => "film",
             Self::Subtitles => "captions",
             Self::Ratings => "star",
+            Self::Scan => "folder-sync",
             Self::Watched => "eye",
             Self::NotWatched => "eye-off",
             Self::Match => "sleeve",
@@ -242,6 +246,7 @@ impl LibraryView {
             Bulk::Trailers => Step::Run(Command::GetTrailers(self.library, items)),
             Bulk::Subtitles => Step::Run(Command::GetSubtitles(self.library, items)),
             Bulk::Ratings => Step::Run(Command::UpdateRatings(self.library, items)),
+            Bulk::Scan => Step::Run(Command::ScanTitles(self.library, items)),
             Bulk::Watched => Step::Run(Command::Change(self.library, items, vec![BulkChange::Watched(true)])),
             Bulk::NotWatched => Step::Run(Command::Change(self.library, items, vec![BulkChange::Watched(false)])),
             Bulk::Match => Step::Open(Route::Match(self.library, Some(Arc::from(items)))),

@@ -45,7 +45,7 @@ impl Library {
 
     fn try_scan_with(&self, known: &[KnownFile], folders: &[KnownFolder]) -> Result<RootScan, ScanError> {
         let (kind, root) = (self.kind, &self.root);
-        let request = ScanRequest { kind, root, known, folders, bad_words: &[], skipped_folders: &[] };
+        let request = ScanRequest { kind, root, known, folders, bad_words: &[], skipped_folders: &[], only: None };
         scan_root(&request, &AtomicBool::new(false), &|_| {})
     }
 
@@ -75,6 +75,7 @@ pub fn remember(scan: &RootScan) -> Vec<KnownFile> {
             id: MediaFileId(id),
             root_id: RootId(1),
             path: file.path.clone(),
+            role: file.role.clone(),
             size: file.size,
             modified: file.modified,
             missing: false,

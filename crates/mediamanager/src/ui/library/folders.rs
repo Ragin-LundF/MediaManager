@@ -6,11 +6,13 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Role, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
-use mm_domain::ids::ItemRef;
+use mm_app::ScanFolder;
+use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::library::Library;
 
 use super::rows::{Rows, WALL_TOP};
 use super::{LibraryView, side};
+use crate::app::commands::Command;
 use crate::app::folders::{Folder, Place};
 use crate::app::i18n::{number, t, tr};
 use crate::app::title::Title;
@@ -63,6 +65,14 @@ impl LibraryView {
         self.selection.toggle_all(&items);
         self.cursor = position;
         cx.notify();
+    }
+
+    /// Reads a folder on the page again with everything below it.
+    pub(super) fn scan_of(&self, place: &Place) -> Option<(LibraryId, Command)> {
+        let root = self.roots.iter().find(|root| Some(root.id) == place.root)?;
+        let is_root = place.folder.as_os_str().is_empty();
+        let path = if is_root { root.path.clone() } else { root.path.join(&place.folder) };
+        Some((self.library, Command::ScanFolders(self.library, vec![ScanFolder { path, is_loose: false }])))
     }
 
     /// Selects the titles that fit the filter, at any depth.

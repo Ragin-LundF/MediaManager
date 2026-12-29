@@ -34,13 +34,13 @@ keyUsage=critical,digitalSignature
 extendedKeyUsage=critical,codeSigning
 EOF
   "$openssl" req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$work/cfg" \
-    -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
+    -keyout "$work/key.pem" -out "$work/cert.pem"
   pass="$("$openssl" rand -hex 16)"
   "$openssl" pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/id.p12" -passout "pass:$pass"
   security import "$work/id.p12" -k "$keychain" -P "$pass" -T /usr/bin/codesign
 fi
 
 echo "macOS now asks for your password once, to trust the certificate for code signing."
-security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$work/cert.pem"
-trusted || { echo "The certificate is not trusted for code signing; package-app.sh falls back to ad hoc." >&2; exit 1; }
+security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$work/cert.pem" || true
+trusted || { echo "The certificate is not trusted for code signing; package-app.sh falls back to ad hoc. If this happens again, delete it in Keychain Access and run this again." >&2; exit 1; }
 echo "Done. scripts/package-app.sh now signs with \"$name\"."

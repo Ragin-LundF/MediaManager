@@ -184,7 +184,11 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
     let items: Vec<ItemRef> = errors.iter().filter_map(|error| error.item).collect();
     let has_failed = state == JobState::Failed || !errors.is_empty();
     let (label, command) = match (job.progress.kind, library) {
-        (JobKind::Scan, Some(library)) if state != JobState::Done => ("job.retry", Command::Scan(library)),
+        (JobKind::Scan, Some(library)) if state != JobState::Done => {
+            let folders = job.folders.clone();
+            let scan = if folders.is_empty() { Command::Scan(library) } else { Command::ScanFolders(library, folders) };
+            ("job.retry", scan)
+        }
         (JobKind::Artwork | JobKind::Ratings | JobKind::Scrape, _) if !items.is_empty() => {
             ("job.retry", Command::Retry(id))
         }

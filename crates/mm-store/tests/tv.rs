@@ -119,6 +119,15 @@ fn a_show_row_counts_what_is_there_and_what_is_missing() {
         row.attention,
         [Flag::Unidentified, Flag::MissingNfo, Flag::MissingFanart, Flag::MissingEpisodes, Flag::MissingNumber]
     );
+
+    let mut videos = store.known_files(library.id).unwrap();
+    videos.retain(|file| file.path.extension().is_some_and(|extension| extension == "mkv"));
+    let videos: Vec<_> = videos.iter().map(|file| file.id).collect();
+    let is_gone = || store.show_rows(None).unwrap().remove(0).gone;
+    store.set_files_missing(&videos[1..], true).unwrap();
+    assert!(!is_gone(), "one episode is left");
+    store.set_files_missing(&videos, true).unwrap();
+    assert!(is_gone());
 }
 
 #[test]
@@ -129,7 +138,7 @@ fn what_the_user_does_not_want_needs_no_attention_and_stays_so_when_it_is_saved_
     hole.metadata.first_aired = Some(date!(2010 - 01 - 01));
     let hole = store.save_episodes(&[hole]).unwrap()[0];
     let row = || store.show_rows(Some(library.id)).unwrap().remove(0);
-    assert_eq!(row().missing_count, 1);
+    assert_eq!((row().missing_count, row().gone), (1, false), "it never had a video");
 
     store.set_episodes_not_collecting(&[hole], true).unwrap();
     store.save_episodes(&store.episodes(show_id).unwrap()).unwrap();

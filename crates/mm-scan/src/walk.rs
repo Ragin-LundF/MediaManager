@@ -17,6 +17,7 @@ use walkdir::WalkDir;
 
 use crate::folders::Disc;
 pub use crate::folders::{File, Folder};
+use crate::part::Part;
 use crate::result::FileChange;
 use crate::snapshot::Snapshot;
 use crate::{ScanProgress, ScanRequest, error_code, names};
@@ -32,11 +33,13 @@ pub struct Problem {
     pub code: ErrorCode,
 }
 
-pub struct Walker<'a> {
+pub struct Walker<'a, 's> {
     root: &'a Path,
     /// Folded.
     skipped_folders: Vec<String>,
-    snapshot: &'a Snapshot<'a>,
+    /// `None` reads everything.
+    part: Option<&'a Part>,
+    snapshot: &'a Snapshot<'s>,
     cancel: &'a AtomicBool,
     on_progress: &'a (dyn Fn(ScanProgress<'_>) + Sync),
     folder_count: AtomicU32,
@@ -49,16 +52,18 @@ pub enum Node {
     Folder(Folder),
 }
 
-impl<'a> Walker<'a> {
+impl<'a, 's> Walker<'a, 's> {
     pub fn new(
-        request: &ScanRequest<'a>,
-        snapshot: &'a Snapshot<'a>,
+        request: &'a ScanRequest<'_>,
+        part: Option<&'a Part>,
+        snapshot: &'a Snapshot<'s>,
         cancel: &'a AtomicBool,
         on_progress: &'a (dyn Fn(ScanProgress<'_>) + Sync),
     ) -> Self {
         Self {
             root: &request.root.path,
             skipped_folders: request.skipped_folders.iter().map(|name| names::folded(name)).collect(),
+            part,
             snapshot,
             cancel,
             on_progress,
@@ -105,12 +110,7 @@ impl<'a> Walker<'a> {
                 Node::Folder(child) => folder.folders.push(child),
             }
         }
-        folder.files.sort_by(|a, b| a.name.cmp(&b.name));
-        folder.folders.sort_by(|a, b| a.name.cmp(&b.name));
-        folder.has_changes = folder.files.iter().any(|file| !matches!(file.change, FileChange::Unchanged(_)))
-            || folder.folders.iter().any(|child| child.has_changes);
-        mark_loose_dvd(&mut folder.files);
-        mark_loose_bluray(&mut folder);
+        complete(&mut folder);
         self.count(&folder);
         folder
     }
@@ -176,6 +176,9 @@ impl<'a> Walker<'a> {
         if is_disc_folder(&name) {
             return self.read_disc(path, name).map(|files| Some(Node::Files(files)));
         }
+        if self.part.is_some_and(|part| !part.reads(path, self.snapshot)) {
+            return Ok(None);
+        }
         Ok(Some(Node::Folder(self.read_folder(path.to_owned(), name, real_roots))))
     }
 
@@ -234,6 +237,16 @@ impl<'a> Walker<'a> {
     fn add_problem(&self, path: PathBuf, code: ErrorCode) {
         self.problems.lock().unwrap_or_else(PoisonError::into_inner).push(Problem { path, code });
     }
+}
+
+/// Works out what depends on all files of a folder. Those below it are complete.
+pub fn complete(folder: &mut Folder) {
+    folder.files.sort_by(|a, b| a.name.cmp(&b.name));
+    folder.folders.sort_by(|a, b| a.name.cmp(&b.name));
+    folder.has_changes = folder.files.iter().any(|file| !matches!(file.change, FileChange::Unchanged(_)))
+        || folder.folders.iter().any(|child| child.has_changes);
+    mark_loose_dvd(&mut folder.files);
+    mark_loose_bluray(folder);
 }
 
 #[must_use]

@@ -31,7 +31,7 @@ pub enum Criterion {
     Audio(String),
     Source(MediaSource),
     Tag(String),
-    /// The library knows the title, but its video is gone.
+    /// The title was deleted from its drive: shown only when asked for.
     VideoGone,
     /// The episode number could not be read from a file name.
     NoNumber,
@@ -88,11 +88,15 @@ impl Criterion {
 /// The values of a facet and how many titles have each.
 pub type FacetValues = (Facet, Vec<(Criterion, usize)>);
 
-/// Everything `titles` can be filtered by. Hidden ones only count as hidden. The type says nothing when all have the same.
+/// Everything `titles` can be filtered by. Hidden ones only count as hidden, those that are gone as gone. The type says nothing when all have the same.
 pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
     let mut counts: HashMap<Criterion, usize> = HashMap::new();
     for title in titles {
-        let criteria = if title.is_hidden() { vec![Criterion::Hidden] } else { criteria_of(title) };
+        let criteria = match (title.is_gone(), title.is_hidden()) {
+            (true, _) => vec![Criterion::VideoGone],
+            (false, true) => vec![Criterion::Hidden],
+            (false, false) => criteria_of(title),
+        };
         for criterion in criteria {
             *counts.entry(criterion).or_default() += 1;
         }
@@ -145,7 +149,7 @@ fn criteria_of(title: &Title) -> Vec<Criterion> {
         criteria.extend(row.audio_languages.iter().cloned().map(Criterion::Audio));
     }
     let flags = title.attention();
-    criteria.extend(flags.contains(&AttentionFlag::MissingVideo).then_some(Criterion::VideoGone));
+    criteria.extend(title.is_gone().then_some(Criterion::VideoGone));
     criteria.extend(flags.contains(&AttentionFlag::MissingNumber).then_some(Criterion::NoNumber));
     criteria.extend(title.is_hidden().then_some(Criterion::Hidden));
     criteria

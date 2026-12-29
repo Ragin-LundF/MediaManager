@@ -125,6 +125,16 @@ impl Title {
         *shared!(self, hidden)
     }
 
+    /// Its files were deleted; a title on a drive that is away is not gone.
+    pub fn is_gone(&self) -> bool {
+        *shared!(self, gone)
+    }
+
+    /// Neither hidden nor gone: the library shows and counts it.
+    pub fn is_listed(&self) -> bool {
+        !self.is_hidden() && !self.is_gone()
+    }
+
     pub fn runtime_minutes(&self) -> Option<u32> {
         match &self.row {
             TitleRow::Movie(row) => row.runtime_minutes,
@@ -190,11 +200,11 @@ impl Title {
     pub fn has(&self, gap: Gap) -> bool {
         let flagged = |flag| self.attention().contains(&flag);
         match gap {
-            Gap::Episodes => self.missing_episodes() > 0 && !self.is_hidden(),
+            Gap::Episodes => self.missing_episodes() > 0 && self.is_listed(),
             Gap::Match => flagged(AttentionFlag::Unidentified) || flagged(AttentionFlag::NeedsReview),
             Gap::Poster => flagged(AttentionFlag::MissingPoster),
             Gap::Nfo => flagged(AttentionFlag::MissingNfo),
-            Gap::Name => self.name_differs,
+            Gap::Name => self.name_differs && !self.is_gone(),
             Gap::Backdrop => flagged(AttentionFlag::MissingFanart),
         }
     }

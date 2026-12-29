@@ -92,6 +92,9 @@ pub struct SetMode(pub ColorMode);
 #[action(namespace = mediamanager, no_json)]
 pub struct SetLanguage(pub UiLanguage);
 
+/// As many as have a shortcut.
+const MENU_LIBRARIES: usize = 9;
+
 /// Single letters must not fire while a text field has the focus.
 const PAGE: Option<&str> = Some("Page && !Input");
 
@@ -171,8 +174,23 @@ pub fn init(cx: &mut App) {
         theme::change(cx, |appearance| appearance.language = language);
         set_menus(cx);
     });
-    cx.observe_global::<LibraryData>(set_menus).detach();
+    let mut shown = menu_content(cx);
+    cx.observe_global::<LibraryData>(move |cx| {
+        // New menus close an open one, and a running scan changes the data all the time.
+        let content = menu_content(cx);
+        if content != shown {
+            shown = content;
+            set_menus(cx);
+        }
+    })
+    .detach();
     set_menus(cx);
+}
+
+/// What the menus show of the library data: the names of the libraries, and whether they can be changed.
+pub fn menu_content(cx: &App) -> (Vec<String>, bool) {
+    let libraries = LibraryData::global(cx).libraries().iter().take(MENU_LIBRARIES);
+    (libraries.map(|library| library.name.clone()).collect(), read_only(cx).is_none())
 }
 
 /// Call again after a change of the language, the look or the libraries.
@@ -197,14 +215,9 @@ pub fn set_menus(cx: &mut App) {
     .into_iter()
     .map(|(language, key)| MenuItem::action(t(key), SetLanguage(language)).checked(language == appearance.language))
     .collect();
-    let mut go: Vec<MenuItem> = LibraryData::global(cx)
-        .libraries()
-        .iter()
-        .take(9)
-        .enumerate()
-        .map(|(place, library)| MenuItem::action(library.name.clone(), OpenLibrary(place)))
-        .collect();
-    let can_change = read_only(cx).is_none();
+    let (libraries, can_change) = menu_content(cx);
+    let libraries = libraries.into_iter().enumerate();
+    let mut go: Vec<MenuItem> = libraries.map(|(place, name)| MenuItem::action(name, OpenLibrary(place))).collect();
     go.push(MenuItem::separator());
     if can_change {
         go.extend([
@@ -284,5 +297,5 @@ pub fn theme_name(name: &str) -> &'static str {
 
 /// "Library 3" for the tooltip of a spine.
 pub fn library_shortcut(place: usize) -> Option<String> {
-    (place < 9).then(|| tr("menu.library", &[("n", &(place + 1))]))
+    (place < MENU_LIBRARIES).then(|| tr("menu.library", &[("n", &(place + 1))]))
 }

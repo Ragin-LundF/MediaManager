@@ -1,9 +1,9 @@
 //! Images for the screen.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mm_domain::rows::ImageRef;
-use mm_files::{ImageError, ThumbnailWidth};
+use mm_files::{ImageError, ThumbnailWidth, is_network};
 
 use crate::offline::{image_in, is_own};
 use crate::{App, Result};
@@ -25,22 +25,30 @@ impl App {
         let Some(path) = core.store.file_path(image.file_id)? else {
             return Ok(None);
         };
-        // The size only tells versions of a file apart, and the time stamp does that already.
-        match core.thumbnails.of_file(&path, 0, image.modified, width) {
+        // On this computer it is far quicker to read than an original on a network drive.
+        let copy = || self.offline_copy(image, true).ok().flatten().filter(|copy| is_wide_enough(copy, width));
+        match core.thumbnails.of_file_or_copy(&path, image.modified, width, copy) {
             Ok(thumbnail) => Ok(Some(thumbnail)),
             Err(error) => {
                 if !matches!(error, ImageError::Unreadable) {
                     tracing::debug!(%error, path = %path.display(), "no thumbnail");
                 }
-                if !matches!(error, ImageError::Io(_)) {
-                    return Ok(None);
-                }
-                // Its drive is away, but the offline library may have it.
-                let folder = core.store.settings()?.offline.folder;
-                let folder = folder.filter(|folder| is_own(&core.folder, folder));
-                let path = folder.and_then(|folder| image_in(&folder, image));
-                Ok(path.and_then(|path| core.thumbnails.of_file(&path, 0, image.modified, width).ok()))
+                // Its drive is away: better a small one than none.
+                let copy = if matches!(error, ImageError::Io(_)) { self.offline_copy(image, false)? } else { None };
+                Ok(copy.and_then(|copy| core.thumbnails.of_file(&copy, 0, image.modified, width).ok()))
             }
         }
     }
+
+    /// The image in the offline library that this app keeps up to date.
+    fn offline_copy(&self, image: ImageRef, only_local: bool) -> Result<Option<PathBuf>> {
+        let folder = self.core.store.settings()?.offline.folder;
+        let folder = folder.filter(|folder| !(only_local && is_network(folder)) && is_own(&self.core.folder, folder));
+        Ok(folder.and_then(|folder| image_in(&folder, image)))
+    }
+}
+
+/// Only backdrops are kept wider than 640 pixels there.
+fn is_wide_enough(copy: &Path, width: ThumbnailWidth) -> bool {
+    width != ThumbnailWidth::W1280 || ThumbnailWidth::W640.is_exceeded_by(copy)
 }

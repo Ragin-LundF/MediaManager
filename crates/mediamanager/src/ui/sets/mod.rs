@@ -44,7 +44,7 @@ impl Movies {
         let positions = titles.iter().flat_map(|titles| titles.iter()).enumerate();
         self.positions = positions
             .filter_map(|(position, title)| match title.item() {
-                ItemRef::Movie(id) => Some((id, position)),
+                ItemRef::Movie(id) if !title.is_gone() => Some((id, position)),
                 _ => None,
             })
             .collect();

@@ -6,6 +6,7 @@ use gpui_kit::{App, Entity, px};
 use super::LibraryView;
 use super::bar::Bulk;
 use super::columns;
+use crate::app::commands;
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::title::Title;
@@ -19,9 +20,19 @@ pub fn fill(menu: PopupMenu, view: &Entity<LibraryView>, cx: &App) -> PopupMenu 
         return columns::fill(menu, column, library, cx);
     }
     if let Some(place) = view.read(cx).menu_folder.clone() {
+        let scan = view.read(cx).scan_of(&place);
         let view = view.clone();
         let item = PopupMenuItem::new(t("folders.select")).icon(icon("list-checks", px(16.)));
-        return menu.item(item.on_click(move |_, _, cx| view.update(cx, |view, cx| view.select_folder(&place, cx))));
+        let menu = menu.item(item.on_click(move |_, _, cx| view.update(cx, |view, cx| view.select_folder(&place, cx))));
+        let Some((library, scan)) = scan else { return menu };
+        let obstacle = commands::obstacle(&scan, library, cx);
+        let label = obstacle.map_or(t("bulk.scan").to_owned(), |reason| format!("{} ({reason})", t("bulk.scan")));
+        return menu.item(
+            PopupMenuItem::new(label)
+                .icon(icon("folder-sync", px(16.)))
+                .disabled(obstacle.is_some())
+                .on_click(move |_, window, cx| commands::run(scan.clone(), window, cx)),
+        );
     }
     if view.read(cx).selection.is_empty() {
         return menu;

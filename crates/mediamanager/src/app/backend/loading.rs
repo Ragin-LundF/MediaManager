@@ -20,7 +20,7 @@ use crate::app::library_look::Looks;
 use crate::app::logbook::Logbook;
 use crate::app::title::{Title, TitleRow};
 use crate::ui::jobs::job_text;
-use crate::ui::widgets::problem_anywhere;
+use crate::ui::widgets::{problem_anywhere, toast_anywhere};
 
 /// Between two looks at the events. Jobs report more often than anybody can read.
 const EVENT_PAUSE: Duration = Duration::from_millis(200);
@@ -111,17 +111,26 @@ pub fn show_jobs(cx: &mut App) {
     LibraryData::update(cx, |data| data.set_jobs(jobs));
 }
 
-/// Notes when scans ended, and tells the user about jobs that ended with problems, once each.
+/// Notes when scans ended, and tells the user about jobs that ended with problems and folders without news, once each.
 fn announce(jobs: impl Iterator<Item = JobStatus>, cx: &mut App) {
     for job in jobs.filter(has_ended) {
-        if let (JobKind::Scan, JobState::Done, Some(library)) = (job.progress.kind, job.progress.state, job.library) {
+        let is_whole = job.folders.is_empty();
+        if let (JobKind::Scan, JobState::Done, Some(library)) = (job.progress.kind, job.progress.state, job.library)
+            && is_whole
+        {
             Looks::note_scan(library, Timestamp(OffsetDateTime::now_utc().unix_timestamp()), cx);
         }
         let id = job.progress.id;
         let is_failed = job.progress.state == JobState::Failed;
         let count = job.progress.error_count;
         let Some(app) = Backend::app(cx) else { return };
-        if job.is_quiet || !is_failed && count == 0 || !cx.global_mut::<Backend>().announced.insert(id) {
+        let found_nothing = job.wants_answer && !job.has_news && job.progress.state == JobState::Done && count == 0;
+        let is_worth_it = is_failed || count > 0 || found_nothing;
+        if job.is_quiet || !is_worth_it || !cx.global_mut::<Backend>().announced.insert(id) {
+            continue;
+        }
+        if found_nothing {
+            toast_anywhere(t("job.no_news"), cx);
             continue;
         }
         let name = job_text(&job, cx);

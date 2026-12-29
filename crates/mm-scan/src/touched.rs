@@ -31,7 +31,7 @@ pub fn has_changes<'a>(
     cancel: &AtomicBool,
 ) -> bool {
     let snapshot = Snapshot::new(request.root, request.known);
-    let walker = Walker::new(request, &snapshot, cancel, &|_| {});
+    let walker = Walker::new(request, None, &snapshot, cancel, &|_| {});
     let unassigned = unassigned.iter().filter_map(|video| Some((key(video)?, video.as_path()))).collect();
     let library = Library { root: &request.root.path, walker: &walker, snapshot: &snapshot, unassigned };
     paths.into_iter().take_while(|_| !cancel.load(Ordering::Relaxed)).any(|path| {
@@ -42,7 +42,7 @@ pub fn has_changes<'a>(
 
 struct Library<'a> {
     root: &'a Path,
-    walker: &'a Walker<'a>,
+    walker: &'a Walker<'a, 'a>,
     snapshot: &'a Snapshot<'a>,
     unassigned: ByPath<'a, &'a Path>,
 }

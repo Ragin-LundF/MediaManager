@@ -13,11 +13,19 @@ pub use format::{clock, date, decimal, language, moment, number, size};
 /// Key, English, German.
 type Text = (&'static str, &'static str, &'static str);
 
+#[cfg(not(test))]
 static GERMAN: AtomicBool = AtomicBool::new(false);
+
+// Tests run side by side, each on a thread of its own.
+#[cfg(test)]
+thread_local!(static GERMAN: AtomicBool = const { AtomicBool::new(false) });
 
 /// Texts are looked up per frame, so a switch shows as soon as the windows redraw.
 pub fn use_german(german: bool) {
+    #[cfg(not(test))]
     GERMAN.store(german, Ordering::Relaxed);
+    #[cfg(test)]
+    GERMAN.with(|is_german| is_german.store(german, Ordering::Relaxed));
 }
 
 /// The text of `key` in the current language. An unknown key shows itself; a test finds those.
@@ -35,7 +43,10 @@ pub fn tr(key: &'static str, values: &[(&str, &dyn Display)]) -> String {
 }
 
 pub fn is_german() -> bool {
-    GERMAN.load(Ordering::Relaxed)
+    #[cfg(not(test))]
+    return GERMAN.load(Ordering::Relaxed);
+    #[cfg(test)]
+    GERMAN.with(|is_german| is_german.load(Ordering::Relaxed))
 }
 
 fn all() -> impl Iterator<Item = &'static Text> {

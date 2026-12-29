@@ -63,15 +63,21 @@ impl Arranged {
     }
 }
 
-/// `titles` are newest first. Hidden ones show only when the filter asks for them, then alone. Takes a few milliseconds for 5,000 titles, so run it on a worker.
+/// `titles` are newest first. Hidden ones and those that are gone show only when the filter asks for them, then alone. Takes a few milliseconds for 5,000 titles, so run it on a worker.
 pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
     let text = fold(&filter.text);
-    let of_hidden = filter.criteria.contains(&Criterion::Hidden);
+    let asks_for = |criterion| filter.criteria.contains(&criterion);
+    let (of_hidden, of_gone) = (asks_for(Criterion::Hidden), asks_for(Criterion::VideoGone));
     let mut shown: Vec<usize> = titles
         .iter()
         .enumerate()
         .filter(|(_, title)| {
-            title.is_hidden() == of_hidden
+            let is_asked_for = match (title.is_gone(), title.is_hidden()) {
+                (true, _) => of_gone,
+                (false, true) => of_hidden,
+                (false, false) => !of_gone && !of_hidden,
+            };
+            is_asked_for
                 && filter.gap.is_none_or(|gap| title.has(gap))
                 && title.search_text.contains(&text)
                 && (filter.criteria.is_empty() || fits(title, &filter.criteria))
@@ -95,12 +101,12 @@ fn letters(titles: &[Title], shown: &[usize]) -> Vec<(char, usize)> {
     letters
 }
 
-/// Up to `limit` titles that are not hidden and whose name contains `text`, and how many there are in all.
+/// Up to `limit` listed titles whose name contains `text`, and how many there are in all.
 pub fn search<'a>(titles: impl Iterator<Item = &'a Title>, text: &str, limit: usize) -> (Vec<&'a Title>, usize) {
     let text = fold(text);
     let mut found = Vec::new();
     let mut count = 0;
-    for title in titles.filter(|title| !title.is_hidden() && title.search_text.contains(&text)) {
+    for title in titles.filter(|title| title.is_listed() && title.search_text.contains(&text)) {
         count += 1;
         if found.len() < limit {
             found.push(title);
@@ -116,12 +122,39 @@ mod tests {
     use mm_domain::release::Resolution;
 
     use super::*;
+    use crate::app::criteria::Facet;
     use crate::app::demo;
+    use crate::app::title::TitleRow;
 
     const BY_TITLE: Order = Order { by: Field::Title, reversed: false };
 
     fn names(titles: &[Title], filter: &Filter, order: Order) -> Vec<String> {
         arrange(titles, filter, order).shown.into_iter().map(|index| titles[index].name().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_title_that_is_gone_shows_only_when_asked_for() {
+        let mut titles = demo::movies();
+        titles.truncate(3);
+        for (index, (gone, hidden)) in [(true, false), (true, true), (false, true)].into_iter().enumerate() {
+            let TitleRow::Movie(row) = &mut titles[index].row else { panic!("a movie") };
+            (row.gone, row.hidden) = (gone, hidden);
+        }
+        titles.push(demo::show());
+        let shown = |criteria: &[Criterion]| {
+            let filter = Filter { criteria: criteria.to_vec(), ..Filter::default() };
+            let mut shown = arrange(&titles, &filter, BY_TITLE).shown;
+            shown.sort_unstable();
+            shown
+        };
+        assert_eq!(shown(&[]), [3]);
+        assert_eq!(shown(&[Criterion::VideoGone]), [0, 1]);
+        assert_eq!(shown(&[Criterion::Hidden]), [2]);
+        assert_eq!(search(titles.iter(), "", 9).1, 1);
+        let shelf = crate::app::library_data::Shelf::new(titles.clone());
+        assert_eq!(shelf.count(), 1);
+        let (_, files) = shelf.facets.iter().find(|(facet, _)| *facet == Facet::Files).unwrap();
+        assert_eq!(files[..], [(Criterion::VideoGone, 2), (Criterion::Hidden, 1)]);
     }
 
     #[test]

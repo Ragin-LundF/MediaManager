@@ -437,3 +437,17 @@ fn a_deleted_video_without_a_title_leaves_the_list() {
     fixture.work_after(10);
     assert_eq!(wait(fixture.app.unassigned_videos(series)), [path.join("other.mkv")]);
 }
+
+#[test]
+fn a_scan_of_a_folder_is_no_scan_of_the_library() {
+    let (mut fixture, movies) = fixture();
+    let before = fixture.watcher.last_scans.clone();
+    fixture.watcher.owed.insert(movies);
+    let folder = crate::ScanFolder { path: fixture.temp.path().join("Movies/Heat (1995)"), is_loose: false };
+    fixture.app.start_folder_scan(movies, vec![folder]);
+    fixture.wait_for_jobs();
+    while let Ok(signal) = fixture.signals.try_recv() {
+        fixture.watcher.take(signal, fixture.now, Timestamp(CLOCK.0 + 60));
+    }
+    assert_eq!((&fixture.watcher.last_scans, fixture.watcher.owed.contains(&movies)), (&before, true));
+}

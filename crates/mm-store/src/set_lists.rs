@@ -5,6 +5,7 @@ use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::movies::{ListedMovie, SetMovie};
 use rusqlite::{Connection, params};
 
+use crate::files::gone_movies;
 use crate::sql::Json;
 use crate::{Result, Store};
 
@@ -71,10 +72,14 @@ struct Owners {
 impl Owners {
     fn load(tx: &Connection) -> Result<Self> {
         let mut owners = Self::default();
+        let gone = gone_movies(tx)?;
         let mut statement = tx.prepare_cached("SELECT id, metadata -> '$.ids' FROM movies")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let movie = MovieId(row.get(0)?);
+            if gone.contains(&movie) {
+                continue;
+            }
             let Json(ids) = row.get::<_, Json<Vec<ExternalId>>>(1)?;
             if !ids.iter().any(|id| id.provider == Provider::Tmdb) {
                 owners.add_names(tx, movie)?;
