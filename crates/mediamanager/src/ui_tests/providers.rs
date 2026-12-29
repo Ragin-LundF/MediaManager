@@ -13,11 +13,16 @@ use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::ids::LibraryId;
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::movies::{MovieMetadata, SetMovie};
-use mm_domain::scraped::{MatchReason, ScrapedEpisode, ScrapedMovie, ScrapedMovieSet, ScrapedShow, SearchResult};
+use mm_domain::music::{AlbumMetadata, ArtistMetadata};
+use mm_domain::scraped::{
+    MatchReason, MusicFacts, ScrapedAlbum, ScrapedArtist, ScrapedEpisode, ScrapedMovie, ScrapedMovieSet, ScrapedShow,
+    SearchResult,
+};
 use mm_domain::tv::{AlternativeOrder, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, OrderKind, ShowMetadata};
 use mm_files::{Existing, LibraryRoot};
 use mm_providers::{
-    ArtworkTarget, MovieProvider, MovieSetProvider, Numbering, OpenSubtitles, ScrapeLocale, ShowProvider, Trakt,
+    ArtworkTarget, MovieProvider, MovieSetProvider, MusicProvider, Numbering, OpenSubtitles, ScrapeLocale,
+    ShowProvider, Trakt,
 };
 
 use time::macros::date;
@@ -98,6 +103,10 @@ impl Services for World {
         (*provider == Provider::Tmdb).then(|| Arc::new(self.clone()) as _)
     }
 
+    fn music(&self, provider: &Provider, _: Option<&str>) -> Option<Arc<dyn MusicProvider>> {
+        (*provider == Provider::MusicBrainz).then(|| Arc::new(self.clone()) as _)
+    }
+
     fn trakt(&self, app: &str) -> Result<Trakt, ProviderError> {
         let url = self.trakt.lock().unwrap().clone().ok_or(ProviderError::Offline)?;
         Trakt::at(app, &url, &url)
@@ -128,7 +137,8 @@ impl Services for World {
 
     /// Nothing may reach the trash of whoever runs the tests.
     fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
-        Ok(std::fs::remove_file(root.resolve(path)?)?)
+        let path = root.resolve(path)?;
+        Ok(if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }?)
     }
 }
 
@@ -161,6 +171,7 @@ impl MovieProvider for World {
             poster_url: None,
             score,
             reasons,
+            music: None,
         };
         let same = result(query.title.clone(), 1., vec![MatchReason::SameTitle, MatchReason::YearFits]);
         let other = result(format!("{} Again", query.title), 0.5, vec![MatchReason::SimilarTitle]);
@@ -192,6 +203,60 @@ impl MovieProvider for World {
             votes: 0,
         };
         Ok(vec![poster(0), poster(1)])
+    }
+}
+
+const GROUP: &str = "10000000-0000-0000-0000-000000000001";
+const ARTIST: &str = "20000000-0000-0000-0000-000000000001";
+
+/// Every album is the same one by the same artist, whatever its name is.
+#[async_trait]
+impl MusicProvider for World {
+    fn provider(&self) -> Provider {
+        Provider::MusicBrainz
+    }
+
+    async fn search_albums(&self, query: &SearchQuery) -> Result<Vec<SearchResult>, ProviderError> {
+        use MatchReason::{LengthsFit, SameArtist, SameTitle, TracksFit, YearFits};
+        let music = MusicFacts { artist: query.artist.clone(), tracks: Some(1), ..MusicFacts::default() };
+        Ok(vec![SearchResult {
+            id: ExternalId { provider: Provider::MusicBrainzReleaseGroup, value: GROUP.to_owned() },
+            title: query.title.clone(),
+            original_title: None,
+            year: query.year,
+            overview: None,
+            poster_url: None,
+            score: 1.,
+            reasons: vec![SameTitle, SameArtist, TracksFit, LengthsFit, YearFits],
+            music: Some(music),
+        }])
+    }
+
+    async fn search_artists(&self, _: &SearchQuery) -> Result<Vec<SearchResult>, ProviderError> {
+        Ok(Vec::new())
+    }
+
+    async fn album(
+        &self,
+        ids: &[ExternalId],
+        query: &SearchQuery,
+        _: &ScrapeLocale,
+    ) -> Result<ScrapedAlbum, ProviderError> {
+        if ids.is_empty() {
+            return Err(ProviderError::UnsupportedId);
+        }
+        let ids = [(Provider::MusicBrainzReleaseGroup, GROUP), (Provider::MusicBrainzArtist, ARTIST)];
+        let ids = ids.map(|(provider, value)| ExternalId { provider, value: value.to_owned() }).into();
+        let metadata = AlbumMetadata { title: query.title.clone(), ids, ..AlbumMetadata::default() };
+        Ok(ScrapedAlbum { metadata, ..ScrapedAlbum::default() })
+    }
+
+    async fn artist(&self, ids: &[ExternalId], _: &ScrapeLocale) -> Result<ScrapedArtist, ProviderError> {
+        if ids.is_empty() {
+            return Err(ProviderError::UnsupportedId);
+        }
+        let metadata = ArtistMetadata { name: "Foxes".to_owned(), ids: ids.to_vec(), ..ArtistMetadata::default() };
+        Ok(ScrapedArtist { names: vec![metadata.name.clone()], metadata, ..ScrapedArtist::default() })
     }
 }
 

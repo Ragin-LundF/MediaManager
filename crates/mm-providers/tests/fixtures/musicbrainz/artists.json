@@ -1,0 +1,61 @@
+{
+ "count": 43,
+ "artists": [
+  {
+   "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+   "name": "Nirvana",
+   "sort-name": "Nirvana",
+   "disambiguation": "1980s–1990s US grunge band",
+   "country": "US",
+   "type": "Group",
+   "score": 100,
+   "life-span": {
+    "begin": "1987",
+    "end": "1994-04-05",
+    "ended": true
+   },
+   "aliases": [
+    {
+     "name": "ニルヴァーナ",
+     "locale": "ja",
+     "type": "Artist name"
+    },
+    {
+     "name": "Nirvana",
+     "locale": "en",
+     "type": "Artist name"
+    },
+    {
+     "name": "Nirvana US",
+     "locale": null,
+     "type": null
+    }
+   ]
+  },
+  {
+   "id": "9282c8b4-ca0b-4c6b-b7e3-4f7762dfc4d6",
+   "name": "Nirvana",
+   "sort-name": "Nirvana",
+   "disambiguation": "60s band from the UK",
+   "country": "GB",
+   "type": "Group",
+   "score": 75,
+   "life-span": {
+    "begin": "1967",
+    "ended": null
+   }
+  },
+  {
+   "id": "c3a64a25-251b-4d03-afba-1471440245b8",
+   "name": "Approaching Nirvana",
+   "sort-name": "Approaching Nirvana",
+   "country": "US",
+   "type": "Group",
+   "score": 74,
+   "life-span": {
+    "begin": "2009",
+    "ended": null
+   }
+  }
+ ]
+}

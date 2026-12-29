@@ -1,12 +1,14 @@
+use std::collections::HashMap;
+
 use gpui_kit::base::Button;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, SharedString,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::files::{FileRole, MediaFile};
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId};
+use mm_domain::files::{FileProblem, FileRole, MediaFile};
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId};
 use mm_domain::metadata::PersonRole;
 use mm_domain::rows::{AttentionFlag, EpisodeRow};
 use mm_domain::tv::Episode;
@@ -25,7 +27,9 @@ use crate::ui::images;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, Segment, focus_ring, icon, segments};
 use crate::ui::widgets::copyable;
-use crate::ui::widgets::media::{Fact, facts, file_list, stream_facts, version_names, versions};
+use crate::ui::widgets::media::{
+    Fact, facts, file_list, open_file, problem_text, stream_facts, version_names, versions,
+};
 use crate::ui::widgets::shelf::hole;
 
 const NAMES: f32 = 96.;
@@ -80,6 +84,8 @@ impl ShowPage {
                 .into_any_element();
         }
 
+        let problem = episode.into_iter().flat_map(|episode| &episode.files);
+        let problem = problem.into_iter().find_map(|file| Some((file, *self.problems.get(&file.id)?)));
         let watch = Act::watch(!self.seasons.blocks[block].is_watched);
         let is_locked = episode.is_some_and(|episode| episode.locked.all);
         let acts = vec![
@@ -89,6 +95,7 @@ impl ShowPage {
             Act::Rename,
             Act::Artwork,
             Act::Subtitle,
+            Act::Check,
             Act::lock(!is_locked),
             Act::Trash,
         ];
@@ -99,12 +106,13 @@ impl ShowPage {
             .hint(commands::read_only(cx))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Play), cx));
         column
+            .children(problem.map(|(file, problem)| damaged(file, problem, cx)))
             .children(plot.map(|plot| paragraph(plot).mb(px(14.))))
             .children(episode.map(|episode| facts("episode", NAMES, about(episode), cx)))
             .children(episode.and_then(|episode| nfo(row, episode, shown.library, cx)))
-            .children(row.name_differs.then(|| lack("name-differs", "text-cursor-input", "gap.name", cx)))
+            .children(row.name_differs.then(|| lack("name-differs", "text-cursor-input", t("gap.name"), cx)))
             .child(buttons().child(edit).child(play).child(more("more-episode", acts, target, cx)))
-            .children(episode.map(|episode| files(&episode.files, cx)))
+            .children(episode.map(|episode| files(episode, shown.library, &self.problems, cx)))
             .into_any_element()
     }
 
@@ -214,14 +222,27 @@ fn about(episode: &Episode) -> Vec<Fact> {
     about
 }
 
+fn damaged(file: &MediaFile, problem: FileProblem, cx: &App) -> Div {
+    let text = format!("{} {}", t("media.damaged"), problem_text(problem));
+    let file = file.clone();
+    let open = PushButton::new("open-folder", t("movie.fix_damaged_do"))
+        .with_icon("folder-open")
+        .hint(commands::read_only(cx))
+        .on_click(move |_, window, cx| open_file(&file, false, window, cx));
+    div()
+        .mb(px(14.))
+        .child(lack("damaged-video", "triangle-alert", text, cx))
+        .child(div().flex().mt(px(8.)).child(open))
+}
+
 /// Says only when something is wrong.
 fn nfo(row: &EpisodeRow, episode: &Episode, library: LibraryId, cx: &App) -> Option<Div> {
     let has_file = episode.files.iter().any(|file| file.role == FileRole::Nfo);
     let is_missing = row.attention.contains(&AttentionFlag::MissingNfo) || (!has_file && writes_nfo(library, cx));
-    is_missing.then(|| lack("no-nfo", "file-text", "gap.nfo", cx))
+    is_missing.then(|| lack("no-nfo", "file-text", t("gap.nfo"), cx))
 }
 
-fn lack(name: &'static str, symbol: &'static str, text: &'static str, cx: &App) -> Div {
+fn lack(name: &'static str, symbol: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .debug_selector(|| name.into())
         .flex()
@@ -231,9 +252,10 @@ fn lack(name: &'static str, symbol: &'static str, text: &'static str, cx: &App) 
         .line_height(relative(1.4))
         .text_color(theme(cx).colors.warn)
         .child(icon(symbol, px(16.)))
-        .child(t(text))
+        .child(div().flex_1().min_w_0().child(text.into()))
 }
 
-fn files(files: &[MediaFile], cx: &App) -> Div {
-    div().child(heading(t("media.files"), cx)).child(file_list(files, cx))
+fn files(episode: &Episode, library: LibraryId, problems: &HashMap<MediaFileId, FileProblem>, cx: &App) -> Div {
+    let owner = Some((library, ItemRef::Episode(episode.id)));
+    div().child(heading(t("media.files"), cx)).child(file_list(&episode.files, owner, problems, cx))
 }

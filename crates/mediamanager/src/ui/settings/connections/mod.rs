@@ -3,6 +3,7 @@
 mod server;
 mod sync;
 mod trakt;
+mod user;
 
 use gpui_kit::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Window, div};
 

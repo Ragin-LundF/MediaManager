@@ -91,7 +91,7 @@ fn plan(kind: LibraryKind, files: &[String], templates: &RenameTemplates) -> Ren
                 movies.iter().map(|movie| MovieToRename { movie, set: None, stays_beside_others: false }).collect();
             plan_movies(&movies, templates, ExistingFiles::default()).unwrap()
         }
-        LibraryKind::Tv | LibraryKind::Mixed => {
+        LibraryKind::Tv | LibraryKind::Mixed | LibraryKind::Music => {
             let shows: Vec<_> = scan.shows.iter().map(show_of).collect();
             let shows: Vec<_> =
                 shows.iter().map(|(show, seasons, episodes)| ShowToRename { show, seasons, episodes }).collect();

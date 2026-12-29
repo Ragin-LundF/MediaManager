@@ -5,19 +5,25 @@
 //! changes. After [`App::accept_backup`] the next start exchanges the files, before anybody uses them.
 
 mod restore;
+mod weekly;
 
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
+use mm_domain::ids::Timestamp;
 use mm_domain::jobs::ErrorCode;
 use mm_domain::settings::Settings;
 use mm_store::Store;
 use mm_store::backup::{open_backup, settle};
 use tempfile::{NamedTempFile, TempDir};
+use time::OffsetDateTime;
+use time::format_description::BorrowedFormatItem;
+use time::macros::format_description;
 
 use crate::{App, Error, FileChangeKind, Reply, Result, lock};
 pub(crate) use restore::restore;
+pub use weekly::WeeklyBackup;
 
 /// How libraries are shown, beside the database.
 pub const LOOKS_FILE: &str = "looks.json";
@@ -32,6 +38,8 @@ const REFUSED: &str = "restore.failed";
 const COPY_PREFIX: &str = ".copy-";
 /// Far more than any library needs: 5,000 movies are about 50 MB.
 const LARGEST: u64 = 2 * 1024 * 1024 * 1024;
+/// In the names of backups the app makes by itself, as UTC.
+const NAME_TIME: &[BorrowedFormatItem<'_>] = format_description!("[year][month][day]-[hour][minute][second]");
 
 /// What is in a backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +130,11 @@ pub(crate) fn looks_of(folder: &Path) -> String {
     fs::read_to_string(folder.join(LOOKS_FILE)).unwrap_or_default()
 }
 
+fn name_with_time(kind: &str, time: Timestamp) -> String {
+    let time = OffsetDateTime::from_unix_timestamp(time.0).ok().and_then(|time| time.format(NAME_TIME).ok());
+    format!("{kind}{}.db", time.unwrap_or_default())
+}
+
 /// For a copy of the database that is needed for a moment.
 pub(crate) fn place_for_copy(data: &Path) -> Result<TempDir> {
     tempfile::Builder::new().prefix(COPY_PREFIX).tempdir_in(data).map_err(Error::DataFolder)
@@ -167,7 +180,10 @@ fn read(source: &Path, checked: &Path, now: &Settings) -> Result<BackupFacts> {
     let database = checked.join(DATABASE);
     let (store, looks) = copy_in(source, checked)?;
     // Reading everything a start needs shows that the app can live with it.
-    let unusable = |error| {
+    let unusable = |error: mm_store::Error| {
+        if error.is_of_drive() {
+            return Error::from(error);
+        }
         tracing::warn!(%error, "a backup cannot be read");
         Error::UnusableBackup
     };
@@ -194,12 +210,14 @@ fn read(source: &Path, checked: &Path, now: &Settings) -> Result<BackupFacts> {
 }
 
 /// A backup from somebody else must not start programs here, nor lead the app to send its servers a key or the paths of
-/// this computer, nor choose a folder that is written to. Its commands are not allowed anyway: see `consent`.
+/// this computer, nor choose a folder that is written to, nor allow the app to change audio files. Its commands are not
+/// allowed anyway: see `consent`.
 fn distrust(settings: &mut Settings, now: &Settings) {
     settings.scan.ffprobe_path.clone_from(&now.scan.ffprobe_path);
     settings.trailers.ytdlp_path.clone_from(&now.trailers.ytdlp_path);
     settings.servers.clone_from(&now.servers);
     settings.offline.clone_from(&now.offline);
+    settings.write_mp3_tags = now.write_mp3_tags;
 }
 
 fn remove(folder: &Path) {

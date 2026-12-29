@@ -3,13 +3,18 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, AppContext as _, Task};
-use mm_app::{Error, Files, Result, Saved};
-use mm_domain::ids::{ItemRef, MovieId, MovieSetId};
+use mm_app::{Duplicates, Error, Files, FolderSpace, Result, Saved, StoredFiles};
+use mm_domain::files::FileProblem;
+use mm_domain::ids::{AlbumId, ArtistId, ItemRef, MediaFileId, MovieId, MovieSetId};
 use mm_domain::jobs::ItemError;
+use mm_domain::library::LibraryRoot;
 use mm_domain::movies::{ListedMovie, Movie, MovieSet};
+use mm_domain::music::{Album, Artist, Track};
 
 use super::Backend;
 use crate::app::demo;
+
+type AlbumTracks = (Album, Vec<Track>);
 
 /// `None` when it was removed.
 pub fn movie(id: MovieId, cx: &App) -> Task<Result<Option<Movie>>> {
@@ -19,11 +24,52 @@ pub fn movie(id: MovieId, cx: &App) -> Task<Result<Option<Movie>>> {
     }
 }
 
-/// Movies of all libraries that are there more than once, with their copies.
-pub fn duplicates(cx: &App) -> Task<Result<Vec<Vec<Movie>>>> {
+/// The videos of a movie, or of the show that a show, season or episode belongs to, that may be damaged.
+pub fn video_problems(item: ItemRef, cx: &App) -> Task<HashMap<MediaFileId, FileProblem>> {
+    let Some(app) = Backend::app(cx) else { return Task::ready(demo::video_problems(item, cx)) };
+    cx.background_spawn(async move {
+        let problems = app.video_problems(item).await;
+        problems.inspect_err(|error| tracing::warn!(%error, "problems not loaded")).unwrap_or_default()
+    })
+}
+
+/// `None` when it was removed. With its tracks by disc and number.
+pub fn album(id: AlbumId, cx: &App) -> Task<Result<Option<AlbumTracks>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.album(id).await }),
+        None => Task::ready(Ok(demo::music::album(id, cx))),
+    }
+}
+
+/// `None` when it was removed.
+pub fn artist(id: ArtistId, cx: &App) -> Task<Result<Option<Artist>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.artist(id).await }),
+        None => Task::ready(Ok(demo::music::artist(id, cx))),
+    }
+}
+
+/// What is there more than once in all libraries.
+pub fn duplicates(cx: &App) -> Task<Result<Duplicates>> {
     match Backend::app(cx) {
         Some(app) => cx.background_spawn(async move { app.duplicates().await }),
         None => Task::ready(Ok(demo::movie::duplicates(cx))),
+    }
+}
+
+/// What the videos and tracks of each library take.
+pub fn stored_files(cx: &App) -> Task<Result<Vec<StoredFiles>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.stored_files().await }),
+        None => Task::ready(demo::storage::stored_files(cx)),
+    }
+}
+
+/// How full the drive of a library folder is. A drive that hangs answers late or never.
+pub fn folder_space(root: LibraryRoot, cx: &App) -> Task<FolderSpace> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.folder_space(root).await }),
+        None => demo::storage::folder_space(&root, cx),
     }
 }
 
@@ -56,6 +102,20 @@ pub fn set_lists(cx: &App) -> Task<Result<HashMap<MovieSetId, Vec<ListedMovie>>>
 pub fn save_movie(before: Movie, after: Movie, files: Files, cx: &App) -> Task<Result<Saved<Movie>>> {
     match Backend::app(cx) {
         Some(app) => cx.background_spawn(async move { app.save_movie(before, after, files).await }),
+        None => Task::ready(Err(Error::Internal)),
+    }
+}
+
+pub fn save_album(before: Album, after: Album, files: Files, cx: &App) -> Task<Result<Saved<Album>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.save_album(before, after, files).await }),
+        None => Task::ready(Err(Error::Internal)),
+    }
+}
+
+pub fn save_artist(before: Artist, after: Artist, files: Files, cx: &App) -> Task<Result<Saved<Artist>>> {
+    match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.save_artist(before, after, files).await }),
         None => Task::ready(Err(Error::Internal)),
     }
 }

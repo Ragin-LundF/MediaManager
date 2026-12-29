@@ -3,15 +3,19 @@
 //! - Watched wins: what one side has watched becomes watched on the other, never the other way round.
 //! - The newer rating wins. When nobody knows which one that is, both sides keep theirs. A rating that was taken away
 //!   here stays away here, and stays at Trakt.
+//! - A title with an id in common is still another one if a service has different ids for the two. Nothing is taken over
+//!   from it, and nothing goes there either: the other side could take it for the one it knows.
 //! - What has a video here is added to the collection. From Trakt, the collection says nothing: the app shows files.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mm_domain::ids::{ItemRef, LibraryId, Timestamp};
 use mm_domain::metadata::ExternalId;
 use mm_domain::rows::{RatingChange, UserData, UserDataChange};
 use mm_domain::servers::SyncDirection;
 use mm_providers::{Entry, EntryKind, Rated, Trakt, Watched};
+
+use super::plays::{NotFound, WhyNotFound, contradict};
 
 /// Everything the other side knows.
 #[derive(Default)]
@@ -31,6 +35,8 @@ pub struct SyncPlan {
     pub(super) owned: Vec<Entry<Timestamp>>,
     pub(super) replaced_there: usize,
     pub(super) differing: usize,
+    /// Known there, but not found in the library for certain.
+    pub(super) not_found: Vec<NotFound>,
     /// How many syncs there were before the comparison.
     pub(super) syncs: u64,
 }
@@ -66,6 +72,12 @@ impl SyncPlan {
         }
     }
 
+    /// What the other side knows and was not found here for certain. Of Kodi and Trakt only what is here with other ids.
+    #[must_use]
+    pub fn not_found(&self) -> &[NotFound] {
+        &self.not_found
+    }
+
     /// Whether nothing would change.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -75,17 +87,43 @@ impl SyncPlan {
 
 type Key<'a> = (EntryKind, &'a ExternalId);
 
-struct Index<'a, T>(HashMap<Key<'a>, &'a T>);
+struct Index<'a, T>(HashMap<Key<'a>, Vec<&'a Entry<T>>>);
 
 impl<'a, T> Index<'a, T> {
     fn new(entries: &'a [Entry<T>]) -> Self {
-        let keys = entries.iter().flat_map(|entry| entry.ids.iter().map(|id| ((entry.kind, id), &entry.value)));
-        Self(keys.collect())
+        let mut index: HashMap<_, Vec<_>> = HashMap::new();
+        for entry in entries {
+            entry.ids.iter().for_each(|id| index.entry((entry.kind, id)).or_default().push(entry));
+        }
+        Self(index)
     }
 
-    /// Any id both sides know will do.
     fn find(&self, data: &UserData, kind: EntryKind) -> Option<&'a T> {
-        data.ids.iter().find_map(|id| self.0.get(&(kind, id)).copied())
+        let mut candidates = data.ids.iter().filter_map(|id| self.0.get(&(kind, id))).flatten();
+        let same = candidates.find(|entry| !contradict(&data.ids.iter(), &entry.ids.iter()));
+        same.map(|entry| &entry.value)
+    }
+}
+
+/// The ids of all movies and shows there. An episode stands for its show, whatever its number.
+#[derive(Default)]
+struct Titles<'a>(HashMap<(bool, &'a ExternalId), HashSet<&'a [ExternalId]>>);
+
+impl<'a> Titles<'a> {
+    fn add<T>(&mut self, entries: &'a [Entry<T>]) {
+        for Entry { ids, kind, .. } in entries {
+            let is_movie = *kind == EntryKind::Movie;
+            for id in ids {
+                self.0.entry((is_movie, id)).or_default().insert(ids);
+            }
+        }
+    }
+
+    /// Whether there are only others that share an id with it.
+    fn has_only_others(&self, data: &UserData, kind: EntryKind) -> bool {
+        let is_movie = kind == EntryKind::Movie;
+        let mut candidates = data.ids.iter().filter_map(|id| self.0.get(&(is_movie, id))).flatten().peekable();
+        candidates.peek().is_some() && candidates.all(|ids| contradict(&data.ids.iter(), &ids.iter()))
     }
 }
 
@@ -115,10 +153,20 @@ impl<'a, T> Outgoing<'a, T> {
 pub fn compare(ours: &[UserData], theirs: &Theirs, direction: SyncDirection) -> SyncPlan {
     let (watched, ratings) = (Index::new(&theirs.watched), Index::new(&theirs.ratings));
     let collection = Index::new(&theirs.collection);
+    let mut titles = Titles::default();
+    titles.add(&theirs.watched);
+    titles.add(&theirs.ratings);
+    titles.add(&theirs.collection);
     let (mut plays, mut rated, mut owned) = (Outgoing::new(), Outgoing::new(), Outgoing::new());
     let mut plan = SyncPlan::default();
+    // Each show once, not all its episodes.
+    let mut others = BTreeSet::new();
     for data in ours {
         let Some(kind) = kind_of(data) else { continue };
+        if titles.has_only_others(data, kind) {
+            others.insert(&data.title);
+            continue;
+        }
         let mut change = UserDataChange { item: data.item, watched: None, rating: None };
         match watched.find(data, kind) {
             Some(seen) if !data.watched && direction.changes_app() => change.watched = Some((seen.plays, seen.last)),
@@ -149,6 +197,8 @@ pub fn compare(ours: &[UserData], theirs: &Theirs, direction: SyncDirection) -> 
             plan.here.push(change);
         }
     }
+    let other = |title: &String| NotFound { title: title.clone(), why: WhyNotFound::OtherIds };
+    plan.not_found = others.into_iter().map(other).collect();
     (plan.plays, plan.ratings, plan.owned) = (plays.entries, rated.entries, owned.entries);
     plan
 }
@@ -159,7 +209,7 @@ fn kind_of(data: &UserData) -> Option<EntryKind> {
         ItemRef::Movie(_) => Some(EntryKind::Movie),
         ItemRef::Show(_) => Some(EntryKind::Show),
         ItemRef::Episode(_) => data.number.map(EntryKind::Episode),
-        ItemRef::Season(_) | ItemRef::MovieSet(_) => None,
+        _ => None,
     }
 }
 

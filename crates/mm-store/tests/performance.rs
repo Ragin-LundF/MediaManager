@@ -83,6 +83,13 @@ fn five_thousand_movies() {
     let (rows, elapsed) = timed("list 5,000 movies", || store.movie_rows(Some(library.id)).unwrap());
     assert_eq!(rows.len(), 5000);
     assert!(elapsed < LIMIT, "{elapsed:?}");
+    let (suspects, elapsed) = timed("damaged movies", || store.suspicious_movies(None, None).unwrap());
+    assert!(suspects.is_empty() && elapsed < LIMIT, "{elapsed:?}");
+    let (stored, elapsed) = timed("sizes of a library", || store.stored_files().unwrap());
+    assert!(stored.iter().map(|stored| stored.files).sum::<usize>() == 5000 && elapsed < LIMIT, "{elapsed:?}");
+    let (missing, elapsed) = timed("missing languages", || store.movies_without_languages(Some(library.id)).unwrap());
+    assert!(missing.values().all(|missing| missing.audio.len() == 23 && missing.subtitles.len() == 26));
+    assert!(missing.len() == 5000 && elapsed < LIMIT, "{elapsed:?}");
     timed("search texts", || store.movie_search_texts().unwrap());
     timed("known files (25,000)", || store.known_files(library.id).unwrap());
     let listed: Vec<SetMovie> = (0..10)
@@ -100,6 +107,15 @@ fn five_thousand_movies() {
     assert!(lists.len() == 500 && elapsed < LIMIT, "{elapsed:?}");
     let (duplicates, elapsed) = timed("duplicates", || store.duplicate_movies().unwrap());
     assert!(duplicates.is_empty() && elapsed < LIMIT, "{elapsed:?}");
+    let mut twice = movies;
+    for (number, (movie, id)) in twice.iter_mut().zip(&ids).enumerate() {
+        movie.id = *id;
+        movie.files.extend(files(&library, &format!("Movie {number}/720p")).into_iter().take(1));
+    }
+    store.save_movies(&twice).unwrap();
+    let store = reopened(&fixture);
+    let (copies, elapsed) = timed("5,000 movies with versions", || store.movies_with_videos().unwrap());
+    assert!(copies.len() == 5000 && elapsed < LIMIT, "{elapsed:?}");
     timed("one movie", || store.movie(ids[2500]).unwrap());
 }
 
@@ -135,6 +151,22 @@ fn four_hundred_shows_with_twenty_thousand_episodes() {
     let (rows, elapsed) = timed("list 400 shows", || store.show_rows(Some(library.id)).unwrap());
     assert!(rows.len() == 400 && rows.iter().all(|row| row.episode_count == 50 && row.season_count == 4));
     assert!(elapsed < LIMIT, "{elapsed:?}");
+    let (suspects, elapsed) = timed("damaged episodes", || store.suspicious_episodes(None, None).unwrap());
+    assert!(suspects.is_empty() && elapsed < LIMIT, "{elapsed:?}");
+    let (copies, elapsed) = timed("episodes with versions, none", || store.episodes_with_videos().unwrap());
+    assert!(copies.is_empty() && elapsed < LIMIT, "{elapsed:?}");
     timed("list 50 episodes", || store.episode_rows(ids[200]).unwrap());
     timed("50 episodes with details", || store.episodes(ids[200]).unwrap());
+
+    // The most there can be: every episode is there twice.
+    for (index, show_id) in ids.iter().enumerate() {
+        let mut episodes = store.episodes(*show_id).unwrap();
+        for (number, episode) in episodes.iter_mut().enumerate() {
+            episode.files.extend(files(&library, &format!("Show {index}/{number} 720p")).into_iter().take(1));
+        }
+        store.save_episodes(&episodes).unwrap();
+    }
+    let store = reopened(&fixture);
+    let (copies, elapsed) = timed("20,000 episodes with versions", || store.episodes_with_videos().unwrap());
+    assert!(copies.len() == 20_000 && elapsed < Duration::from_secs(1), "{elapsed:?}");
 }

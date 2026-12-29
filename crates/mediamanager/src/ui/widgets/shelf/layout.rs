@@ -2,8 +2,40 @@
 
 use std::ops::Range;
 
+use gpui_kit::Window;
+
+use crate::app::listing::Listing;
+use crate::app::title::Title;
+
 /// Space between covers.
 const GAP: f32 = 20.;
+
+/// The covers of a wall and the room below each.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    /// Height of a cover for one point of width.
+    aspect: f32,
+    /// Board, caption and the space below.
+    below: f32,
+}
+
+impl Shape {
+    pub const POSTER: Self = Self { aspect: 1.5, below: 60. };
+
+    /// Square covers have a caption of up to three lines, which grows with the text.
+    pub fn of(listing: Listing, window: &Window) -> Self {
+        if listing.is_music() {
+            Self { aspect: 1., below: 28. + 52. * f32::from(window.rem_size()) / 16. }
+        } else {
+            Self::POSTER
+        }
+    }
+}
+
+/// Height of the front of a title for one point of width.
+pub fn aspect(title: &Title) -> f32 {
+    if title.is_music() { 1. } else { Shape::POSTER.aspect }
+}
 
 /// How a poster wall divides its width.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,8 +54,8 @@ impl Wall {
     }
 
     /// Cover, board, caption and the space below.
-    pub fn row_height(&self) -> f32 {
-        self.cover_width * 1.5 + 60.
+    pub fn row_height(&self, shape: Shape) -> f32 {
+        self.cover_width * shape.aspect + shape.below
     }
 
     pub fn rows(&self, count: usize) -> Vec<Range<usize>> {

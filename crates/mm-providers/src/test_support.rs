@@ -12,5 +12,5 @@ pub fn id(provider: Provider, value: &str) -> ExternalId {
 }
 
 pub fn query(title: &str, year: u16) -> SearchQuery {
-    SearchQuery { title: title.to_owned(), year: Some(year), runtime_minutes: None }
+    SearchQuery { title: title.to_owned(), year: Some(year), runtime_minutes: None, ..SearchQuery::default() }
 }

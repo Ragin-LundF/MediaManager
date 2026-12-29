@@ -1,7 +1,9 @@
 //! Slim rows for lists. Each list takes a fixed number of queries, however long it is.
 
 mod files;
+mod languages;
 mod movies;
+mod music;
 mod tv;
 
 use std::path::Path;

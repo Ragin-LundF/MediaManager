@@ -14,6 +14,7 @@ use mm_domain::jobs::ErrorCode;
 use mm_domain::library::LibraryKind;
 use mm_domain::movies::MovieLayout;
 use mm_domain::rename::{ConflictReason, RenameOperation, RenameRunState, missing_files};
+use mm_domain::tv::EpisodeNumber;
 
 fn scanned(kind: LibraryKind, files: &[(&str, &str)]) -> (Fixture, LibraryId) {
     let fixture = fixture();
@@ -508,4 +509,53 @@ fn a_folder_that_cannot_be_read_leaves_a_run_open() {
     assert!(kept.is_err() && !errors.is_empty(), "{kept:?} {errors:?}");
     assert_eq!(wait(fixture.app.rename_runs()).unwrap()[0].state, RenameRunState::Open);
     assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+}
+
+/// Two titles that take each other's names are one item of the journal.
+#[test]
+fn an_undo_of_swapped_names_keeps_new_subtitles_with_their_video() {
+    let nfo = |title, year| format!("<movie><title>{title}</title><year>{year}</year></movie>");
+    let (up, ran) = (nfo("Up", 2009), nfo("Ran", 1985));
+    let (first, second) = ("Ran (1985)/Ran (1985)", "Up (2009)/Up (2009)");
+    let paths = [first, second].map(|path| (format!("{path}.mkv"), format!("{path}.srt")));
+    let (movies, library) = scanned(
+        LibraryKind::Movies,
+        &[
+            ("Ran (1985)/movie.nfo", &up),
+            ("Up (2009)/movie.nfo", &ran),
+            (&paths[0].0, "a"),
+            (&paths[1].0, "bb"),
+            (&paths[0].1, "first"),
+            (&paths[1].1, "second"),
+        ],
+    );
+    assert_swap(&movies, library, all_movies(&movies, library), [first, second]);
+
+    let (first, second) = ("Show/Season 01/Show - S01E01", "Show/Season 01/Show - S01E02");
+    let paths = [first, second].map(|path| (format!("{path}.mkv"), format!("{path}.srt")));
+    let (series, library) = scanned(
+        LibraryKind::Tv,
+        &[(&paths[0].0, "a"), (&paths[1].0, "bb"), (&paths[0].1, "first"), (&paths[1].1, "second")],
+    );
+    let show = wait(series.app.shows(Some(library))).unwrap()[0].id;
+    let episodes: Vec<_> = wait(series.app.episodes(show)).unwrap().into_iter().map(|row| row.id).collect();
+    let to = |episode| vec![EpisodeNumber { season: 1, episode }];
+    wait(series.app.renumber_episodes(show, vec![(episodes[0], to(2)), (episodes[1], to(1))], Files::AppOnly)).unwrap();
+    assert_swap(&series, library, vec![ItemRef::Show(show)], [first, second]);
+}
+
+#[track_caller]
+fn assert_swap(fixture: &Fixture, library: LibraryId, items: Vec<ItemRef>, [first, second]: [&str; 2]) {
+    let before = fixture.files("Media");
+    let plan = wait(fixture.app.preview_rename(library, items)).unwrap();
+    assert!(plan.items.iter().any(|item| !item.also.is_empty()), "{plan:#?}");
+    assert_eq!(fixture.finish(fixture.app.start_rename(library, plan)), []);
+    let read = |path: &str| fixture.read(&format!("Media/{path}.srt"));
+    assert_eq!((read(first), read(second)), ("second".to_owned(), "first".to_owned()));
+    fixture.write(&format!("Media/{second}.srt"), "first, but better");
+    fixture.scan(library);
+    let run = wait(fixture.app.rename_runs()).unwrap()[0].id;
+    assert_eq!(fixture.finish(fixture.app.undo_rename(run)), []);
+    assert_eq!(fixture.files("Media"), before);
+    assert_eq!((read(first), read(second)), ("first, but better".to_owned(), "second".to_owned()));
 }

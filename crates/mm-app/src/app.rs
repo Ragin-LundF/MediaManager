@@ -30,7 +30,7 @@ use crate::scrape::{Matches, Suggestions};
 use crate::servers::ServerRefresh;
 use crate::services::{Online, Services};
 use crate::settings::{Keychain, SecretStore};
-use crate::{AppEvent, Error, Restored, Result, backup, lock};
+use crate::{AppEvent, Error, Restored, Result, backup, lock, tags};
 
 const THUMBNAIL_BYTES: u64 = 1024 * 1024 * 1024;
 /// How long closing the app waits for work that does not stop at once. Nothing gets lost after that: the database
@@ -79,6 +79,8 @@ pub(crate) struct Core {
     pub offline: Option<Arc<Offline>>,
     /// The offline library could not be brought up to date, and the user knows.
     pub offline_failed: Arc<AtomicBool>,
+    /// Somebody looks for the drive of a song whose tags were being written.
+    pub waits_for_songs: Arc<AtomicBool>,
     item_changes: Arc<Mutex<()>>,
     /// Keeps other processes away until the last job has ended.
     _lock: Arc<File>,
@@ -210,12 +212,17 @@ impl App {
             syncs: Arc::default(),
             offline: offline.map(Arc::new),
             offline_failed: Arc::default(),
+            waits_for_songs: Arc::default(),
             item_changes: Arc::default(),
             _lock: Arc::new(lock),
             calls: Arc::default(),
         };
+        let core = Arc::new(core);
+        if core.offline.is_none() {
+            tags::start_at_open(&core);
+        }
         let temporary = Mutex::default();
-        Ok((Self { core: Arc::new(core), restored: None, temporary, runtime: Some(runtime) }, receiver))
+        Ok((Self { core, restored: None, temporary, runtime: Some(runtime) }, receiver))
     }
 
     /// Runs blocking work on a thread of the app.

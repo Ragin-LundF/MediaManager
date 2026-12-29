@@ -4,16 +4,17 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{App, AppContext as _, Task};
 use mm_app::Result;
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, RenameRunId, ShowId};
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, RenameRunId};
 use mm_domain::rename::{JournaledOperation, RenamePlan, RenameRun};
 
 use super::Backend;
 use crate::app::demo;
 
-/// A plan, and the show of every episode in it.
+/// A plan, and what each item in it counts on: the show of an episode, and the artist of an album when their folder
+/// gets another name.
 pub struct Planned {
     pub plan: RenamePlan,
-    pub shows: HashMap<EpisodeId, ShowId>,
+    pub owners: HashMap<ItemRef, ItemRef>,
 }
 
 pub fn preview(library: LibraryId, items: Vec<ItemRef>, cx: &App) -> Task<Result<Planned>> {
@@ -27,12 +28,12 @@ pub fn preview(library: LibraryId, items: Vec<ItemRef>, cx: &App) -> Task<Result
                 _ => None,
             })
             .collect();
-        let mut shows = HashMap::new();
+        let mut found = HashMap::new();
         if !wanted.is_empty() {
             for show in app.shows(Some(library)).await? {
                 for episode in app.episodes(show.id).await? {
                     if wanted.remove(&episode.id) {
-                        shows.insert(episode.id, show.id);
+                        found.insert(ItemRef::Episode(episode.id), ItemRef::Show(show.id));
                     }
                 }
                 if wanted.is_empty() {
@@ -40,7 +41,17 @@ pub fn preview(library: LibraryId, items: Vec<ItemRef>, cx: &App) -> Task<Result
                 }
             }
         }
-        Ok(Planned { plan, shows })
+        // Albums do not count on a folder that keeps its name.
+        let is_there = |item| plan.items.iter().any(|known| known.item == item && known.conflicts.is_empty());
+        if plan.items.iter().any(|item| matches!(item.item, ItemRef::Artist(_))) {
+            for album in app.albums(Some(library)).await? {
+                let artist = ItemRef::Artist(album.artist_id);
+                if is_there(artist) {
+                    found.insert(ItemRef::Album(album.id), artist);
+                }
+            }
+        }
+        Ok(Planned { plan, owners: found })
     })
 }
 

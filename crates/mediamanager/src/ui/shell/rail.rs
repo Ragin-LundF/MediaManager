@@ -9,7 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px, rems,
 };
 use mm_domain::ids::LibraryId;
-use mm_domain::library::Library;
+use mm_domain::library::{Library, LibraryKind};
 
 use crate::app::actions::{AddLibrary, Go, library_shortcut};
 use crate::app::commands;
@@ -113,7 +113,9 @@ fn library_spine(
         length: height - px(9. + 16. + 6. + below),
     };
     let is_offline = matches!(LibraryData::global(cx).trouble(library.id), Some(Trouble::DriveMissing { .. }));
-    let label = tr("shell.library_label", &[("name", &library.name), ("n", &number(count.unwrap_or_default()))]);
+    let is_music = library.kind == LibraryKind::Music;
+    let label = if is_music { "music.library_label" } else { "shell.library_label" };
+    let label = tr(label, &[("name", &library.name), ("n", &number(count.unwrap_or_default()))]);
     let label = if is_offline { format!("{label}, {}", t("shell.offline")) } else { label };
     let tip = match library_shortcut(place) {
         Some(_) => format!("{label}  ⌘{}", place + 1),

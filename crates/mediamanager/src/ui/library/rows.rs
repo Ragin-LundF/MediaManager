@@ -9,7 +9,7 @@ use crate::app::folders::Level;
 use crate::app::library_look::Layout;
 use crate::app::title::Title;
 use crate::ui::widgets::ROW_HEIGHT;
-use crate::ui::widgets::shelf::{Wall, shelf_rows, spine_width};
+use crate::ui::widgets::shelf::{Shape, Wall, shelf_rows, spine_width};
 
 /// Spines, board and the space to the next row.
 const SHELF_ROW: f32 = 234.;
@@ -28,6 +28,7 @@ pub struct Rows {
     pub layout: Layout,
     width: f32,
     wanted_cover: f32,
+    shape: Shape,
     /// Only for the posters.
     pub cover_width: f32,
     pub folder_width: f32,
@@ -43,10 +44,11 @@ impl Rows {
         layout: Layout,
         width: f32,
         wanted_cover: f32,
+        shape: Shape,
     ) -> Self {
         let wall = Wall::new(width, wanted_cover);
         let (mut ranges, height, first): (Vec<_>, _, _) = match layout {
-            Layout::Posters | Layout::Folders => (wall.rows(titles.len()), wall.row_height(), WALL_TOP),
+            Layout::Posters | Layout::Folders => (wall.rows(titles.len()), wall.row_height(shape), WALL_TOP),
             Layout::Shelf => (shelf_rows(titles.map(spine_width), width), SHELF_ROW, SHELF_TOP),
             Layout::Table => ((0..titles.len()).map(|index| index..index + 1).collect(), ROW_HEIGHT, 0.),
         };
@@ -76,6 +78,7 @@ impl Rows {
             layout,
             width,
             wanted_cover,
+            shape,
             cover_width: wall.cover_width,
             folder_width: folder_wall.cover_width,
             ranges,
@@ -85,8 +88,8 @@ impl Rows {
 
     /// Whether they are still right for this look.
     #[expect(clippy::float_cmp, reason = "any change counts")]
-    pub fn fit(&self, layout: Layout, width: f32, wanted_cover: f32) -> bool {
-        self.layout == layout && self.width == width && self.wanted_cover == wanted_cover
+    pub fn fit(&self, layout: Layout, width: f32, wanted_cover: f32, shape: Shape) -> bool {
+        self.layout == layout && self.width == width && self.wanted_cover == wanted_cover && self.shape == shape
     }
 
     pub fn row_of(&self, position: usize) -> usize {
@@ -120,7 +123,7 @@ mod tests {
     #[test]
     fn the_arrow_keys_stay_in_their_column() {
         let titles = demo::movies();
-        let rows = Rows::new(titles[..20].iter(), None, Layout::Posters, 1310., 148.);
+        let rows = Rows::new(titles[..20].iter(), None, Layout::Posters, 1310., 148., Shape::POSTER);
         assert_eq!(rows.ranges, [0..8, 8..16, 16..20]);
         assert_eq!(rows.step(3, 1), 11);
         assert_eq!(rows.step(15, 1), 19, "the last row is shorter");
@@ -134,11 +137,11 @@ mod tests {
         let titles = demo::movies();
         let folder = |_| Folder { name: String::new(), place: Place::default(), titles: Vec::new() };
         let mut level = Level { folders: (0..7).map(folder).collect(), ..Level::default() };
-        let rows = Rows::new(titles[..10].iter(), Some(&level), Layout::Folders, 1310., 148.);
+        let rows = Rows::new(titles[..10].iter(), Some(&level), Layout::Folders, 1310., 148., Shape::POSTER);
         assert_eq!(rows.ranges, [0..5, 5..7, 7..15, 15..17]);
         assert_eq!((rows.step(1, 1), rows.step(6, 1), rows.step(9, -1)), (6, 8, 6));
         level.homes = vec![String::new(); 10];
-        let search = Rows::new(titles[..10].iter(), Some(&level), Layout::Folders, 1310., 148.);
+        let search = Rows::new(titles[..10].iter(), Some(&level), Layout::Folders, 1310., 148., Shape::POSTER);
         assert_eq!(search.sizes[0], rows.sizes[0]);
         assert!(search.sizes[3].height > rows.sizes[3].height, "room for the folder of a hit");
     }
@@ -147,7 +150,7 @@ mod tests {
     fn five_thousand_spines_are_placed_fast() {
         let titles = demo::movies();
         let start = std::time::Instant::now();
-        let rows = Rows::new(titles.iter(), None, Layout::Shelf, 1310., 148.);
+        let rows = Rows::new(titles.iter(), None, Layout::Shelf, 1310., 148., Shape::POSTER);
         assert_eq!(rows.ranges.last().unwrap().end, titles.len());
         assert!(start.elapsed().as_millis() < 50);
     }

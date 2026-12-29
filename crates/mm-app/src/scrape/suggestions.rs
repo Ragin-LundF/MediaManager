@@ -7,8 +7,8 @@ use mm_domain::scraped::SearchResult;
 use mm_nfo::NfoError;
 use mm_providers::{ProviderError, ScrapeLocale, SearchQuery};
 
-use super::best;
 use super::identify::{self, Source};
+use super::{best, music};
 use crate::app::Core;
 use crate::items::Scope;
 use crate::{App, Error, Reply, Result};
@@ -34,32 +34,47 @@ impl Suggestions {
 }
 
 impl App {
-    /// The likeliest titles for a movie or show, best first.
+    /// The likeliest titles for a movie, show, album or artist, best first.
     pub fn suggestions(&self, item: ItemRef) -> Reply<Vec<SearchResult>> {
         self.run(move |core| {
             let query = match item {
+                ItemRef::Album(_) | ItemRef::Artist(_) => music::query_of(core, item)?,
                 ItemRef::Movie(id) => core.store.movie(id)?.map(|movie| identify::movie_query(&movie)),
                 ItemRef::Show(id) => core.store.show(id)?.map(|show| identify::show_query(&show)),
                 _ => None,
             };
             let query = query.ok_or(Error::NotFound)?;
-            if let Some(known) = core.suggestions.of(item, &query) {
-                return Ok(known);
+            let known = core.suggestions.of(item, &query);
+            let mut results = match known {
+                Some(results) => results,
+                None if music::is_music(&[item]) => music::suggest(core, item)?,
+                None => search(core, item, &query)?,
+            };
+            if let ItemRef::Artist(artist) = item {
+                music::add_pictures(core, artist, &mut results)?;
             }
-            let results = search(core, item, &query)?;
             core.suggestions.keep(item, query, results.clone());
             Ok(results)
         })
     }
 
     /// Searches the provider for an item. The title can also be a link or an id: `tt0113277`, `tmdb-949`, or a link to
-    /// IMDb, TMDB, TVDB or `TVmaze`.
+    /// IMDb, TMDB, TVDB or `TVmaze`; for music one to `MusicBrainz`, `TheAudioDB` or Discogs.
     pub fn search(&self, item: ItemRef, query: SearchQuery) -> Reply<Vec<SearchResult>> {
-        self.run(move |core| search(core, item, &query))
+        self.run(move |core| {
+            let mut results = search(core, item, &query)?;
+            if let ItemRef::Artist(artist) = item {
+                music::add_pictures(core, artist, &mut results)?;
+            }
+            Ok(results)
+        })
     }
 }
 
 fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<SearchResult>> {
+    if music::is_music(&[item]) {
+        return music::search(core, item, query);
+    }
     let (library, _) = identify::place(core, item)?;
     let scope = Scope::load(&core.store, library)?;
     let locale = ScrapeLocale::new(&scope.library.metadata_language, &scope.settings.scrape);

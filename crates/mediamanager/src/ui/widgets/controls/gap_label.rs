@@ -1,8 +1,9 @@
 use gpui_kit::base::Button;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Styled, div, px,
-    transparent_black,
+    App, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled, div, px, transparent_black,
 };
 
 use super::{icon, shape_background};
@@ -10,11 +11,12 @@ use crate::app::i18n::number;
 use crate::ui::theme::{Theme, theme};
 
 /// A label on the edge of the shelf: how many titles lack something. Nothing left shows a check mark.
-/// `compact` is for narrow windows. Add `on_click`.
+/// `compact` is for narrow windows. An `image` stands for the text where even that is too long. Add `on_click`.
 pub fn gap_label(
     id: impl Into<ElementId>,
     count: usize,
     text: &'static str,
+    image: Option<&'static str>,
     active: bool,
     compact: bool,
     cx: &App,
@@ -55,5 +57,10 @@ pub fn gap_label(
                 button.child(div().text_size(size).font_weight(FontWeight::BOLD).child(number(count)))
             }
         })
-        .child(text)
+        .map(|button| match image {
+            Some(image) => {
+                button.tooltip(move |window, cx| Tooltip::new(text).build(window, cx)).child(icon(image, px(16.)))
+            }
+            None => button.child(text),
+        })
 }

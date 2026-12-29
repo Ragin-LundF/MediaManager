@@ -1,4 +1,4 @@
-//! Walks library roots, groups files into movies and shows, detects changes. Read-only.
+//! Walks library roots, groups files into movies, shows and albums, detects changes. Read-only.
 //!
 //! [`scan_root`] compares one root folder with what the library remembers of it. Only names, sizes and time stamps are
 //! read, never the content of a file.
@@ -7,6 +7,7 @@ mod bases;
 mod folders;
 mod mixed;
 mod movies;
+pub mod music;
 mod names;
 mod part;
 mod result;
@@ -26,12 +27,18 @@ use mm_domain::library::{LibraryKind, LibraryRoot};
 
 pub use bases::Bases;
 pub use mixed::show_folder_of;
-pub use names::{before_marker, is_ignore_marker, is_ignored, is_ignored_folder, is_useful, stem};
+pub use names::{
+    Marker, before_marker, is_grouping_folder, is_ignore_marker, is_ignored, is_ignored_folder, is_useful, marker_kind,
+    part_word, stem,
+};
 pub use part::Only;
-pub use result::{EpisodeGroup, FileChange, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup, all_files};
+pub use result::{
+    AlbumGroup, EpisodeGroup, FileChange, FolderGroup, MovieGroup, RootScan, ScannedFile, SeasonGroup, ShowGroup,
+    TrackGroup, all_files,
+};
 pub use touched::{has_changes, is_noise};
 pub use videos::version_label;
-pub use walk::{is_disc_folder, modified_of};
+pub use walk::{is_disc_folder, modified_of, timestamp_of};
 
 use crate::part::Part;
 use crate::snapshot::Snapshot;
@@ -45,7 +52,7 @@ pub struct ScanRequest<'a> {
     pub root: &'a LibraryRoot,
     /// What the library remembers; files of other roots are ignored.
     pub known: &'a [KnownFile],
-    /// Of all roots of the library. Only a mixed one asks for them, and a scan of some folders.
+    /// Of all roots of the library. Only a mixed one and one for music ask for them, and a scan of some folders.
     pub folders: &'a [KnownFolder],
     /// Words of the settings that are never part of a title.
     pub bad_words: &'a [String],
@@ -84,7 +91,7 @@ pub fn scan_root(
 ) -> Result<RootScan, ScanError> {
     let root = &request.root.path;
     let snapshot = Snapshot::new(request.root, request.known);
-    check_online(root, &snapshot)?;
+    check_online(request, &snapshot)?;
 
     let Some(only) = request.only else {
         return scan_part(request, None, &snapshot, cancel, on_progress);
@@ -121,7 +128,7 @@ fn scan_part(
         return Err(ScanError::Cancelled);
     }
     // The share may have gone away meanwhile.
-    check_online(&request.root.path, snapshot)?;
+    check_online(request, snapshot)?;
 
     if let Some(part) = part {
         part.fill(&mut tree, snapshot);
@@ -131,6 +138,7 @@ fn scan_part(
         LibraryKind::Movies => movies::group(&tree, &vanished, request.bad_words),
         LibraryKind::Tv => shows::group(&tree, &vanished, request.bad_words),
         LibraryKind::Mixed => mixed::group(tree, &vanished, request),
+        LibraryKind::Music => music::group(&tree, &vanished, request),
     };
     scan.missing = vanished.ids;
     scan.errors = problems
@@ -145,13 +153,15 @@ fn scan_part(
 ///
 /// # Errors
 /// The folder cannot be read.
-pub fn looks_empty(root: &Path) -> io::Result<bool> {
+pub fn looks_empty(root: &Path, library: LibraryKind) -> io::Result<bool> {
+    let is_ignored = |name: &str| names::is_ignored_in(name, library);
     fs::read_dir(root)?
-        .try_fold(true, |is_empty, entry| Ok(is_empty && entry?.file_name().to_str().is_some_and(names::is_ignored)))
+        .try_fold(true, |is_empty, entry| Ok(is_empty && entry?.file_name().to_str().is_some_and(is_ignored)))
 }
 
-fn check_online(root: &Path, snapshot: &Snapshot<'_>) -> Result<(), ScanError> {
-    let is_empty = looks_empty(root).map_err(|error| ScanError::Offline(error_code(&error)))?;
+fn check_online(request: &ScanRequest<'_>, snapshot: &Snapshot<'_>) -> Result<(), ScanError> {
+    let is_empty =
+        looks_empty(&request.root.path, request.kind).map_err(|error| ScanError::Offline(error_code(&error)))?;
     if is_empty && snapshot.has_files() { Err(ScanError::Offline(ErrorCode::NotFound)) } else { Ok(()) }
 }
 

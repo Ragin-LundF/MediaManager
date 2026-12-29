@@ -4,8 +4,8 @@ use gpui_kit::{App, Context, IntoElement};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::rows::ImageRef;
 
-use super::offered_as;
 use super::page::ArtworkPage;
+use super::{is_music, offered_as};
 use crate::app::backend::online::{self, Source};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::images;
@@ -27,7 +27,7 @@ impl ArtworkPage {
         let text = if count > 0 { tr("artwork.count", &[("n", &number(count))]) } else { String::new() };
         let keeps_current = self.keeps_current(cx);
         let (is_current, use_it) = match self.kind {
-            ArtworkKind::Poster => ("artwork.is_poster", "artwork.use_poster"),
+            ArtworkKind::Poster if !is_music(self.item) => ("artwork.is_poster", "artwork.use_poster"),
             ArtworkKind::Extrafanart => ("artwork.is_there", "artwork.add"),
             _ => ("artwork.is_image", "artwork.use"),
         };

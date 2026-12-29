@@ -1,6 +1,6 @@
 //! Writes files in one step: a reader sees the old content or the new one, never a part.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -10,6 +10,11 @@ use crate::error::FileError;
 use crate::os;
 use crate::root::{LibraryRoot, parent};
 use crate::trash;
+
+/// Around six random letters. In a music library such a file can be the only copy of a song: never delete it there, see
+/// [`LibraryRoot::recover_tags`].
+pub(crate) const TEMP_PREFIX: &str = ".mm-write-";
+pub(crate) const TEMP_SUFFIX: &str = ".tmp";
 
 /// What happens to a file that is already there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +61,7 @@ impl LibraryRoot {
         if old.as_ref().is_some_and(|old| old.is_dir() || existing == Existing::Keep) {
             return Err(FileError::TargetExists);
         }
-        let temp = write_temp(parent(&target), content, old.filter(fs::Metadata::is_file).as_ref())?;
+        let temp = write_temp(parent(&target), content, old.filter(fs::Metadata::is_file).as_ref(), os::sync)?;
         if target.symlink_metadata().is_ok() {
             match existing {
                 Existing::Keep => return Err(FileError::TargetExists),
@@ -75,9 +80,14 @@ impl LibraryRoot {
 }
 
 /// The file is removed again when the result is dropped.
-fn write_temp(folder: &Path, content: &mut dyn Read, old: Option<&fs::Metadata>) -> io::Result<TempPath> {
+pub(crate) fn write_temp(
+    folder: &Path,
+    content: &mut dyn Read,
+    old: Option<&fs::Metadata>,
+    sync: fn(&File) -> io::Result<()>,
+) -> io::Result<TempPath> {
     let mut builder = Builder::new();
-    builder.prefix(".mm-write-").suffix(".tmp");
+    builder.prefix(TEMP_PREFIX).suffix(TEMP_SUFFIX);
     // Media servers often run as another user: as readable as any new file, not private as temporary files are.
     #[cfg(unix)]
     let permissions = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o666);
@@ -90,7 +100,7 @@ fn write_temp(folder: &Path, content: &mut dyn Read, old: Option<&fs::Metadata>)
     {
         tracing::debug!(%error, "the volume does not keep permissions");
     }
-    os::sync(file.as_file())?;
+    sync(file.as_file())?;
     Ok(file.into_temp_path())
 }
 

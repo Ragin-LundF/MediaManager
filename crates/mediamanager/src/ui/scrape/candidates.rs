@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
-use mm_domain::scraped::{MatchReason, SearchResult};
+use mm_domain::scraped::{AlbumKind, MatchReason, SearchResult};
 
 use super::answers::Answer;
 use super::file::{NARROW, WIDE};
@@ -19,8 +19,8 @@ use crate::app::i18n::{t, tr};
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::{Theme, theme};
 use crate::ui::widgets::controls::{KeyHint, PushButton, icon, input, ring};
-use crate::ui::widgets::counter_text;
 use crate::ui::widgets::shelf::poster_or_name;
+use crate::ui::widgets::{counter_text, leader};
 
 /// One for each key.
 pub(super) const MOST: usize = 5;
@@ -34,8 +34,9 @@ const WIDEST: f32 = 260.;
 /// With no more titles than this, a wide window has room for the plot beside them.
 const BESIDE: usize = 3;
 
-/// The likeliest title is bigger than the others. `height` is that of the window.
-fn widths(count: usize, room: f32, height: f32, is_narrow: bool, is_short: bool) -> (f32, f32) {
+/// The likeliest title is bigger than the others. `height` is that of the window, `aspect` how much taller than wide
+/// the covers are.
+fn widths(count: usize, room: f32, height: f32, aspect: f32, is_narrow: bool, is_short: bool) -> (f32, f32) {
     let (best, other) = match (is_short, is_narrow) {
         (true, _) => (128., 118.),
         (_, true) => (172., 128.),
@@ -48,7 +49,7 @@ fn widths(count: usize, room: f32, height: f32, is_narrow: bool, is_short: bool)
     }
     // Above and below the covers: the bars, the texts, the shelf, and the plot unless it stands beside them.
     let texts = if count <= BESIDE { 530. } else { 610. };
-    let tallest = ((height - texts) / 1.5).clamp(best, WIDEST);
+    let tallest = ((height - texts) / aspect).clamp(best, WIDEST);
     let scale = scale.min(tallest / best);
     (best * scale, other * scale)
 }
@@ -61,21 +62,28 @@ impl MatchPage {
         let (is_narrow, is_short) = (view.width < px(1180.), view.height <= px(800.));
         let left = if is_narrow { NARROW } else { WIDE };
         let room = f32::from(view.width) - RAIL_WIDTH - left - 2. * PADDING;
-        let widths = |count| widths(count, room, f32::from(view.height), is_narrow, is_short);
+        let is_music = self.is_music(cx);
+        let aspect = if is_music { 1. } else { 1.5 };
+        let widths = |count| widths(count, room, f32::from(view.height), aspect, is_narrow, is_short);
         let answer = match self.answer() {
             Some(Answer::Ready(results)) if results.is_empty() => {
-                message(t("match.nothing_found"), t("match.nothing_found_text").into(), None, cx)
+                let text = self.text_of(["match.no_album_text", "match.no_artist_text", "match.nothing_found_text"]);
+                let title = self.text_of(["match.no_album", "match.no_artist", "match.nothing_found"]);
+                message(t(title), t(text).into(), None, cx)
             }
             Some(Answer::Ready(_)) => self.cards(widths(self.results().len()), window, cx),
             Some(Answer::Failed(trouble)) => {
-                let (title, text) = trouble.texts();
+                let (title, text) = trouble.texts_for(is_music);
                 let page = cx.weak_entity();
                 let way_out = trouble.way_out(move |_, cx| {
                     let _ = page.update(cx, MatchPage::ask_again);
                 });
                 message(title, text, Some(way_out), cx)
             }
-            Some(Answer::Waiting) | None => waiting(widths(3), cx),
+            Some(Answer::Waiting) | None => {
+                let text = self.text_of(["match.waiting_album", "match.waiting_artist", "match.waiting"]);
+                waiting(widths(3), aspect, t(text), cx)
+            }
         };
         let shown = self.hovered.unwrap_or(self.chosen);
         let plot = self.results().get(shown).filter(|_| !is_short).and_then(|result| result.overview.clone());
@@ -113,7 +121,11 @@ impl MatchPage {
                         .font_weight(theme.title_weight)
                         .text_size(theme.text.h2 * theme.title_scale)
                         .line_height(relative(1.15))
-                        .child(theme.title_case(t("match.title"))),
+                        .child(theme.title_case(t(self.text_of([
+                            "match.title_album",
+                            "match.title_artist",
+                            "match.title",
+                        ])))),
                 )
                 .map(|column| match plot {
                     Some(plot) if is_beside => {
@@ -187,7 +199,10 @@ impl MatchPage {
         let lift = if is_up { px(LIFT) } else { px(0.) };
         let lift = transition(ElementId::from((id.clone(), "lift")), lift, Theme::pull(), window, cx);
         let poster = result.poster_url.as_ref().map(|url| online::picture(Source::Url(url.clone())));
-        let front = poster_or_name(poster, &result.title, result.year, px(width), window, cx);
+        let front = {
+            let artist = result.music.as_ref().map(|music| music.artist.as_deref().unwrap_or_default());
+            poster_or_name(poster, &result.title, result.year, artist, px(width), window, cx)
+        };
         let shadow = match (is_chosen, is_up) {
             (true, _) => vec![ring(theme.colors.accent, 4.)],
             (_, true) => theme.shadow_pull.clone(),
@@ -233,13 +248,9 @@ impl MatchPage {
             .on_click(cx.listener(move |page, _, window, cx| page.take(place, window, cx)))
             .child(div().relative().top(-lift).rounded(theme.radius_case).shadow(shadow).child(front).child(note(spot)))
             .child(heading)
-            .children(original.map(|original| {
-                div()
-                    .w_full()
-                    .mt(px(3.))
-                    .text_size(theme.text.small)
-                    .text_color(theme.colors.text_muted)
-                    .child(original)
+            .children(original.into_iter().chain(music_lines(result)).map(|line| {
+                let line = div().w_full().mt(px(3.)).line_height(relative(1.35)).child(line);
+                line.text_size(theme.text.small).text_color(theme.colors.text_muted)
             }))
             .children(reasons(result, year).into_iter().map(|(fits, text)| {
                 let color = if fits { theme.colors.ok } else { theme.colors.text_muted };
@@ -258,6 +269,30 @@ impl MatchPage {
     }
 }
 
+/// What tells an album or artist from others of its name.
+fn music_lines(result: &SearchResult) -> Vec<String> {
+    let Some(music) = &result.music else { return Vec::new() };
+    let kinds = music.kinds.iter().map(|kind| {
+        t(match kind {
+            AlbumKind::Album => "match.kind_album",
+            AlbumKind::Single => "match.kind_single",
+            AlbumKind::Ep => "match.kind_ep",
+            AlbumKind::Live => "match.kind_live",
+            AlbumKind::Compilation => "match.kind_compilation",
+            AlbumKind::Soundtrack => "match.kind_soundtrack",
+            AlbumKind::Remix => "match.kind_remix",
+            AlbumKind::Other => "match.kind_other",
+        })
+    });
+    let tracks = music.tracks.map(|tracks| match music.discs {
+        Some(discs) if discs > 1 => tr("match.tracks_on_discs", &[("n", &tracks), ("discs", &discs)]),
+        _ => tr(if tracks == 1 { "music.one_track" } else { "music.count_tracks" }, &[("n", &tracks)]),
+    });
+    let facts: Vec<String> = kinds.map(str::to_owned).chain(tracks).chain(music.country.clone()).collect();
+    let lines = [music.artist.clone(), Some(facts.join(", ")), music.note.clone()];
+    lines.into_iter().flatten().filter(|line| !line.is_empty()).collect()
+}
+
 /// Whether it speaks for the title, and what it is.
 fn reasons(result: &SearchResult, year: Option<u16>) -> Vec<(bool, SharedString)> {
     if result.reasons.is_empty() {
@@ -273,7 +308,12 @@ fn reasons(result: &SearchResult, year: Option<u16>) -> Vec<(bool, SharedString)
         };
         Some(tr(key, &[("n", &years.abs())]).into())
     };
+    let is_artist = result.id.provider.is_artist();
     let of = |reason: &MatchReason| match reason {
+        MatchReason::SameTitle if is_artist => (true, t("match.name_fits").into()),
+        MatchReason::SameAlternativeTitle if is_artist => (true, t("match.other_name_fits").into()),
+        MatchReason::SimilarTitle if is_artist => (false, t("match.name_similar").into()),
+        MatchReason::TitleDiffers if is_artist => (false, t("match.name_differs").into()),
         MatchReason::SameTitle => (true, t("match.title_fits").into()),
         MatchReason::SameAlternativeTitle => (true, t("match.other_title_fits").into()),
         MatchReason::SimilarTitle => (false, t("match.title_similar").into()),
@@ -284,6 +324,14 @@ fn reasons(result: &SearchResult, year: Option<u16>) -> Vec<(bool, SharedString)
         }
         MatchReason::RuntimeFits => (true, t("match.runtime_fits").into()),
         MatchReason::RuntimeDiffers => (false, t("match.runtime_differs").into()),
+        MatchReason::SameArtist => (true, t("match.artist_fits").into()),
+        MatchReason::ArtistDiffers => (false, t("match.artist_differs").into()),
+        MatchReason::TracksFit => (true, t("match.tracks_fit").into()),
+        MatchReason::TracksDiffer => (false, t("match.tracks_differ").into()),
+        MatchReason::LengthsFit => (true, t("match.lengths_fit").into()),
+        MatchReason::LengthsDiffer => (false, t("match.lengths_differ").into()),
+        MatchReason::TrackTitlesDiffer => (false, t("match.track_titles_differ").into()),
+        MatchReason::TrackTitlesFit => (true, t("match.track_titles_fit").into()),
     };
     result.reasons.iter().map(of).collect()
 }
@@ -306,11 +354,11 @@ fn message(title: &str, text: SharedString, button: Option<AnyElement>, cx: &mut
 }
 
 /// Room for the titles that are being looked for.
-fn waiting((best, other): (f32, f32), cx: &mut Context<MatchPage>) -> AnyElement {
+fn waiting((best, other): (f32, f32), aspect: f32, text: &'static str, cx: &mut Context<MatchPage>) -> AnyElement {
     let theme = theme(cx);
     let case = |width: f32| {
         let color = theme.colors.surface_raised;
-        div().flex_none().w(px(width)).h(px(width * 1.5)).rounded(theme.radius_case).bg(color)
+        div().flex_none().w(px(width)).h(px(width * aspect)).rounded(theme.radius_case).bg(color)
     };
     div()
         .debug_selector(|| "match-waiting".into())
@@ -320,7 +368,15 @@ fn waiting((best, other): (f32, f32), cx: &mut Context<MatchPage>) -> AnyElement
         .gap(px(12.))
         .mt(px(18.))
         .child(div().flex().items_start().gap(px(GAP)).child(case(best)).child(case(other)).child(case(other)))
-        .child(div().text_color(theme.colors.text_muted).child(t("match.waiting")))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_color(theme.colors.text_muted)
+                .child(text)
+                .child(div().debug_selector(|| "match-ring".into()).child(leader(None, cx))),
+        )
         .into_any_element()
 }
 
@@ -335,18 +391,18 @@ mod tests {
         for (room, height, is_narrow, is_short) in
             [(1024., 1200., false, false), (634., 700., true, true), (634., 920., true, false)]
         {
-            let (best, other) = widths(5, room, height, is_narrow, is_short);
+            let (best, other) = widths(5, room, height, 1.5, is_narrow, is_short);
             assert!(best + 4. * (other + GAP) <= room + 0.01, "{best} {other}");
             assert!(other >= 100., "still a poster: {other}");
         }
-        assert_eq!(widths(1, 634., 700., true, false), (172., 128.));
+        assert_eq!(widths(1, 634., 700., 1.5, true, false), (172., 128.));
     }
 
     #[test]
     fn a_few_cards_grow_in_a_wide_window() {
-        let (best, other) = widths(2, 1024., 920., false, false);
+        let (best, other) = widths(2, 1024., 920., 1.5, false, false);
         assert!(best > 250. && best <= WIDEST && other > 195., "{best} {other}");
-        assert!(widths(4, 1024., 820., false, false).0 <= 200., "a low window has no room for them");
+        assert!(widths(4, 1024., 820., 1.5, false, false).0 <= 200., "a low window has no room for them");
     }
 
     #[test]
@@ -360,6 +416,7 @@ mod tests {
             poster_url: None,
             score: 1.,
             reasons,
+            music: None,
         };
         let differs = vec![MatchReason::YearDiffers];
         let of = |year, own, reasons| reasons_text(&result(year, reasons), own);

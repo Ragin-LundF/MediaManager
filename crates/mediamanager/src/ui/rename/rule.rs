@@ -74,6 +74,11 @@ impl RenamePage {
             rules.push(("rename.rule_season", &templates.season_folder));
             rules.push(("rename.rule_episode", &templates.episode_file));
         }
+        if kind == LibraryKind::Music {
+            rules.push(("settings.artist_folder", &templates.artist_folder));
+            rules.push(("settings.album_folder", &templates.album_folder));
+            rules.push(("settings.track_file", &templates.track_file));
+        }
         rules.into_iter().map(|(label, rule)| format!("{}: {rule}", t(label))).collect::<Vec<_>>().join("\n")
     }
 }

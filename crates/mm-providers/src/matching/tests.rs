@@ -13,6 +13,7 @@ fn candidate(title: &str, year: Option<u16>) -> Candidate {
             poster_url: None,
             score: 0.0,
             reasons: Vec::new(),
+            music: None,
         },
         alternative_titles: Vec::new(),
         runtime_minutes: None,
@@ -20,7 +21,7 @@ fn candidate(title: &str, year: Option<u16>) -> Candidate {
 }
 
 fn query(title: &str, year: Option<u16>) -> SearchQuery {
-    SearchQuery { title: title.to_owned(), year, runtime_minutes: None }
+    SearchQuery { title: title.to_owned(), year, runtime_minutes: None, ..SearchQuery::default() }
 }
 
 fn rated(mut candidates: Vec<Candidate>, query: &SearchQuery) -> Vec<SearchResult> {

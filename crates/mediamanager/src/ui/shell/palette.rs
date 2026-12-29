@@ -7,14 +7,15 @@ use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandSt
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::{
     Action, App, AppContext as _, Entity, FontWeight, Hsla, ParentElement as _, Pixels, SharedString, Styled as _,
-    Window, div, px,
+    Window, div, px, relative,
 };
 use mm_domain::ids::ItemRef;
+use mm_domain::library::LibraryKind;
 
 use super::Workspace;
 use crate::app::actions::{
-    AddLibrary, ExportList, Go, OpenSettings, SaveView, ScanLibrary, SetTheme, ShowDuplicates, ShowLog, ShowMatch,
-    ShowRename, SwitchMode, UpdateRatings, theme_name,
+    AddLibrary, CheckVideos, ExportList, Go, OpenSettings, SaveView, ScanLibrary, SetTheme, ShowDuplicates, ShowLog,
+    ShowMatch, ShowRename, ShowStorage, SwitchMode, UpdateRatings, theme_name,
 };
 use crate::app::arrange;
 use crate::app::commands::read_only;
@@ -96,7 +97,10 @@ fn palette(state: &Entity<CommandState>, workspace: &Entity<Workspace>, cx: &App
         groups.push((label, offers.collect()));
     }
     groups.push((t("palette.views").to_owned(), library.map_or_default(|library| views(library, cx))));
-    groups.push((t("palette.actions").to_owned(), commands(library, page.is_some(), read_only(cx).is_some())));
+    let kind = library.and_then(|library| LibraryData::global(cx).library(library)).map(|library| library.kind);
+    let is_music = kind == Some(LibraryKind::Music);
+    let offers = commands(library, is_music, page.is_some(), read_only(cx).is_some());
+    groups.push((t("palette.actions").to_owned(), offers));
     for (label, offers) in groups {
         let (items, targets): (Vec<_>, Vec<_>) = offers
             .into_iter()
@@ -131,7 +135,9 @@ fn title_items(
     // The current library first.
     let mut libraries: Vec<_> = data.libraries().iter().collect();
     libraries.sort_by_key(|other| other.id != library);
-    let titles = libraries.iter().filter_map(|library| data.shelf(library.id)).flat_map(|shelf| shelf.titles.iter());
+    let shelves =
+        libraries.iter().flat_map(|library| data.artists(library.id).into_iter().chain(data.shelf(library.id)));
+    let titles = shelves.flat_map(|shelf| shelf.titles.iter());
     let (found, count) = arrange::search(titles, query, TITLES);
 
     let mut items = Vec::new();
@@ -157,6 +163,8 @@ fn route_of(title: &Title) -> Option<Route> {
     match title.item() {
         ItemRef::Movie(id) => Some(Route::Movie(id)),
         ItemRef::Show(id) => Some(Route::Show(id)),
+        ItemRef::Album(id) => Some(Route::Album(id)),
+        ItemRef::Artist(id) => Some(Route::Artist(id)),
         _ => None,
     }
 }
@@ -168,6 +176,11 @@ fn title_item(title: Title, library: SharedString, color: Hsla) -> CommandItem {
         row()
             .child(poster_or_sleeve(&title, color, px(22.), window, cx))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title.name().to_owned()))
+            .children(
+                title
+                    .artist()
+                    .map(|(_, name)| div().max_w(relative(0.35)).truncate().text_color(muted).child(name.to_owned())),
+            )
             .children(title.year().map(|year| div().text_color(muted).child(year.to_string())))
             .child(div().text_color(muted).child(library.clone()))
     })
@@ -190,14 +203,26 @@ fn views(library: mm_domain::ids::LibraryId, cx: &App) -> Vec<Offer> {
     views.map(|view| -> Offer { ("bookmark", view.name.clone(), Box::new(Go(view.route(library)))) }).collect()
 }
 
-/// `on_page`: the library is on screen. `is_read_only`: nothing that changes something is offered.
-fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool, is_read_only: bool) -> Vec<Offer> {
+/// Music gets nothing that is for movies and series. `on_page`: the library is on screen. `is_read_only`: nothing that
+/// changes something is offered.
+fn commands(
+    library: Option<mm_domain::ids::LibraryId>,
+    is_music: bool,
+    on_page: bool,
+    is_read_only: bool,
+) -> Vec<Offer> {
     let mut commands: Vec<Offer> = Vec::new();
-    if let Some(id) = library.filter(|_| !is_read_only) {
+    if is_music && !is_read_only {
+        commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
+        commands.push(("refresh-cw", t("palette.scan").to_owned(), Box::new(ScanLibrary)));
+        commands.push(("text-cursor-input", t("palette.rename").to_owned(), Box::new(ShowRename)));
+    }
+    if let Some(id) = library.filter(|_| !is_read_only && !is_music) {
         let show = Show { gap: Some(Gap::Poster), ..Show::default() };
         commands.push(("list-checks", t("palette.review").to_owned(), Box::new(ShowMatch)));
         commands.push(("refresh-cw", t("palette.scan").to_owned(), Box::new(ScanLibrary)));
         commands.push(("star", t("palette.ratings").to_owned(), Box::new(UpdateRatings)));
+        commands.push(("scan-search", t("palette.check").to_owned(), Box::new(CheckVideos)));
         commands.push(("text-cursor-input", t("palette.rename").to_owned(), Box::new(ShowRename)));
         commands.push((
             "image",
@@ -206,12 +231,14 @@ fn commands(library: Option<mm_domain::ids::LibraryId>, on_page: bool, is_read_o
         ));
     }
     commands.push(("clapperboard", t("palette.duplicates").to_owned(), Box::new(ShowDuplicates)));
+    commands.push(("hard-drive", t("palette.storage").to_owned(), Box::new(ShowStorage)));
     commands.push(("scroll-text", t("palette.log").to_owned(), Box::new(ShowLog)));
-    if on_page {
+    if on_page && !is_music {
         commands.push(("bookmark-plus", t("views.save").to_owned(), Box::new(SaveView)));
         commands.push(("file-output", t("menu.export").to_owned(), Box::new(ExportList)));
     }
     if !is_read_only {
+        commands.push(("trash", t("palette.cleanup").to_owned(), Box::new(Go(Route::CleanUp))));
         commands.push(("plus", t("shell.add_library").to_owned(), Box::new(AddLibrary)));
     }
     commands.push(("settings", t("shell.settings").to_owned(), Box::new(OpenSettings)));

@@ -1,8 +1,9 @@
 //! Rename plans: every file operation a rename will do, in order, with its conflicts.
 //!
-//! Each item becomes a unit of moves ([`movies`], [`shows`]); [`resolve`] puts the units into an order in which no move
-//! hits an existing file, and reports the ones for which there is none.
+//! Each item becomes a unit of moves ([`movies`], [`shows`], [`albums`]); [`resolve`] puts the units into an order in
+//! which no move hits an existing file, and reports the ones for which there is none.
 
+mod albums;
 mod movies;
 mod resolve;
 mod shows;
@@ -10,14 +11,17 @@ mod sidecars;
 mod tree;
 mod unit;
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use mm_domain::ids::RootId;
+use mm_domain::ids::{AlbumId, ItemRef, RootId};
 use mm_domain::movies::Movie;
+use mm_domain::music::{Album, Artist, Track};
 use mm_domain::profile::RenameTemplates;
-use mm_domain::rename::RenamePlan;
+use mm_domain::rename::{ItemRename, RenameOperation, RenamePlan};
 use mm_domain::tv::{Episode, Season, Show};
 
+use crate::paths::path_key;
 use crate::template::{TemplateError, Templates};
 use tree::Tree;
 
@@ -47,6 +51,31 @@ pub struct ShowToRename<'a> {
     pub seasons: &'a [Season],
     /// The episodes to rename.
     pub episodes: &'a [Episode],
+}
+
+/// How an album lies to the folder of its artist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtistPlace {
+    /// In a folder with the name of the artist. `is_whole`: every album in it is to be renamed, so it can be too.
+    Own { folder: PathBuf, is_whole: bool },
+    /// Among albums of others, with the folder of its artist next to it.
+    Beside(PathBuf),
+    /// Among albums of others, and the artist has no folder there.
+    Missing,
+    /// The folder around it stays, because it is not clear whose it is.
+    Unclear,
+    /// Its folder has other albums or their tracks in it.
+    NotOneAlbum,
+}
+
+#[derive(Debug, Clone)]
+pub struct AlbumToRename<'a> {
+    pub album: &'a Album,
+    pub artist: &'a Artist,
+    pub tracks: &'a [Track],
+    pub place: ArtistPlace,
+    /// It has a file with the names of its tracks in it, so they stay.
+    pub has_list: bool,
 }
 
 /// Plans the renames of movies. The files of the movies need not be in `existing`.
@@ -90,4 +119,48 @@ pub fn plan_shows(
         shows::add_units(show, &templates, &tree, &mut units);
     }
     Ok(resolve::resolve(units, tree))
+}
+
+/// Plans the renames of albums with their tracks, and of the folders of their artists. Their files need not be in
+/// `existing`.
+///
+/// `folders`: those of all albums, so that none gets into another one. `is_clear`: whether a scan knows a folder with
+/// this name as an album or artist. `is_listed`: whether a playlist outside a folder points into it, so that it stays.
+///
+/// # Errors
+/// A template of the profile is invalid.
+pub fn plan_albums(
+    albums: &[AlbumToRename],
+    templates: &RenameTemplates,
+    existing: ExistingFiles,
+    folders: &[(AlbumId, RootId, &Path)],
+    is_clear: &dyn Fn(&str) -> bool,
+    is_listed: &dyn Fn(RootId, &Path) -> bool,
+) -> Result<RenamePlan, TemplateError> {
+    let templates = Templates::parse(templates)?;
+    let mut tree = existing.0;
+    for AlbumToRename { album, tracks, .. } in albums {
+        tree.insert_files(&album.files);
+        tracks.iter().for_each(|track| tree.insert_files(&track.files));
+    }
+    let folders = folders.iter().map(|(id, root, folder)| ((*root, path_key(folder)), *id)).collect();
+    let mut names = albums::Names { folders, is_clear, is_listed, staying: HashSet::new() };
+    let mut stuck = Vec::new();
+    // The albums of an artist whose folder cannot be renamed get their names where they are.
+    loop {
+        let mut units = Vec::new();
+        albums::add_units(albums, &templates, &names, &mut units);
+        let mut plan = resolve::resolve(units, tree.clone());
+        let is_stuck = |item: &&ItemRename| matches!(item.item, ItemRef::Artist(_)) && !item.conflicts.is_empty();
+        let new: Vec<_> = plan.items.iter().filter(is_stuck).cloned().collect();
+        if new.is_empty() {
+            plan.items.splice(..0, stuck);
+            return Ok(plan);
+        }
+        names.staying.extend(new.iter().filter_map(|item| match item.operations.first() {
+            Some(RenameOperation::Move { from, .. }) => Some((item.root_id, from.clone())),
+            _ => None,
+        }));
+        stuck.extend(new);
+    }
 }

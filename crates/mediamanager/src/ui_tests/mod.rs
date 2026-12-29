@@ -3,8 +3,10 @@
 mod artwork;
 mod backend;
 mod backup;
+mod cleanup;
 mod confirm;
 mod connections;
+mod damage;
 mod extras;
 mod failure;
 mod firstrun;
@@ -15,6 +17,7 @@ mod library;
 mod lists;
 mod log;
 mod movie;
+mod music;
 mod offline;
 #[cfg(target_os = "macos")]
 mod pictures;
@@ -28,6 +31,8 @@ mod settings;
 #[cfg(target_os = "macos")]
 mod settings_pictures;
 mod shell;
+mod storage;
+mod tags;
 #[path = "../../../mm-providers/src/test_server.rs"]
 mod test_server;
 mod tv;

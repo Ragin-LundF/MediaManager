@@ -39,6 +39,8 @@ pub(crate) fn libraries_of(core: &Core, items: &[ItemRef]) -> mm_store::Result<V
         let library = match target {
             Target::Movie(id) => core.store.movie(id)?.map(|movie| movie.library_id),
             Target::Show(id, _) => core.store.show(id)?.map(|show| show.library_id),
+            Target::Album(id) => core.store.album(id)?.map(|album| album.library_id),
+            Target::Artist(id) => core.store.artist(id)?.map(|artist| artist.library_id),
             Target::Set(_) => None,
         };
         libraries.extend(library.filter(|library| !libraries.contains(library)));

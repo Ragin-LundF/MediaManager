@@ -162,5 +162,6 @@ fn search_result(item: Item) -> SearchResult {
         poster_url: item.poster_path.as_deref().map(images::poster_preview),
         score: 0.0,
         reasons: Vec::new(),
+        music: None,
     }
 }

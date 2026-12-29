@@ -47,6 +47,8 @@ pub(crate) fn trasher(core: &Core, library: LibraryId) -> Result<impl Fn(&Core, 
         let doomed = match target {
             Target::Movie(id) => movie(core, *id)?,
             Target::Show(id, picked) => show(core, *id, picked)?,
+            // Nothing deletes music.
+            Target::Album(_) | Target::Artist(_) => None,
             Target::Set(_) => return Ok(Some((library, Vec::new()))),
         };
         let Some((_, doomed)) = doomed.filter(|(owner, _)| *owner == library) else { return Ok(None) };

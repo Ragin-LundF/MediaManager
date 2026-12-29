@@ -5,7 +5,9 @@ use mm_naming::template::{Template, TemplateError, TemplateKind, example, tokens
 
 #[test]
 fn examples_for_the_settings_page() {
-    use TemplateKind::{EpisodeFile, MovieFile, MovieFolder, SeasonFolder, ShowFolder};
+    use TemplateKind::{
+        AlbumFolder, ArtistFolder, EpisodeFile, MovieFile, MovieFolder, SeasonFolder, ShowFolder, TrackFile,
+    };
     let templates = RenameTemplates::default();
     let cases = [
         (MovieFolder, templates.movie_folder.as_str(), "Drama/The Harbour - Low Tide - Director's Cut (2019)"),
@@ -26,6 +28,10 @@ fn examples_for_the_settings_page() {
         (MovieFile, "${mediaSource} ${filesize} ${aspectRatio}", "BluRay 8.4 GB 2.40"),
         (EpisodeFile, "${seasonNr}x${episodeNr2} ${absoluteNr} ${airedDate}", "1x04 4 2021-11-05"),
         (EpisodeFile, "${seasonName} ${showStatus} ${showTvdb} ${mediaSource}", "First Winter Ended 67890 WEB-DL"),
+        (ArtistFolder, &templates.artist_folder, "Rock/The Paper Foxes"),
+        (AlbumFolder, &templates.album_folder, "Low Tide (2019)"),
+        (TrackFile, &templates.track_file, "2-04 - Snowed In"),
+        (AlbumFolder, "[${year}] ${album}", "[2019] Low Tide"),
         (MovieFile, "", ""),
     ];
     for (kind, template, expected) in cases {
@@ -55,13 +61,16 @@ fn mistakes_are_named() {
         assert_eq!(Template::parse(TemplateKind::MovieFile, template), Err(expected), "{template}");
     }
     assert!(Template::parse(TemplateKind::MovieFolder, "${title}/${year}").is_ok());
+    assert_eq!(Template::parse(TemplateKind::AlbumFolder, "${year}/${album}"), Err(E::FolderInFileName));
 }
 
 /// Every token the settings page offers must be usable.
 #[test]
 fn every_offered_token_is_valid() {
-    use TemplateKind::{EpisodeFile, MovieFile, MovieFolder, SeasonFolder, ShowFolder};
-    for kind in [MovieFolder, MovieFile, ShowFolder, SeasonFolder, EpisodeFile] {
+    use TemplateKind::{
+        AlbumFolder, ArtistFolder, EpisodeFile, MovieFile, MovieFolder, SeasonFolder, ShowFolder, TrackFile,
+    };
+    for kind in [MovieFolder, MovieFile, ShowFolder, SeasonFolder, EpisodeFile, ArtistFolder, AlbumFolder, TrackFile] {
         for token in tokens(kind) {
             let text = example(kind, &format!("${{{token}}}")).expect(token);
             assert!(!text.is_empty() || token == "3Dformat", "{token} has no value in {kind:?}");

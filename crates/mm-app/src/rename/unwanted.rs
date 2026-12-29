@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, KnownFile, MediaFile};
 use mm_domain::ids::{ItemRef, RootId, Timestamp};
+use mm_domain::library::LibraryKind;
 use mm_domain::movies::MovieLayout;
 use mm_domain::rename::{ItemRename, JournaledOperation, RenameOperation, RenamePlan};
 use mm_files::{FileError, LibraryRoot};
@@ -82,8 +83,7 @@ impl Found {
 /// Adds the unwanted files of the picked titles to a plan. Titles with a conflict keep theirs, and so do those that
 /// share their folder with others.
 pub fn add(store: &Store, scope: &Scope, targets: &[Target], plan: &mut RenamePlan) -> mm_store::Result<()> {
-    let patterns: Vec<String> = scope.library.rename_templates(&scope.settings).unwanted_files.clone();
-    let patterns: Vec<String> = patterns.iter().map(|pattern| path_key(Path::new(pattern.trim()))).collect();
+    let patterns = patterns_of(scope);
     if patterns.iter().all(String::is_empty) {
         return Ok(());
     }
@@ -99,31 +99,60 @@ pub fn add(store: &Store, scope: &Scope, targets: &[Target], plan: &mut RenamePl
         let Some(title) = load(store, target)? else { continue };
         let Some(root) = roots.get(&title.root_id) else { continue };
         let own = index.of(&title);
-        let start = format!("{}/", path_key(&title.folder));
-        let mut in_folder = owners
-            .range((title.root_id, start.clone())..)
-            .take_while(|((root, path), _)| *root == title.root_id && path.starts_with(&start));
-        if title.folder.as_os_str().is_empty()
-            || has_link(root.path(), &title.folder)
-            || in_folder.any(|(_, file)| file.owners.iter().any(|owner| !title.items.contains(owner)))
-            || own.iter().any(|index| !plan.items[*index].conflicts.is_empty())
-        {
+        if own.iter().any(|index| !plan.items[*index].conflicts.is_empty()) {
             continue;
         }
-        let folder = TitleFolder {
-            root,
-            roles: title.files.iter().map(|file| (path_key(&file.path), &file.role)).collect(),
-            is_disc: matches!(target, Target::Movie(_))
-                && videos(&title.files).filter_map(|video| video.path.file_name()?.to_str()).any(is_disc_folder),
-            patterns: &patterns,
-            skipped: &scope.settings.scan.skipped_folders,
-            scope,
-        };
-        let mut found = Vec::new();
-        folder.read(&title.folder, 1, &mut found);
-        clean(&title, &own, found, &index, plan);
+        let start = format!("{}/", path_key(&title.folder));
+        let in_folder = owners
+            .range((title.root_id, start.clone())..)
+            .take_while(|((root, path), _)| *root == title.root_id && path.starts_with(&start));
+        if let Some(found) = read(scope, &patterns, root, &title, in_folder.map(|(_, file)| *file)) {
+            clean(&title, &own, found, &index, plan);
+        }
     }
     Ok(())
+}
+
+/// The unwanted files of one title as [`path_key`]s: those that a rename would move to the trash. `in_folder`: what the
+/// library has in its folder.
+pub fn files_of<'a>(
+    store: &Store,
+    scope: &Scope,
+    root: &LibraryRoot,
+    target: &Target,
+    in_folder: impl Iterator<Item = &'a KnownFile>,
+) -> mm_store::Result<HashSet<String>> {
+    let Some(title) = load(store, target)? else { return Ok(HashSet::new()) };
+    let found = read(scope, &patterns_of(scope), root, &title, in_folder).unwrap_or_default();
+    Ok(found.into_iter().filter(|found| matches!(found.kind, Kind::Unwanted { .. })).map(|found| found.key).collect())
+}
+
+/// What is in the folder of a title. `None` when the title has none of its own, or it is reached by a link.
+fn read<'a>(
+    scope: &Scope,
+    patterns: &[String],
+    root: &LibraryRoot,
+    title: &Title,
+    mut in_folder: impl Iterator<Item = &'a KnownFile>,
+) -> Option<Vec<Found>> {
+    if title.folder.as_os_str().is_empty()
+        || has_link(root.path(), &title.folder)
+        || in_folder.any(|file| file.owners.iter().any(|owner| !title.items.contains(owner)))
+    {
+        return None;
+    }
+    let folder = TitleFolder {
+        root,
+        roles: title.files.iter().map(|file| (path_key(&file.path), &file.role)).collect(),
+        is_disc: matches!(title.main, ItemRef::Movie(_))
+            && videos(&title.files).filter_map(|video| video.path.file_name()?.to_str()).any(is_disc_folder),
+        patterns,
+        skipped: &scope.settings.scan.skipped_folders,
+        scope,
+    };
+    let mut found = Vec::new();
+    folder.read(&title.folder, 1, &mut found);
+    Some(found)
 }
 
 fn load(store: &Store, target: &Target) -> mm_store::Result<Option<Title>> {
@@ -216,11 +245,8 @@ impl TitleFolder<'_> {
     fn is_closed(&self, folder: &Path, entries: &[DirEntry]) -> bool {
         entries.iter().any(|entry| {
             let Ok(name) = entry.file_name().into_string() else { return false };
-            let lower = name.to_ascii_lowercase();
-            let is_disc =
-                has_type(&name, &[&["bdmv"]]) || ["video_ts.", "vts_"].iter().any(|start| lower.starts_with(start));
-            let is_video =
-                classify(&name, self.scope.library.kind) == FileRole::Video || has_type(&name, &[MORE_VIDEOS]);
+            let is_disc = is_disc_file(&name);
+            let is_video = classify(&name, self.scope.library.kind) == FileRole::Video || is_more_video(&name);
             is_ignore_marker(&name)
                 || is_disc
                 || is_video && !name.starts_with('.') && !self.roles.contains_key(&path_key(&folder.join(&name)))
@@ -239,14 +265,36 @@ impl TitleFolder<'_> {
     /// Nothing that a media server could use, whatever the list says.
     fn is_unwanted(&self, path: &Path, name: &str) -> bool {
         let is_free = |role: &&FileRole| **role == FileRole::Other;
-        let folded = path_key(Path::new(name));
-        !name.starts_with('.')
-            && !is_useful(name)
-            && !has_type(name, &[MORE_VIDEOS, PROTECTED])
-            && classify(name, self.scope.library.kind) == FileRole::Other
-            && self.roles.get(&path_key(path)).is_none_or(is_free)
-            && self.patterns.iter().any(|pattern| matches(pattern, &folded))
+        self.roles.get(&path_key(path)).is_none_or(is_free)
+            && is_unwanted_name(name, self.scope.library.kind, self.patterns)
     }
+}
+
+/// The unwanted files of a library, to compare with [`is_unwanted_name`].
+pub fn patterns_of(scope: &Scope) -> Vec<String> {
+    let patterns = &scope.library.rename_templates(&scope.settings).unwanted_files;
+    patterns.iter().map(|pattern| path_key(Path::new(pattern.trim()))).collect()
+}
+
+/// Whether a file with this name is on the list and no media server could use it.
+pub fn is_unwanted_name(name: &str, kind: LibraryKind, patterns: &[String]) -> bool {
+    let folded = path_key(Path::new(name));
+    !name.starts_with('.')
+        && !is_useful(name, kind)
+        && !has_type(name, &[MORE_VIDEOS, PROTECTED])
+        && classify(name, kind) == FileRole::Other
+        && patterns.iter().any(|pattern| matches(pattern, &folded))
+}
+
+/// Whether the file is one of a disc without its folder.
+pub fn is_disc_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    has_type(name, &[&["bdmv"]]) || ["video_ts.", "vts_"].iter().any(|start| lower.starts_with(start))
+}
+
+/// Whether another player takes this for a video, although a scan does not.
+pub fn is_more_video(name: &str) -> bool {
+    has_type(name, &[MORE_VIDEOS])
 }
 
 fn has_type(name: &str, lists: &[&[&str]]) -> bool {
@@ -369,7 +417,7 @@ fn follow(found: &mut [Found], from: &Path, to: &Path) {
 }
 
 /// Whether a part of a path below the root is a link. What cannot be read counts as one.
-fn has_link(root: &Path, path: &Path) -> bool {
+pub fn has_link(root: &Path, path: &Path) -> bool {
     let parts = path.ancestors().filter(|part| !part.as_os_str().is_empty());
     parts.into_iter().any(|part| fs::symlink_metadata(root.join(part)).map_or(true, |found| found.is_symlink()))
 }

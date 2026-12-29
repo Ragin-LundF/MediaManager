@@ -18,6 +18,9 @@ pub enum ProbeError {
     Cancelled,
     #[error("ffprobe cannot read the file ({0})")]
     Failed(std::process::ExitStatus),
+    /// Only this one is about the file itself. A drive that went away ends in [`Self::Failed`].
+    #[error("ffprobe finds no video in the file")]
+    Damaged,
     #[error("the answer of ffprobe is too large")]
     TooLarge,
     #[error("the answer of ffprobe is not readable")]
@@ -35,7 +38,9 @@ impl ProbeError {
                 io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
                 _ => ErrorCode::InvalidData,
             },
-            Self::NoDiscTitle | Self::Failed(_) | Self::TooLarge | Self::InvalidOutput => ErrorCode::InvalidData,
+            Self::NoDiscTitle | Self::Failed(_) | Self::Damaged | Self::TooLarge | Self::InvalidOutput => {
+                ErrorCode::InvalidData
+            }
             Self::Timeout => ErrorCode::TimedOut,
             Self::Cancelled => ErrorCode::Internal,
         }

@@ -5,11 +5,12 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mm_domain::ids::Timestamp;
 use mm_domain::jobs::ErrorCode;
-use mm_files::{Existing, FileError, LibraryRoot};
+use mm_files::{Existing, FileError, LibraryRoot, TagPreview, TagWriteError};
 
 use crate::app::{Core, now};
 use crate::error::io_code;
@@ -167,6 +168,63 @@ impl Core {
         Ok(())
     }
 
+    /// Changes the tags of an MP3 file as the preview shows. The only way from the app to the writer, so the setting is
+    /// checked here too.
+    pub fn write_tags(
+        &self,
+        root: &LibraryRoot,
+        path: &Path,
+        preview: &TagPreview,
+        backup: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), TagWriteError> {
+        if !self.settings().is_ok_and(|settings| settings.write_mp3_tags) {
+            return Err(kept(path).into());
+        }
+        self.change_audio(root, path, || root.write_tags(path, preview, backup, cancel))
+    }
+
+    /// Puts the old tags back.
+    pub fn restore_tags(
+        &self,
+        root: &LibraryRoot,
+        path: &Path,
+        backup: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), TagWriteError> {
+        self.change_audio(root, path, || root.restore_tags(path, backup, cancel))
+    }
+
+    fn change_audio(
+        &self,
+        root: &LibraryRoot,
+        path: &Path,
+        change: impl FnOnce() -> Result<(), TagWriteError>,
+    ) -> Result<(), TagWriteError> {
+        if !matches!(self.disk, Disk::Write) {
+            return Err(kept(path).into());
+        }
+        change()?;
+        #[cfg(test)]
+        crate::tags::tests::cut(root.path(), path)?;
+        self.file_changed(root.path(), path);
+        self.note_file(root.path(), path, FileChangeKind::Tags);
+        Ok(())
+    }
+
+    /// Gives a song its name back after a write or restore that was cut off. `false` when a file is there.
+    pub fn recover_tags(&self, root: &LibraryRoot, path: &Path, backup: &Path) -> Result<bool, TagWriteError> {
+        if !matches!(self.disk, Disk::Write) {
+            return Err(kept(path).into());
+        }
+        let is_back = root.recover_tags(path, backup)?;
+        if is_back {
+            self.file_changed(root.path(), path);
+            self.note_file(root.path(), path, FileChangeKind::Tags);
+        }
+        Ok(is_back)
+    }
+
     pub fn create_folders(&self, root: &LibraryRoot, folder: &Path) -> Result<(), FileError> {
         match &self.disk {
             Disk::Write => root.create_folders(folder),
@@ -243,10 +301,20 @@ impl Core {
     }
 
     pub fn move_to_trash(&self, root: &LibraryRoot, path: &Path) -> Result<(), FileError> {
+        self.move_to_trash_or(root, path, || root.delete(path))
+    }
+
+    /// `delete` runs where there is no trash and the user agreed to lose files.
+    pub fn move_to_trash_or(
+        &self,
+        root: &LibraryRoot,
+        path: &Path,
+        delete: impl FnOnce() -> Result<(), FileError>,
+    ) -> Result<(), FileError> {
         match &self.disk {
             Disk::Write => {
                 let (result, kind) = match self.services.move_to_trash(root, path) {
-                    Err(FileError::NoTrash(_)) if self.may_delete() => (root.delete(path), FileChangeKind::Deleted),
+                    Err(FileError::NoTrash(_)) if self.may_delete() => (delete(), FileChangeKind::Deleted),
                     result => (result, FileChangeKind::Trashed),
                 };
                 if matches!(result, Ok(()) | Err(FileError::NotFound)) {

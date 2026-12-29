@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::movies::MovieMetadata;
+use mm_domain::music::{AlbumMetadata, ArtistMetadata};
 use mm_domain::tv::{EpisodeMetadata, SeasonMetadata, ShowMetadata};
 
 pub trait Fields: Sized + Default {
@@ -133,4 +134,28 @@ fields!(EpisodeMetadata {
     ids: ExternalIds,
     cast: Cast,
     crew: Crew,
+});
+
+fields!(AlbumMetadata {
+    title: Title,
+    sort_title: SortTitle,
+    year: ReleaseDate,
+    release_date: ReleaseDate,
+    genres: Genres,
+    styles: Tags,
+    labels: Studios,
+    review: Plot,
+    ratings: Ratings,
+    ids: ExternalIds,
+});
+
+fields!(ArtistMetadata {
+    name: Title,
+    sort_name: SortTitle,
+    biography: Plot,
+    formed: ReleaseDate,
+    disbanded: ReleaseDate,
+    genres: Genres,
+    styles: Tags,
+    ids: ExternalIds,
 });

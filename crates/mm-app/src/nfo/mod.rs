@@ -1,9 +1,11 @@
 //! Writes NFO files. What is in a file already and unknown to the app stays in it.
 
 mod movies;
+mod music;
 mod shows;
 
 pub(crate) use movies::{media_info, save as save_movie};
+pub(crate) use music::{save_music_album, save_music_artist};
 pub(crate) use shows::block_of;
 
 use std::path::Path;
@@ -83,6 +85,14 @@ pub(crate) fn nfo_writer(
                     series.clone().save(core, &scope, Some(&series), mode, &picked)?
                 }
                 _ => return Ok(None),
+            },
+            Target::Album(id) => match core.store.album(*id)?.filter(|album| album.library_id == library) {
+                Some(album) => save_music_album(core, &scope, album, core.store.tracks(*id)?, mode)?,
+                None => return Ok(None),
+            },
+            Target::Artist(id) => match core.store.artist(*id)?.filter(|artist| artist.library_id == library) {
+                Some(artist) => save_music_artist(core, &scope, artist, mode)?,
+                None => return Ok(None),
             },
         };
         Ok(Some((library, problems)))

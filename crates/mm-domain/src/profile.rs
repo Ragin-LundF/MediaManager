@@ -36,6 +36,10 @@ pub struct RenameTemplates {
     pub show_folder: String,
     pub season_folder: String,
     pub episode_file: String,
+    pub artist_folder: String,
+    /// One folder in that of the artist, or in the one the album lies in now.
+    pub album_folder: String,
+    pub track_file: String,
     /// Names of files that a rename moves to the Trash; `*` and `?` stand for any characters.
     pub unwanted_files: Vec<String>,
 }
@@ -49,6 +53,9 @@ impl Default for RenameTemplates {
             show_folder: "${parent}/${showTitle} (${showYear})".to_owned(),
             season_folder: "Season ${seasonNr2}".to_owned(),
             episode_file: "${showTitle} - S${seasonNr2}E${episodeNr2} - ${title}".to_owned(),
+            artist_folder: "${parent}/${albumArtist}".to_owned(),
+            album_folder: "${album} (${year})".to_owned(),
+            track_file: "${,discNr,-}${trackNr2} - ${title}".to_owned(),
             unwanted_files: Vec::new(),
         }
     }

@@ -43,7 +43,7 @@ Dependencies point downwards only. Pure crates do no I/O.
 | `mm-probe` | Technical data through `ffprobe`. |
 | `mm-store` | SQLite repositories and migrations. |
 | `mm-providers` | Metadata and artwork from the internet, Trakt, and media servers in the network. |
-| `mm-files` | Safe writes, rename with undo, OS trash, images. |
+| `mm-files` | Safe writes, tags of MP3 files, rename with undo, OS trash, images. |
 | `mm-app` | Use cases, job queue and events: the only entry point for the interface. |
 | `mediamanager` | The app: `app/` (no rendering), `ui/<feature>/`, `ui_tests/<feature>`. |
 
@@ -194,6 +194,29 @@ lists of `mm-parser` they would change what a scan takes for a video.
 
 The templates come from `Library::rename_templates`: the rename profile the library chose, or else the templates of its
 rules. Nothing else may read `Profile::templates` to name files.
+
+Music (`plan/albums.rs`, `mm-app/src/rename/music.rs`): only a folder with exactly one album gets another name, and the
+folder of an artist only as a whole, when all in it is theirs; `ArtistPlace` says how an album lies to it. The preview,
+which also runs right before the rename, looks on the disk for lists that name the files (`lists.rs`); "Name differs"
+does not. After a run `scan::place_again` gives the artists their folders as a scan would, so the next scan finds
+nothing new.
+`tests/rescan_music.rs` mixes changes, writes, renames and undo at random and compares with a first scan.
+
+## Tags of MP3 files
+
+`mm-files/src/mp3` changes single text frames and copies all other bytes; `lofty` would drop what it does not know, so it
+only reads: before, and as a second opinion on the result (`check.rs`). `patch.rs` makes the new file in memory. What is
+unclear about a file is a `Refusal`, never a guess. `replace.rs` saves the old tags, writes a copy beside the file, reads it
+back, compares the file with what was shown, and renames the copy over it. It stays the only way to write music files.
+
+On a network drive macOS makes that rename in two steps, so a `.mm-write-*.tmp` in a music library can be the only copy of
+a song. Never delete one there. So `mm-app/src/tags` notes each write in `tag-backups/<time>/run.json` before it starts, and calls
+`LibraryRoot::recover_tags` for those without an end: when the app starts, before each scan of a music library, and when a
+drive is back. An entry ends only when the song has its name again. The old tags lie beside `run.json` until the user removes
+them. `Disk::write_tags` refuses without the setting `write_mp3_tags`; restoring never does.
+
+After a write or restore `reread.rs` stores the new tags of the file itself and leaves the album alone. A scan would take
+over what the tags say wherever the library has its values from tags, and after a write that is everything.
 
 ## NFO files of single episodes
 

@@ -56,16 +56,21 @@ pub fn job_text(job: &Job, cx: &App) -> String {
     let key = match job.progress.kind {
         JobKind::Scan => "job.scan",
         JobKind::Probe => "job.probe",
-        JobKind::Scrape => "job.scrape",
+        JobKind::Scrape | JobKind::MatchMusic => "job.scrape",
         JobKind::Artwork => "job.artwork",
         JobKind::Trailers => "job.trailers",
         JobKind::Subtitles => "job.subtitles",
         JobKind::Ratings => "job.ratings",
+        JobKind::Check => "job.check",
         JobKind::Change => "job.change",
         JobKind::Nfo => "job.nfo",
+        // Leftovers of several libraries.
+        JobKind::Trash if job.library.is_none() => "job.cleanup",
         JobKind::Trash => "job.trash",
         JobKind::Rename => "job.rename",
         JobKind::UndoRename => "job.undo_rename",
+        JobKind::WriteTags => "job.write_tags",
+        JobKind::RestoreTags => "job.restore_tags",
         JobKind::Sync => "job.sync",
         JobKind::ServerRefresh => "job.server_refresh",
         JobKind::Offline => "job.offline",
@@ -78,6 +83,24 @@ pub fn job_text(job: &Job, cx: &App) -> String {
 pub fn percent(job: &Job) -> Option<u32> {
     let total = u64::from(job.progress.total?.max(1));
     Some(u32::try_from(u64::from(job.progress.done) * 100 / total).unwrap_or(100).min(100))
+}
+
+/// How long a job still takes, where it knows, or that it waits for a service.
+pub fn time_left(job: &Job) -> Option<String> {
+    if job.progress.is_paused {
+        return Some(t("job.paused").to_owned());
+    }
+    let seconds = job.progress.seconds_left.filter(|_| job.progress.state == JobState::Running)?;
+    Some(tr("job.time_left", &[("time", &time_text(seconds))]))
+}
+
+/// In whole minutes, at least one.
+pub fn time_text(seconds: u32) -> String {
+    let minutes = seconds.div_ceil(60).max(1);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => tr("job.minutes", &[("m", &minutes)]),
+        (hours, minutes) => tr("common.duration", &[("h", &hours), ("m", &minutes)]),
+    }
 }
 
 /// How far a job is, in words.

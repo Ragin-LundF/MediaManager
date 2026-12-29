@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 
 use mm_store::Store;
 use mm_store::backup::{FOLDER, keep_latest, settle};
-use time::OffsetDateTime;
-use time::macros::format_description;
 
-use super::{ACCEPTED, CHECKED, DATABASE, LOOKS_FILE, REFUSED, Restored, looks_of, remove};
+use super::{ACCEPTED, CHECKED, DATABASE, LOOKS_FILE, REFUSED, Restored, looks_of, name_with_time, remove};
+use crate::app::now;
 use crate::consent::Consents;
 use crate::offline::forget_id;
 use crate::{Error, Result};
@@ -111,8 +110,7 @@ fn put_back(moved: Vec<(PathBuf, PathBuf)>) {
 fn place_in_backups(data: &Path, kind: &str) -> Result<PathBuf> {
     let backups = data.join(FOLDER);
     fs::create_dir_all(&backups).map_err(Error::DataFolder)?;
-    let time = OffsetDateTime::now_utc().format(format_description!("[year][month][day]-[hour][minute][second]"));
-    Ok(backups.join(format!("{kind}{}.db", time.unwrap_or_default())))
+    Ok(backups.join(name_with_time(kind, now())))
 }
 
 #[cfg(test)]

@@ -34,6 +34,9 @@ pub struct Part {
     has_root_files: bool,
     /// All folders above the others: only their files are read, to know what lies around.
     above: HashSet<String>,
+    /// Whether the files in folders above belong to it as well. In a music library, what comes or goes below them decides
+    /// whether they are an album.
+    has_files_above: bool,
     /// `Heat` for `Heat CD1`, with the folder it lies in: the other parts are read as well.
     stacks: HashSet<(String, String)>,
 }
@@ -45,7 +48,8 @@ impl Part {
         let folders = folders.into_iter().filter(is_inside_root);
         let shows = request.folders.iter().filter(|show| show.is_show && show.root_id == request.root.id);
         let shows: HashMap<String, &Path> = shows.map(|show| (key(&show.folder), show.folder.as_path())).collect();
-        let mut part = Self::of(folders.map(|folder| whole_title(&folder, &shows, request.kind)).collect());
+        let mut part =
+            Self::of(folders.map(|folder| whole_title(&folder, &shows, request.kind)).collect(), request.kind);
 
         let movies = |owners: &[ItemRef]| -> Vec<ItemRef> {
             owners.iter().filter(|owner| matches!(owner, ItemRef::Movie(_))).copied().collect()
@@ -58,12 +62,12 @@ impl Part {
         let others: HashSet<PathBuf> = others.map(|file| folder_of(&file.path).to_owned()).collect();
         if !others.is_empty() {
             let folders = std::mem::take(&mut part.folders);
-            part = Self::of(folders.into_iter().chain(others).collect());
+            part = Self::of(folders.into_iter().chain(others).collect(), request.kind);
         }
         part
     }
 
-    fn of(folders: Vec<PathBuf>) -> Self {
+    fn of(folders: Vec<PathBuf>, kind: LibraryKind) -> Self {
         let has_root_files = folders.iter().any(|folder| folder.as_os_str().is_empty());
         let (mut keys, mut above, mut stacks) = (HashSet::new(), HashSet::from([String::new()]), HashSet::new());
         for folder in folders.iter().filter(|folder| !folder.as_os_str().is_empty()) {
@@ -71,13 +75,16 @@ impl Part {
             above.extend(folder.ancestors().skip(1).map(key));
             stacks.extend(folder.ancestors().filter_map(stack_of));
         }
-        Self { folders, keys, has_root_files, above, stacks }
+        Self { folders, keys, has_root_files, above, has_files_above: kind == LibraryKind::Music, stacks }
     }
 
     /// Whether the scan is about a file or folder. All others stay as they are.
     pub fn holds(&self, path: &Path) -> bool {
+        let folder = folder_of(path);
+        let is_in_root = folder.as_os_str().is_empty();
         path.ancestors().any(|folder| self.keys.contains(&key(folder)))
-            || self.has_root_files && folder_of(path).as_os_str().is_empty()
+            || is_in_root && self.has_root_files
+            || !is_in_root && self.has_files_above && self.is_above(folder)
     }
 
     pub fn is_above(&self, folder: &Path) -> bool {
@@ -136,6 +143,14 @@ impl Part {
         }
         let shows = scan.shows.iter().filter(|show| is_divided(&show.all_files().collect::<Vec<_>>()));
         folders.extend(shows.map(|show| show.folder.clone()));
+        // Also one that is another album now because of its neighbours. Loose tracks elsewhere are always given.
+        let is_other =
+            |files: &[&ScannedFile]| files.iter().all(|file| file.change != FileChange::New && !self.holds(&file.path));
+        let albums = scan.albums.iter().filter(|album| {
+            let files: Vec<_> = album.all_files().collect();
+            is_divided(&files) || !album.is_loose && is_other(&files)
+        });
+        folders.extend(albums.map(|album| album.folder.clone()));
 
         let new: HashSet<_> = all_files(scan)
             .filter(|file| file.change == FileChange::New && file.size > 0 && self.holds(&file.path))
@@ -159,6 +174,8 @@ impl Part {
     pub fn limit(&self, scan: &mut RootScan, unassigned: &[PathBuf]) {
         scan.movies.retain(|movie| movie.files.iter().any(|file| self.holds(&file.path)));
         scan.shows.retain(|show| show.all_files().any(|file| self.holds(&file.path)));
+        scan.albums.retain(|album| album.all_files().any(|file| self.holds(&file.path)));
+        scan.folders.retain(|group| self.holds(&group.folder) || self.is_above(&group.folder));
         scan.unassigned.retain(|file| self.holds(&file.path));
         scan.still_unassigned = unassigned.iter().filter(|video| !self.holds(video)).cloned().collect();
     }

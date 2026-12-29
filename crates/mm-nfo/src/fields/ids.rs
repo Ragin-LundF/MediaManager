@@ -53,6 +53,7 @@ fn provider(name: Option<&str>, value: &str, subject: Subject) -> Provider {
         "unknown" if value.bytes().all(|byte| byte.is_ascii_digit()) => match subject {
             Subject::Movie | Subject::MovieSet => Provider::Tmdb,
             Subject::Show | Subject::Season | Subject::Episode => Provider::Tvdb,
+            Subject::Music => Provider::from("unknown"),
         },
         _ => Provider::from(name.unwrap_or("unknown")),
     }

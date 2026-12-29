@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use mm_domain::library::LibraryKind;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::field::Field;
+use super::listing::Listing;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Columns {
@@ -19,13 +19,17 @@ pub struct Columns {
 impl Columns {
     const MIN: f32 = 44.;
     const MAX: f32 = 1200.;
+    /// Room for the gaps of movies and series.
+    const ALL_GAPS: f32 = 154.;
+    /// What it was before there were damaged videos.
+    const FORMER_GAPS: f32 = 132.;
 
-    pub fn first(kind: LibraryKind) -> Self {
-        let mut first =
-            Self::of(Field::columns(kind).iter().copied().filter(|field| field.is_shown_at_first()).collect());
-        if kind == LibraryKind::Mixed {
-            // Room for the gaps of both.
-            first.resize(Field::Gaps, 132.);
+    pub fn first(listing: Listing) -> Self {
+        let mut first = Self::of(
+            Field::columns(listing).iter().copied().filter(|field| field.is_shown_at_first(listing)).collect(),
+        );
+        if listing == Listing::Mixed {
+            first.resize(Field::Gaps, Self::ALL_GAPS);
         }
         first
     }
@@ -51,12 +55,12 @@ impl Columns {
     }
 
     /// Hides a column, or shows it again before those that come after it at first.
-    pub fn toggle(&mut self, field: Field, kind: LibraryKind) {
+    pub fn toggle(&mut self, field: Field, listing: Listing) {
         if self.shown.contains(&field) {
             self.shown.retain(|shown| *shown != field);
             return;
         }
-        let place = |field: &Field| Field::columns(kind).iter().position(|known| known == field);
+        let place = |field: &Field| Field::columns(listing).iter().position(|known| known == field);
         let at = self.shown.iter().position(|shown| place(shown) > place(&field));
         self.shown.insert(at.unwrap_or(self.shown.len()), field);
     }
@@ -77,17 +81,17 @@ impl Columns {
     }
 }
 
-/// The stored columns of each kind. What this version does not know is left out, so that it never costs all the looks.
-pub fn read<'de, D: Deserializer<'de>>(from: D) -> Result<HashMap<LibraryKind, Columns>, D::Error> {
+/// The stored columns of each listing. What this version does not know is left out, so that it never costs all the looks.
+pub fn read<'de, D: Deserializer<'de>>(from: D) -> Result<HashMap<Listing, Columns>, D::Error> {
     let kinds = Value::deserialize(from)?;
     let kinds = kinds.as_object().into_iter().flatten();
     Ok(kinds.filter_map(|(kind, stored)| Some((known(kind)?, read_columns(known(kind)?, stored)))).collect())
 }
 
-fn read_columns(kind: LibraryKind, stored: &Value) -> Columns {
+fn read_columns(listing: Listing, stored: &Value) -> Columns {
     let mut columns = Columns::default();
     for field in fields(&stored["shown"]) {
-        if Field::columns(kind).contains(&field) && !columns.shown.contains(&field) {
+        if Field::columns(listing).contains(&field) && !columns.shown.contains(&field) {
             columns.shown.push(field);
         }
     }
@@ -96,6 +100,10 @@ fn read_columns(kind: LibraryKind, stored: &Value) -> Columns {
             #[expect(clippy::cast_possible_truncation, reason = "a width in points")]
             columns.resize(field, width as f32);
         }
+    }
+    // It was stored with every change of a column, so most likely nobody chose it.
+    if listing == Listing::Mixed && columns.width(Field::Gaps) == Some(Columns::FORMER_GAPS) {
+        columns.resize(Field::Gaps, Columns::ALL_GAPS);
     }
     columns
 }
@@ -128,11 +136,18 @@ mod tests {
         assert_eq!((columns.beside(Field::Size, -1), columns.beside(Field::Size, 1)), (None, Some(Field::Resolution)));
 
         columns = Columns::of(vec![Field::Year, Field::Rating]);
-        columns.toggle(Field::Codec, LibraryKind::Movies);
-        columns.toggle(Field::Size, LibraryKind::Movies);
-        columns.toggle(Field::Year, LibraryKind::Movies);
+        columns.toggle(Field::Codec, Listing::Movies);
+        columns.toggle(Field::Size, Listing::Movies);
+        columns.toggle(Field::Year, Listing::Movies);
         assert_eq!(columns.shown, [Field::Codec, Field::Rating, Field::Size]);
         columns.resize(Field::Codec, 3.);
         assert_eq!(columns.width(Field::Codec), Some(Columns::MIN));
+    }
+
+    #[test]
+    fn the_first_width_of_an_older_version_grows_with_the_gaps() {
+        let read = |width: u32| read_columns(Listing::Mixed, &serde_json::json!({"widths": {"gaps": width}}));
+        assert_eq!(read(132).width(Field::Gaps), Columns::first(Listing::Mixed).width(Field::Gaps));
+        assert_eq!(read(90).width(Field::Gaps), Some(90.), "chosen by the user");
     }
 }

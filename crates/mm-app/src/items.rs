@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use mm_domain::files::{FileRole, MediaFile};
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MovieId, MovieSetId, RootId, SeasonId, ShowId, Timestamp};
+use mm_domain::ids::{
+    AlbumId, ArtistId, EpisodeId, ItemRef, LibraryId, MovieId, MovieSetId, RootId, SeasonId, ShowId, Timestamp,
+};
 use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::library::Library;
 use mm_domain::profile::Profile;
@@ -45,6 +47,8 @@ pub(crate) enum Target {
     Movie(MovieId),
     Set(MovieSetId),
     Show(ShowId, Picked),
+    Album(AlbumId),
+    Artist(ArtistId),
 }
 
 impl Target {
@@ -53,7 +57,13 @@ impl Target {
             Self::Movie(id) => ItemRef::Movie(*id),
             Self::Set(id) => ItemRef::MovieSet(*id),
             Self::Show(id, _) => ItemRef::Show(*id),
+            Self::Album(id) => ItemRef::Album(*id),
+            Self::Artist(id) => ItemRef::Artist(*id),
         }
+    }
+
+    pub fn is_music(&self) -> bool {
+        matches!(self, Self::Album(_) | Self::Artist(_))
     }
 }
 
@@ -87,6 +97,10 @@ pub(crate) fn targets(store: &Store, items: &[ItemRef]) -> mm_store::Result<Vec<
                     _ => picked.show = true,
                 }
             }
+            ItemRef::Album(id) => targets.push(Target::Album(id)),
+            ItemRef::Artist(id) => targets.push(Target::Artist(id)),
+            // No job works on a single one.
+            ItemRef::Track(_) => {}
         }
     }
     Ok(targets)
@@ -104,6 +118,9 @@ pub(crate) fn label_of(store: &Store, item: ItemRef) -> String {
             let show = store.show_of(item).ok().flatten().and_then(|id| store.show(id).ok().flatten());
             show.map(|show| show.metadata.title)
         }
+        ItemRef::Artist(id) => store.artist(id).ok().flatten().map(|artist| artist.metadata.name),
+        ItemRef::Album(id) => store.album(id).ok().flatten().map(|album| album.metadata.title),
+        ItemRef::Track(id) => store.track(id).ok().flatten().map(|track| track.title),
     };
     title.unwrap_or_default()
 }

@@ -24,7 +24,7 @@ impl ArtworkPage {
         #[expect(clippy::cast_precision_loss, reason = "pixels of an image")]
         let shape = candidate
             .and_then(|candidate| Some(candidate.height? as f32 / candidate.width.filter(|width| *width > 0)? as f32))
-            .unwrap_or_else(|| proportion(self.kind));
+            .unwrap_or_else(|| proportion(self.item, self.kind));
         let width = room.0.min(room.1 / shape);
         let picture = images::cover(picture, px(width), window, cx);
         let backdrop = if is_cut_out(self.kind) { theme.colors.sleeve } else { theme.colors.surface_sunken };

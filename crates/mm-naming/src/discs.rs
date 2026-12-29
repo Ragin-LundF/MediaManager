@@ -11,6 +11,7 @@ const FOLDERS: [&str; 3] = ["VIDEO_TS", "BDMV", "HVDVD_TS"];
 const BLURAY_FOLDERS: [&str; 4] = ["STREAM", "PLAYLIST", "CLIPINF", "BACKUP"];
 
 /// What has to move in one piece and keep its name: the disc folder a path is or lies in, or a loose disc file itself.
+#[must_use]
 pub fn piece_of(path: &Path) -> Option<&Path> {
     let folder = path.ancestors().filter(|path| is_named(path, &FOLDERS)).last();
     folder.or_else(|| home_of_loose(path).map(|_| path))

@@ -19,7 +19,7 @@ use mm_providers::{ArtworkProvider, ArtworkTarget, ProviderError, RatingProvider
 use super::fill::{self, Use};
 use super::identify::Source;
 use super::outages::{Answers, Outages};
-use super::{Fetched, is_other_title};
+use super::{Fetched, MusicSources, is_other_title};
 use crate::app::Core;
 use crate::items::{Scope, Target};
 use crate::{Error, Result};
@@ -61,6 +61,7 @@ pub(crate) struct JobSources<'a> {
     scope: &'a Scope,
     movies: OnceLock<Sources>,
     shows: OnceLock<Sources>,
+    music: OnceLock<MusicSources>,
     has_both_kinds: bool,
 }
 
@@ -68,12 +69,16 @@ impl<'a> JobSources<'a> {
     pub fn new(core: &'a Core, scope: &'a Scope, targets: &[Target]) -> Self {
         let shows = targets.iter().filter(|target| target.item().is_of_show()).count();
         let has_both_kinds = (1..targets.len()).contains(&shows);
-        Self { core, scope, movies: OnceLock::new(), shows: OnceLock::new(), has_both_kinds }
+        Self { core, scope, movies: OnceLock::new(), shows: OnceLock::new(), music: OnceLock::new(), has_both_kinds }
     }
 
     pub fn of(&self, item: ItemRef) -> &Sources {
         let sources = if item.is_of_show() { &self.shows } else { &self.movies };
         sources.get_or_init(|| Sources::new(self.core, self.scope, item))
+    }
+
+    pub fn music(&self) -> &MusicSources {
+        self.music.get_or_init(|| MusicSources::new(self.core, self.scope))
     }
 
     /// Whether titles of the other kind can still get an answer after the main source of one refused its key.
@@ -86,7 +91,8 @@ impl<'a> JobSources<'a> {
     pub fn problems(&self) -> Vec<ItemError> {
         let all = [&self.movies, &self.shows].into_iter().filter_map(OnceLock::get);
         let mut problems: Vec<ItemError> = Vec::new();
-        for problem in all.flat_map(|sources| sources.outages.problems()) {
+        let music = self.music.get().map(|sources| &sources.outages);
+        for problem in all.map(|sources| &sources.outages).chain(music).flat_map(Outages::problems) {
             if !problems.contains(&problem) {
                 problems.push(problem);
             }

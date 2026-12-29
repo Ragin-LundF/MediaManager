@@ -29,7 +29,7 @@ pub fn suggestions(item: ItemRef, cx: &App) -> Task<Result<Vec<SearchResult>>> {
 pub fn search(item: ItemRef, query: SearchQuery, cx: &App) -> Task<Result<Vec<SearchResult>>> {
     match Backend::app(cx) {
         Some(app) => cx.background_spawn(async move { app.search(item, query).await }),
-        None => Task::ready(demo::scrape::search(&query, cx)),
+        None => Task::ready(demo::scrape::search(item, &query, cx)),
     }
 }
 
@@ -160,6 +160,14 @@ pub fn file_facts(item: ItemRef, cx: &App) -> Task<Result<FileFacts>> {
             let folder = cx.update(|cx| Some(root(show.library_id, show.root_id, cx)?.join(&show.folder)));
             Ok(FileFacts { folder, video: first_episode(&app, id).await? })
         }),
+        (ItemRef::Album(id), _) => {
+            let album = super::album(id, cx);
+            cx.spawn(async move |cx| {
+                let Some((album, _)) = album.await? else { return Ok(FileFacts::default()) };
+                let folder = cx.update(|cx| Some(root(album.library_id, album.root_id, cx)?.join(&album.folder)));
+                Ok(FileFacts { folder, video: None })
+            })
+        }
         _ => Task::ready(Ok(FileFacts::default())),
     }
 }

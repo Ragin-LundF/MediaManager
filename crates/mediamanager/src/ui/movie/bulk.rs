@@ -106,7 +106,7 @@ fn setup(
         let names = known.sets.iter().map(|set| set.name.clone().into()).collect();
         let set_of = |title: &Title| match &title.row {
             TitleRow::Movie(row) => row.set_id,
-            TitleRow::Show(_) => None,
+            _ => None,
         };
         let set = same(&titles, set_of)
             .map(|set| Value::Choice(set.and_then(|id| known.sets.iter().position(|known| known.id == id))));

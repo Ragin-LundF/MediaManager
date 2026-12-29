@@ -34,6 +34,9 @@ const SERVER_PAUSE: Duration = Duration::from_secs(5);
 const OFFLINE_QUIET: Duration = Duration::from_mins(2);
 const OFFLINE_PAUSE: Duration = Duration::from_mins(10);
 
+/// How long after the start the weekly backup looks for a moment in which nothing runs.
+const BACKUP_QUIET: Duration = Duration::from_secs(30);
+
 /// The items of a command belong to its library.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -59,6 +62,8 @@ pub enum Command {
     GetSubtitles(LibraryId, Vec<ItemRef>),
     /// Gets new ratings and changes nothing else.
     UpdateRatings(LibraryId, Vec<ItemRef>),
+    /// Looks whether the end of videos is missing: of these items, or of the whole library.
+    CheckVideos(LibraryId, Option<Vec<ItemRef>>),
     Change(LibraryId, Vec<ItemRef>, Vec<BulkChange>),
     /// Forgets the items; their files stay, so the next scan finds them again.
     Remove(Vec<ItemRef>),
@@ -66,6 +71,8 @@ pub enum Command {
     Hide(Vec<ItemRef>, bool),
     /// Moves the items with their files to the trash.
     Trash(LibraryId, Vec<ItemRef>),
+    /// Moves the version of a movie or episode that a video belongs to to the trash, never the last one.
+    TrashVersion(LibraryId, ItemRef, MediaFileId),
     /// Names the version a video belongs to; without a name its file decides.
     NameVersions(LibraryId, MovieId, Vec<(MediaFileId, String)>),
     /// Makes the version a video belongs to a movie of its own.
@@ -95,9 +102,14 @@ pub fn obstacle(command: &Command, library: LibraryId, cx: &App) -> Option<&'sta
         | Command::ScanTitles(..)
         | Command::Remove(_)
         | Command::Hide(..) => locked(cx),
+        Command::CheckVideos(library, _) if has_no_videos(*library, cx) => Some(t("command.no_videos")),
         Command::RunProgram(_, _, command) if check_command(command).is_err() => Some(t("command.unfinished")),
         _ => no_changes(library, cx),
     }
+}
+
+fn has_no_videos(library: LibraryId, cx: &App) -> bool {
+    LibraryData::global(cx).library(library).is_some_and(|library| library.kind == LibraryKind::Music)
 }
 
 /// Why this app changes nothing and asks nobody else to: it is the demo or an offline library.
@@ -137,6 +149,7 @@ pub fn run(command: Command, window: &mut Window, cx: &mut App) {
         Command::Trash(_, items) => {
             Question::new(about(items, ["movie.trash_ask", "tv.trash_ask_one", "confirm.trash_many"], cx))
         }
+        Command::TrashVersion(..) => Question::new(t("versions.trash_ask")).about(t("versions.trash_text")),
         Command::RunProgram(library, items, wanted) if !wanted.is_allowed => {
             let (library, items) = (*library, items.clone());
             let run = move |allowed, window: &mut Window, cx: &mut App| {
@@ -198,10 +211,8 @@ pub fn start_after(question: Question, command: Command, window: &Window, cx: &A
         return Task::ready(Some(Err(mm_app::Error::Internal)));
     };
     // The trash is asked about even by those who do not want questions.
-    let question =
-        if work == ItemWork::Trash { question.button(t("movie.trash")).always().dangerous() } else { question };
-    let loses_files = work == ItemWork::Trash && cx.global::<SettingsModel>().0.delete_without_trash;
-    let question = if loses_files { question.warn(t("confirm.may_delete")) } else { question };
+    let is_trash = matches!(work, ItemWork::Trash | ItemWork::TrashVersion(_));
+    let question = if is_trash { question.button(t("movie.trash")).always().dangerous() } else { question };
     let question = question.of(items.len());
     ask(
         question,
@@ -221,6 +232,11 @@ pub fn start_after(question: Question, command: Command, window: &Window, cx: &A
                 (ItemWork::Trash, files) => {
                     app.start_trash(library, items, files);
                 }
+                (ItemWork::TrashVersion(video), files) => {
+                    for item in items {
+                        app.start_version_trash(library, item, *video, files.clone());
+                    }
+                }
             }
             Task::ready(Ok(()))
         },
@@ -235,17 +251,19 @@ fn work_of(command: Command) -> Option<(LibraryId, Vec<ItemRef>, ItemWork)> {
         Command::ReplaceNfo(library, items) => (library, items, ItemWork::Nfo { replace_damaged: true }),
         Command::Change(library, items, changes) => (library, items, ItemWork::Change(changes)),
         Command::Trash(library, items) => (library, items, ItemWork::Trash),
+        Command::TrashVersion(library, item, video) => (library, vec![item], ItemWork::TrashVersion(video)),
         _ => return None,
     })
 }
 
-fn command_of(library: LibraryId, items: Vec<ItemRef>, work: ItemWork) -> Command {
-    match work {
+fn command_of(library: LibraryId, items: Vec<ItemRef>, work: ItemWork) -> Option<Command> {
+    Some(match work {
         ItemWork::Nfo { replace_damaged: false } => Command::WriteNfo(library, items),
         ItemWork::Nfo { replace_damaged: true } => Command::ReplaceNfo(library, items),
         ItemWork::Change(changes) => Command::Change(library, items, changes),
         ItemWork::Trash => Command::Trash(library, items),
-    }
+        ItemWork::TrashVersion(video) => Command::TrashVersion(library, *items.first()?, video),
+    })
 }
 
 /// What a match writes into the folders of `library`, in words. `None` if the library writes nothing.
@@ -269,7 +287,11 @@ pub fn match_writes(library: LibraryId, options: &ScrapeOptions, cx: &App) -> Op
     if has_images && !options.only_empty {
         text = format!("{text} {}", t("confirm.images_former"));
     }
-    (!kinds.is_empty()).then(|| format!("{text} {}", t("confirm.match_exactly")))
+    text = format!("{text} {}", t("confirm.match_exactly"));
+    if settings.delete_without_trash {
+        text = format!("{text} {}", t("confirm.may_delete"));
+    }
+    (!kinds.is_empty()).then_some(text)
 }
 
 /// Whether a server of the profile reads images of actors, and it wants them.
@@ -297,7 +319,12 @@ fn retry(job: JobId, window: &mut Window, cx: &mut App) {
                 .can_keep_files()
         }),
         Some(Retry::Ratings(library, count)) => ratings_question(library, count, cx),
-        Some(Retry::Work(library, items, work)) => return run(command_of(library, items, work), window, cx),
+        Some(Retry::Work(library, items, work)) => {
+            if let Some(command) = command_of(library, items, work) {
+                run(command, window, cx);
+            }
+            return;
+        }
         Some(Retry::Artwork { count, replaces }) => Some(images_question(count, replaces)),
         Some(Retry::Trailers(count)) => Some(trailers_question(count)),
         Some(Retry::Subtitles(count)) => Some(subtitles_question(count)),
@@ -315,6 +342,7 @@ fn ratings_question(library: LibraryId, count: usize, cx: &App) -> Option<Questi
     writes.then(|| {
         Question::about_titles("confirm.ratings_one", "confirm.ratings_many", count)
             .about(t("confirm.ratings_text"))
+            .may_lose_files(true)
             .button(t("confirm.ratings_do"))
             .can_keep_files()
     })
@@ -324,7 +352,10 @@ fn ratings_question(library: LibraryId, count: usize, cx: &App) -> Option<Questi
 fn images_question(count: usize, replaces: bool) -> Question {
     let question = Question::about_titles("confirm.images_one", "confirm.images", count);
     let others = t(if replaces { "confirm.images_former" } else { "confirm.images_stay" });
-    question.about(format!("{} {others}", t("confirm.images_text"))).button(t("confirm.images_do"))
+    question
+        .about(format!("{} {others}", t("confirm.images_text")))
+        .button(t("confirm.images_do"))
+        .may_lose_files(replaces)
 }
 
 fn trailers_question(count: usize) -> Question {
@@ -383,7 +414,14 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
                 .map_or(Task::ready(Some(Files::Write)), |question| ask_plainly(question, window, cx));
             cx.spawn(async move |_| files.await.map(|files| app.start_rating_update(library, items, files))).detach();
         }
-        Command::WriteNfo(..) | Command::ReplaceNfo(..) | Command::Change(..) | Command::Trash(..) => {}
+        Command::CheckVideos(library, items) => {
+            app.start_video_check(library, items);
+        }
+        Command::WriteNfo(..)
+        | Command::ReplaceNfo(..)
+        | Command::Change(..)
+        | Command::Trash(..)
+        | Command::TrashVersion(..) => {}
         Command::NameVersions(library, movie, names) => {
             app.start_name_versions(library, movie, names);
         }
@@ -411,7 +449,7 @@ fn start(command: Command, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The folders that `items` lie in, each once.
+/// The folders that `items` lie in, each once. An artist has those of the albums.
 fn folders_of(library: LibraryId, items: &[ItemRef], cx: &App) -> Vec<ScanFolder> {
     let data = LibraryData::global(cx);
     let (Some(library), Some(shelf)) = (data.library(library), data.shelf(library)) else { return Vec::new() };
@@ -419,7 +457,10 @@ fn folders_of(library: LibraryId, items: &[ItemRef], cx: &App) -> Vec<ScanFolder
     let homes: HashSet<_> = shelf
         .titles
         .iter()
-        .filter(|title| items.contains(&title.item()))
+        .filter(|title| {
+            let artist = title.artist().map(|(id, _)| ItemRef::Artist(id));
+            items.contains(&title.item()) || artist.is_some_and(|artist| items.contains(&artist))
+        })
         .map(|title| (title.home().root, &title.home().folder))
         .collect();
     let folder = |(root, folder): (RootId, &PathBuf)| {
@@ -487,7 +528,15 @@ pub fn update_ratings(library: LibraryId, window: &mut Window, cx: &mut App) {
     let shelf = LibraryData::global(cx).shelf(library);
     let known =
         shelf.iter().flat_map(|shelf| shelf.titles.iter()).filter(|title| title.is_listed() && !title.has(Gap::Match));
-    let command = Command::UpdateRatings(library, known.map(Title::item).collect());
+    run_if_possible(Command::UpdateRatings(library, known.map(Title::item).collect()), library, window, cx);
+}
+
+/// Looks for videos of a library whose end is missing.
+pub fn check_videos(library: LibraryId, window: &mut Window, cx: &mut App) {
+    run_if_possible(Command::CheckVideos(library, None), library, window, cx);
+}
+
+fn run_if_possible(command: Command, library: LibraryId, window: &mut Window, cx: &mut App) {
     match obstacle(&command, library, cx) {
         Some(reason) => toast_problem(reason, window, cx),
         None => run(command, window, cx),
@@ -512,6 +561,13 @@ pub fn scan_at_start(cx: &App) {
     }
 }
 
+/// Goes on with matching music where the last run of the app stopped.
+pub fn resume_matches(cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        tell_failure(app.resume_matches(), cx);
+    }
+}
+
 /// From now on libraries are scanned when their folders change, and in the interval of the settings.
 pub fn scan_by_itself(cx: &App) {
     if let Some(app) = Backend::app(cx) {
@@ -532,6 +588,13 @@ pub fn refresh_servers(cx: &App) {
 pub fn keep_offline_library(cx: &App) {
     if let Some(app) = Backend::app(cx) {
         app.keep_offline_library(OFFLINE_QUIET, OFFLINE_PAUSE);
+    }
+}
+
+/// Makes the weekly backup later, if it is due.
+pub fn back_up_weekly(cx: &App) {
+    if let Some(app) = Backend::app(cx) {
+        app.back_up_weekly(BACKUP_QUIET);
     }
 }
 

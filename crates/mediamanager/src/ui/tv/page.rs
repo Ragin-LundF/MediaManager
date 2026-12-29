@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +9,8 @@ use gpui_kit::{
 };
 use mm_app::ShowDetail;
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, ShowId};
+use mm_domain::files::FileProblem;
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, ShowId};
 use mm_domain::rows::EpisodeRow;
 use mm_domain::tv::{Episode, Season};
 use time::{Date, OffsetDateTime};
@@ -52,6 +54,8 @@ pub struct ShowPage {
     pub(super) id: ShowId,
     library: Option<Entity<LibraryView>>,
     details: Details,
+    /// Its videos that may be damaged.
+    pub(super) problems: HashMap<MediaFileId, FileProblem>,
     pub(super) seasons: Seasons,
     pub(super) today: Date,
     pub(super) lines: Option<Rc<Lines>>,
@@ -90,6 +94,7 @@ impl ShowPage {
             id,
             library,
             details: Details::Loading,
+            problems: HashMap::new(),
             seasons: Seasons::default(),
             today: OffsetDateTime::now_utc().date(),
             lines: None,
@@ -129,12 +134,15 @@ impl ShowPage {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (show, episodes) = (backend::show(self.id, cx), backend::episodes(self.id, cx));
+        let problems = backend::video_problems(self.item(), cx);
         self.loading = cx.spawn(async move |page, cx| {
             let loaded = async { Ok((show.await?, episodes.await?)) }.await;
             match loaded {
                 Ok((Some(show), rows)) => {
+                    let problems = problems.await;
                     let _ = page.update(cx, |page, cx| {
                         page.details = Details::Ready(Box::new(show));
+                        page.problems = problems;
                         page.show_episodes(rows, cx);
                     });
                 }
@@ -297,6 +305,7 @@ impl ShowPage {
                 Act::Trailer,
                 Act::Subtitles,
                 Act::Ratings,
+                Act::Check,
                 Act::Scan,
             ];
             acts.extend(other_kind(shown.library, &[item], cx).map(|_| Act::IsMovie));

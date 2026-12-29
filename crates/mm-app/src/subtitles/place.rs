@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
 use mm_domain::ids::{ItemRef, MediaFileId, RootId};
-use mm_domain::languages::{REGIONAL, is_wanted_language, to_subtitle_language};
+use mm_domain::languages::{REGIONAL, is_covered, is_wanted_language};
 use mm_domain::metadata::ExternalId;
 use mm_domain::movies::MovieLayout;
 use mm_domain::tv::EpisodeNumber;
@@ -84,9 +84,7 @@ impl Video {
     pub fn has(&self, core: &Core, language: &str) -> bool {
         let info = self.file.info.iter().flat_map(|info| &info.subtitles);
         let mut inside = info.filter(|track| !track.forced).filter_map(|track| track.language.as_deref());
-        // Of a file that does not name its region, nobody knows whether it is the wrong one.
-        let is_it =
-            |code: &str| is_wanted_language(language, code) || (code.len() == 2 && is_wanted_language(code, language));
+        let is_it = |code: &str| is_covered(language, code);
         let is_alone = videos(&self.files).count() == 1;
         let start = format!("{}.", stem_of(&self.file.path));
         let is_named_like_it = |path: &Path| match stem_of(path).strip_prefix(&start) {
@@ -106,7 +104,7 @@ impl Video {
                 core.has_file(&self.root, &self.path(&tags))
             })
         };
-        inside.any(|code| is_it(&to_subtitle_language(code)))
+        inside.any(is_it)
             || next_to_it.next().is_some()
             || is_there(language)
             || REGIONAL.into_iter().filter(|code| is_wanted_language(language, code)).any(is_there)

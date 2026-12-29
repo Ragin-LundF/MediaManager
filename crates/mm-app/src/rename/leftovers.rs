@@ -16,6 +16,7 @@ use crate::items::others_in;
 pub struct Undone<'a> {
     pub root: &'a LibraryRoot,
     pub root_id: RootId,
+    pub is_album: bool,
     /// When the files got the names they lose now.
     pub renamed: Timestamp,
     pub operations: &'a [JournaledOperation],
@@ -24,7 +25,7 @@ pub struct Undone<'a> {
     pub now: &'a [MediaFile],
 }
 
-/// Where a video was after the rename, and where it is again.
+/// Where a video or track was after the rename, and where it is again.
 struct Way<'a> {
     from: &'a Path,
     to: &'a Path,
@@ -37,7 +38,7 @@ impl Undone<'_> {
         let ways: Vec<Way> = self
             .before
             .iter()
-            .filter(|old| old.role == FileRole::Video)
+            .filter(|old| self.is_main(old))
             .filter_map(|old| {
                 let new = self.now.iter().find(|new| new.id == old.id && new.path != old.path)?;
                 Some(Way { from: &old.path, to: &new.path })
@@ -45,7 +46,11 @@ impl Undone<'_> {
             .collect();
         let mut has_left = false;
         let mut seen = HashSet::new();
-        for file in self.now.iter().filter(|file| file.role != FileRole::Video && !file.missing) {
+        // The journal gave those their old names already, which can be the new ones of others.
+        let is_back = |file: &MediaFile| {
+            self.before.iter().any(|old| old.id == file.id && old.path.file_name() != file.path.file_name())
+        };
+        for file in self.now.iter().filter(|file| !self.is_main(file) && !file.missing && !is_back(file)) {
             if !seen.insert(&file.path) {
                 continue;
             }
@@ -75,6 +80,11 @@ impl Undone<'_> {
         Ok(has_left)
     }
 
+    /// Whether others follow it: a movie can have audio files beside its video, an album has nothing else.
+    fn is_main(&self, file: &MediaFile) -> bool {
+        file.role == if self.is_album { FileRole::Audio } else { FileRole::Video }
+    }
+
     fn move_file(&self, from: &Path, to: &Path) -> Result<(), mm_files::FileError> {
         self.root.create_folders(folder_of(to))?;
         self.root.rename(from, to)
@@ -95,8 +105,7 @@ impl Undone<'_> {
                 return (!is_there).then_some(if is_new { Ok(target) } else { Err(()) });
             }
         }
-        let has_video =
-            |folder: &Path| self.now.iter().any(|now| now.role == FileRole::Video && folder_of(&now.path) == folder);
+        let has_video = |folder: &Path| self.now.iter().any(|now| self.is_main(now) && folder_of(&now.path) == folder);
         let is_left = |way: &&Way| {
             let (from, to) = (folder_of(way.from), folder_of(way.to));
             // It belongs to another version that is still there.

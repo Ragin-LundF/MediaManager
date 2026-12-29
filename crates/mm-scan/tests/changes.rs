@@ -360,7 +360,7 @@ fn many_deleted_files_are_compared_quickly() {
 #[test]
 fn hidden_files_are_noise() {
     for noise in [".DS_Store", "Heat/.mm-write-a1b2c3.tmp", ".Trashes/501/Heat.mkv", "@eaDir/Heat.mkv"] {
-        assert!(mm_scan::is_noise(Path::new(noise)), "{noise}");
+        assert!(mm_scan::is_noise(Path::new(noise), LibraryKind::Movies), "{noise}");
     }
-    assert!(!mm_scan::is_noise(Path::new("Heat (1995)/Heat.mkv")));
+    assert!(!mm_scan::is_noise(Path::new("Heat (1995)/Heat.mkv"), LibraryKind::Movies));
 }

@@ -50,6 +50,7 @@ pub fn kind_name(kind: &FileChangeKind) -> (u8, &'static str) {
         FileChangeKind::Trashed => (3, t("confirm.trashed")),
         FileChangeKind::Left => (4, t("confirm.left")),
         FileChangeKind::Deleted => (5, t("confirm.deleted")),
+        FileChangeKind::Tags => (6, t("confirm.tags")),
     }
 }
 
@@ -58,7 +59,7 @@ pub fn kind_color(kind: &FileChangeKind, cx: &App) -> Hsla {
     match kind {
         FileChangeKind::New => colors.ok,
         FileChangeKind::Replaced => colors.warn,
-        FileChangeKind::Moved(_) => colors.info,
+        FileChangeKind::Moved(_) | FileChangeKind::Tags => colors.info,
         FileChangeKind::Trashed | FileChangeKind::Deleted => colors.error,
         FileChangeKind::Left => colors.text_muted,
     }

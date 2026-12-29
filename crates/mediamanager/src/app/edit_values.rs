@@ -119,7 +119,28 @@ pub fn provider_name(provider: &Provider) -> &str {
         Provider::Omdb => "OMDb",
         Provider::Metacritic => "Metacritic",
         Provider::RottenTomatoes => "Rotten Tomatoes",
+        Provider::MusicBrainz
+        | Provider::MusicBrainzAlbum
+        | Provider::MusicBrainzReleaseGroup
+        | Provider::MusicBrainzArtist => "MusicBrainz",
+        Provider::TheAudioDb | Provider::AudioDbAlbum | Provider::AudioDbArtist => "TheAudioDB",
+        Provider::Discogs | Provider::DiscogsMaster | Provider::DiscogsRelease | Provider::DiscogsArtist => "Discogs",
         Provider::Other(name) => name,
+    }
+}
+
+/// Like [`provider_name`], but [`provider`] finds the same one again: albums have ids of several kinds at one source.
+fn id_name(provider: &Provider) -> &str {
+    match provider {
+        Provider::MusicBrainzAlbum => "MusicBrainz album",
+        Provider::MusicBrainzReleaseGroup => "MusicBrainz release group",
+        Provider::MusicBrainzArtist => "MusicBrainz artist",
+        Provider::AudioDbAlbum => "AudioDB album",
+        Provider::AudioDbArtist => "AudioDB artist",
+        Provider::DiscogsMaster => "Discogs master",
+        Provider::DiscogsRelease => "Discogs release",
+        Provider::DiscogsArtist => "Discogs artist",
+        other => provider_name(other),
     }
 }
 
@@ -154,7 +175,7 @@ pub fn id_link(id: &ExternalId, item: ItemRef) -> Option<String> {
 }
 
 pub fn id_rows(ids: &[ExternalId]) -> Vec<Vec<String>> {
-    ids.iter().map(|id| vec![provider_name(&id.provider).to_owned(), id.value.clone()]).collect()
+    ids.iter().map(|id| vec![id_name(&id.provider).to_owned(), id.value.clone()]).collect()
 }
 
 pub fn ids(rows: Vec<Vec<String>>) -> Result<Vec<ExternalId>, Problem> {
@@ -168,7 +189,17 @@ pub fn ids(rows: Vec<Vec<String>>) -> Result<Vec<ExternalId>, Problem> {
         let digits = |text: &str| !text.is_empty() && text.chars().all(|letter| letter.is_ascii_digit());
         let fits = match provider {
             Provider::Imdb => value.strip_prefix("tt").is_some_and(digits),
-            Provider::Tmdb | Provider::Tvdb | Provider::Tvmaze => digits(value),
+            Provider::Tmdb
+            | Provider::Tvdb
+            | Provider::Tvmaze
+            | Provider::AudioDbAlbum
+            | Provider::AudioDbArtist
+            | Provider::DiscogsMaster
+            | Provider::DiscogsRelease
+            | Provider::DiscogsArtist => digits(value),
+            Provider::MusicBrainzAlbum | Provider::MusicBrainzReleaseGroup | Provider::MusicBrainzArtist => {
+                value.len() == 36 && value.chars().all(|letter| letter.is_ascii_hexdigit() || letter == '-')
+            }
             _ => true,
         };
         if !fits {
@@ -278,6 +309,18 @@ mod tests {
         set_names(&mut crew, PersonRole::Director, vec!["Dan".into(), "Ada".into()]);
         assert_eq!(names(&crew, PersonRole::Director), ["Dan", "Ada"]);
         assert_eq!((names(&crew, PersonRole::Writer).len(), names(&crew, PersonRole::Other).len()), (1, 1));
+    }
+
+    #[test]
+    fn the_ids_of_music_stay_what_they_are() {
+        use Provider as P;
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let id = |provider, value: &str| ExternalId { provider, value: value.into() };
+        let music = [P::MusicBrainzAlbum, P::MusicBrainzReleaseGroup, P::MusicBrainzArtist].map(|it| id(it, uuid));
+        let numbers = [P::AudioDbAlbum, P::AudioDbArtist, P::DiscogsMaster, P::DiscogsRelease, P::DiscogsArtist];
+        let music = [music.to_vec(), numbers.map(|it| id(it, "77")).to_vec()].concat();
+        assert_eq!(ids(id_rows(&music)).unwrap(), music);
+        assert!(ids(rows(&[&["MusicBrainz album", "77"]])).is_err());
     }
 
     #[test]

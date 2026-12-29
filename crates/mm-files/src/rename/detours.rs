@@ -138,7 +138,13 @@ fn what_ran(
         let before = doubt;
         for operation in item {
             let RenameOperation::Move { from, to } = &operation.operation else { continue };
-            doubt += if step::look_up(root, from)?.is_some() { 1 } else { -1 };
+            // A new folder with the old name says nothing.
+            let is_made_again = item.iter().any(|other| {
+                matches!(&other.operation, RenameOperation::CreateFolder { path } if path_key(path) == path_key(from))
+            });
+            if !is_made_again {
+                doubt += if step::look_up(root, from)?.is_some() { 1 } else { -1 };
+            }
             doubt += if step::look_up(root, to)?.is_some() { -1 } else { 1 };
             moves.push(operation.id);
             if doubt < best.0 {

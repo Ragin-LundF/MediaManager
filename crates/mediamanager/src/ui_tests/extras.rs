@@ -45,7 +45,7 @@ fn movie<'a>(
 }
 
 /// Stored at once, not after a moment.
-fn change_settings(change: impl FnOnce(&mut mm_domain::settings::Settings), cx: &mut VisualTestContext) {
+pub fn change_settings(change: impl FnOnce(&mut mm_domain::settings::Settings), cx: &mut VisualTestContext) {
     let saving = cx.update(|_, cx| {
         change(&mut cx.global_mut::<SettingsModel>().0);
         Backend::app(cx).unwrap().save_settings(cx.global::<SettingsModel>().0.clone())

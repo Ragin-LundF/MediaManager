@@ -11,9 +11,14 @@ pub enum Subject {
     Show,
     Season,
     Episode,
+    /// An album or artist. Their ids have elements of their own, and links in the texts may lead anywhere.
+    Music,
 }
 
 pub fn ids_in(text: &str, subject: Subject) -> Vec<ExternalId> {
+    if subject == Subject::Music {
+        return Vec::new();
+    }
     let digits_after = |marker: &str| {
         text.match_indices(marker)
             .find_map(|(at, _)| Some(leading_digits(&text[at + marker.len()..])).filter(|id| !id.is_empty()))
@@ -27,7 +32,7 @@ pub fn ids_in(text: &str, subject: Subject) -> Vec<ExternalId> {
             digits_after("thetvdb.com/?tab=series&id=").or_else(|| digits_after("thetvdb.com/series/")),
             digits_after("tvmaze.com/shows/"),
         ),
-        Subject::Season | Subject::Episode => (None, None, None),
+        Subject::Season | Subject::Episode | Subject::Music => (None, None, None),
     };
     let ids = [
         (Provider::Imdb, imdb_id(text)),

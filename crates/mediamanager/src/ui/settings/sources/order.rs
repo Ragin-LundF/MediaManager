@@ -12,6 +12,7 @@ use crate::ui::widgets::controls::{Segment, select};
 
 const MOVIES: [Provider; 2] = [Provider::Tmdb, Provider::Tvdb];
 const SERIES: [Provider; 3] = [Provider::Tmdb, Provider::Tvdb, Provider::Tvmaze];
+const MUSIC: [Provider; 3] = [Provider::MusicBrainz, Provider::TheAudioDb, Provider::Discogs];
 /// `TVmaze` has only English texts.
 const TEXTS: [Provider; 2] = [Provider::Tmdb, Provider::Tvdb];
 const ARTWORK: [Provider; 3] = [Provider::Tmdb, Provider::FanartTv, Provider::Tvdb];
@@ -19,7 +20,7 @@ const RATINGS: [Provider; 4] = [Provider::Imdb, Provider::Tmdb, Provider::Rotten
 
 type Change<T> = fn(&mut ScrapeSettings, T);
 
-pub fn rows(scrape: &ScrapeSettings, cx: &App) -> [SettingRow; 5] {
+pub fn rows(scrape: &ScrapeSettings, cx: &App) -> [SettingRow; 6] {
     [
         order(
             "settings.movie_source",
@@ -29,6 +30,8 @@ pub fn rows(scrape: &ScrapeSettings, cx: &App) -> [SettingRow; 5] {
             cx,
         ),
         order("settings.series_source", &SERIES, &scrape.tv_providers, |scrape, new| scrape.tv_providers = new, cx),
+        order("settings.music_source", &MUSIC, &scrape.music_providers, |scrape, new| scrape.music_providers = new, cx)
+            .detail(t("settings.music_source_detail")),
         preferred(
             "settings.text_source",
             Some("settings.main_source"),

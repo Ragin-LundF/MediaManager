@@ -237,7 +237,9 @@ impl JobQueue {
 
     pub(super) fn add_error(&self, id: JobId, error: ItemError) {
         if let Some(job) = self.lock().find(id) {
-            job.status.progress.error_count = job.status.progress.error_count.saturating_add(1);
+            if !error.code.is_hint() {
+                job.status.progress.error_count = job.status.progress.error_count.saturating_add(1);
+            }
             job.errors.push(error);
         }
     }
@@ -318,7 +320,17 @@ impl JobQueue {
         state.last_id += 1;
         let id = JobId(state.last_id);
         let job_state = if state.is_closed { JobState::Cancelled } else { JobState::Queued };
-        let progress = JobProgress { id, kind, state: job_state, done: 0, total: None, current: None, error_count: 0 };
+        let progress = JobProgress {
+            id,
+            kind,
+            state: job_state,
+            done: 0,
+            total: None,
+            current: None,
+            error_count: 0,
+            seconds_left: None,
+            is_paused: false,
+        };
         let status =
             JobStatus { progress, library, is_quiet, wants_answer: !folders.is_empty(), folders, has_news: false };
         self.0.events.send(AppEvent::Job(status.clone()));

@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::{Reply, TestServer, german, id};
 
 const MOVIE: &str = include_str!("../../tests/fixtures/fanart/movie.json");
+const ARTIST: &str = include_str!("../../tests/fixtures/fanart/artist.json");
 const SHOW: &str = include_str!("../../tests/fixtures/fanart/show.json");
 
 fn names(images: &[ArtworkCandidate], kind: ArtworkKind) -> Vec<&str> {
@@ -42,6 +43,17 @@ async fn images_of_a_show_are_told_apart_by_season() {
     assert_eq!(show.seasons.iter().map(|season| season.number).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(names(&show.seasons[0].artwork, ArtworkKind::Poster), ["s1-de.jpg", "s1-en.jpg"]);
     assert_eq!(names(&show.seasons[1].artwork, ArtworkKind::Landscape), ["s2.jpg"]);
+}
+
+#[tokio::test]
+async fn images_of_an_artist_come_by_likes() {
+    let artist = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
+    let server = TestServer::start(vec![Reply::ok(&format!("/music/{artist}"), ARTIST)]);
+    let fanart = FanartTv::with_url("secret", &server.url).unwrap();
+    let images = fanart.artist_artwork(&[id(Provider::MusicBrainzArtist, artist)], &german()).await.unwrap();
+    assert_eq!(names(&images, ArtworkKind::Poster), ["liked.jpg", "other.jpg"]);
+    assert_eq!(names(&images, ArtworkKind::Clearlogo), ["big.png", "small.png"]);
+    assert_eq!(images.len(), 5, "none of its albums");
 }
 
 #[tokio::test]

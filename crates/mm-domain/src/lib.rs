@@ -15,6 +15,7 @@ pub mod library;
 pub mod locks;
 pub mod metadata;
 pub mod movies;
+pub mod music;
 pub mod parsed;
 pub mod profile;
 pub mod release;

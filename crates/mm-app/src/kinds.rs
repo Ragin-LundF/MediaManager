@@ -96,7 +96,7 @@ fn change_of(core: &Core, scope: &Scope, items: &[ItemRef]) -> mm_store::Result<
                     folders.insert((movie.root_id, folder.to_owned()), true);
                 }
             }
-            ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => {}
+            _ => {}
         }
     }
     let shows: Vec<_> = folders.iter().filter(|(_, is_show)| **is_show).map(|(folder, _)| folder).collect();

@@ -108,8 +108,8 @@ impl Update<'_> {
         target: &Target,
     ) -> std::result::Result<std::result::Result<Option<Vec<ItemError>>, ErrorCode>, Stop> {
         let core = self.core;
-        // Sets have no ratings.
-        if matches!(target, Target::Set(_)) {
+        // Sets have no ratings, and those of albums come with the match.
+        if matches!(target, Target::Set(_)) || target.is_music() {
             return Ok(Ok(None));
         }
         let asked = Title::load(&core.store, target.item())?.filter(|title| title.library() == self.scope.library.id);
@@ -123,6 +123,7 @@ impl Update<'_> {
         let ids = match &asked {
             Title::Movie(movie) => &movie.metadata.ids,
             Title::Show(series) => &series.show.metadata.ids,
+            Title::Album(_) | Title::Artist(_) => return Ok(Ok(None)),
         };
         let found = match self.ask(target.item(), ids)? {
             Ok(found) => found,

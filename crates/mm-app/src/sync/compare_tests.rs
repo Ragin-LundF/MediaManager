@@ -15,6 +15,10 @@ fn heat() -> UserData {
         title: "Heat".to_owned(),
         ids: vec![id(Provider::Tmdb, "949"), id(Provider::Imdb, "tt0113277")],
         number: None,
+        shown_number: None,
+        episode_ids: Vec::new(),
+        show: None,
+        videos: Vec::new(),
         watched: false,
         last_played: None,
         rating: None,
@@ -116,4 +120,63 @@ fn shows_movies_and_episodes_with_the_same_id_are_not_mixed_up() {
     let watched = Entry { kind: EntryKind::Episode(number(2)), ..entry(seen(1)) };
     let plan = compare(&ours, &Theirs { watched: vec![watched], ..Theirs::default() }, SyncDirection::Both);
     assert_eq!(plan.here.iter().map(|change| change.item).collect::<Vec<_>>(), [ItemRef::Episode(EpisodeId(2))]);
+}
+
+#[test]
+fn a_title_with_another_id_at_the_same_service_is_another_one() {
+    let ids = |tmdb| vec![id(Provider::Imdb, "tt0113277"), id(Provider::Tmdb, tmdb)];
+    let other = |tmdb| Entry { ids: ids(tmdb), ..entry(seen(1)) };
+    let knows = |watched| Theirs { watched, ..Theirs::default() };
+    let other_ids = [NotFound { title: "Heat".to_owned(), why: WhyNotFound::OtherIds }];
+    let plan = compare(&[heat()], &knows(vec![other("1")]), SyncDirection::Both);
+    assert_eq!((plan.is_empty(), plan.not_found()), (true, &other_ids[..]));
+    // The right one there counts, wherever it is in the list.
+    for both in [vec![other("1"), other("949")], vec![other("949"), other("1")]] {
+        let plan = compare(&[heat()], &knows(both), SyncDirection::Both);
+        assert_eq!((plan.here.len(), plan.not_found()), (1, &[][..]));
+    }
+
+    // Trakt would add a play to the other one at each sync.
+    let ours = UserData { watched: true, rating: Some(8.), has_video: true, ..heat() };
+    let rated = Entry { ids: ids("1"), ..entry(Rated { rating: 6, at: None }) };
+    let owned = Entry { ids: ids("1"), ..entry(()) };
+    for theirs in [
+        knows(vec![other("1")]),
+        Theirs { ratings: vec![rated], ..Theirs::default() },
+        Theirs { collection: vec![owned], ..Theirs::default() },
+    ] {
+        let plan = compare(std::slice::from_ref(&ours), &theirs, SyncDirection::Both);
+        assert_eq!((plan.counts(), plan.not_found()), (SyncCounts::default(), &other_ids[..]));
+    }
+
+    let number = |episode| EpisodeNumber { season: 1, episode };
+    let episode = |item| UserData {
+        item: ItemRef::Episode(EpisodeId(item)),
+        number: Some(number(1)),
+        title: "Dark".to_owned(),
+        ..heat()
+    };
+    // Whatever is known of the show there: another episode, or the show itself.
+    for kind in [EntryKind::Episode(number(1)), EntryKind::Episode(number(9)), EntryKind::Show] {
+        let ours = [1, 2].map(|item| UserData { watched: true, rating: Some(8.), has_video: true, ..episode(item) });
+        let there = Entry { kind, ..other("1") };
+        let plan = compare(&ours, &knows(vec![there]), SyncDirection::Both);
+        assert_eq!((plan.is_empty(), plan.not_found().len()), (true, 1), "{kind:?}");
+    }
+    // A movie with the ids of a show is none.
+    let there = Entry { kind: EntryKind::Show, ..other("1") };
+    assert_eq!(compare(std::slice::from_ref(&ours), &knows(vec![there]), SyncDirection::Both).plays.len(), 1);
+}
+
+#[test]
+fn the_right_title_counts_even_if_the_other_one_is_known_too() {
+    let of = |tmdb| vec![id(Provider::Imdb, "tt0113277"), id(Provider::Tmdb, tmdb)];
+    let theirs = Theirs {
+        watched: vec![Entry { ids: of("949"), ..entry(seen(1)) }],
+        ratings: vec![Entry { ids: of("1"), ..entry(Rated { rating: 6, at: None }) }],
+        ..Theirs::default()
+    };
+    let plan = compare(&[heat()], &theirs, SyncDirection::Both);
+    let change = plan.here.first().map(|change| (change.watched.is_some(), change.rating));
+    assert_eq!((change, plan.not_found()), (Some((true, None)), &[][..]));
 }

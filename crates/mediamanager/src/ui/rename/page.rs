@@ -168,7 +168,7 @@ impl RenamePage {
                     .background_spawn(async move {
                         let names: HashMap<ItemRef, String> =
                             titles.iter().map(|title| (title.item(), title.name().to_owned())).collect();
-                        let changes = model::titles(&planned.plan, &planned.shows, &names);
+                        let changes = model::titles(&planned.plan, &planned.owners, &names);
                         Preview::new(planned.plan, changes)
                     })
                     .await),
@@ -212,7 +212,7 @@ impl RenamePage {
         question = if trash > 0 {
             // No undo gets these back, so this is asked in any case.
             let note = tr("rename.trash_note", &[("n", &number(trash))]);
-            question.about(format!("{text} {note}")).always().dangerous()
+            question.about(format!("{text} {note}")).always().dangerous().may_lose_files(true)
         } else {
             question.about(text)
         };
@@ -288,6 +288,8 @@ impl RenamePage {
             tr(key, &[("n", &number(conflicts)), ("files", &number(files))])
         } else if titles == 0 {
             t("rename.all_out").to_owned()
+        } else if files == 0 && trash == 0 {
+            t("rename.summary_folders").to_owned()
         } else {
             tr("rename.summary", &[("files", &number(files)), ("titles", &number(titles))])
         };
@@ -300,6 +302,7 @@ impl RenamePage {
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Back), cx));
         let label = match (files, trash) {
             (0, 1..) => tr("rename.trash_only", &[("n", &number(trash))]),
+            (0, 0) if titles > 0 => t("rename.apply_folders").to_owned(),
             (1, _) => tr("rename.apply_one", &[("n", &number(files))]),
             _ => tr("rename.apply", &[("n", &number(files))]),
         };

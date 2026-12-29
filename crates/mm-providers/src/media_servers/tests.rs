@@ -6,7 +6,7 @@ use mm_domain::tv::EpisodeNumber;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::entry::EntryKind;
+use crate::entry::{EntryKind, PlayedEpisode};
 use crate::test_support::{Reply, TestServer, id};
 
 fn client(server: MediaServer, at: &TestServer, secret: &str) -> MediaServerClient {
@@ -193,6 +193,123 @@ async fn kodi_works_without_a_password_and_reports_errors() {
     assert_eq!(MediaServerClient::new(MediaServer::Plex, &server.url, None).err(), Some(ProviderError::MissingKey));
 }
 
+const PLAYED_MOVIE: &str = r#"{"Id":"m1","Name":"Up","ProductionYear":2009,"ProviderIds":{"Tmdb":"14160","TmdbCollection":"1","Imdb":""},"UserData":{"Played":true,"PlayCount":2,"LastPlayedDate":"2026-02-27T22:17:00.0000000Z"}}"#;
+
+fn emby_items(items: &[&str], total: usize) -> String {
+    format!(r#"{{"Items":[{}],"TotalRecordCount":{total},"StartIndex":0}}"#, items.join(","))
+}
+
+/// A client can only read, and no address tells the secret.
+fn has_only_read(server: &TestServer, secret: &str) {
+    let targets = server.targets();
+    assert_ne!(targets, Vec::<String>::new());
+    // Every other method stands before the path.
+    assert!(targets.iter().all(|target| target.starts_with('/') && !target.contains(secret)), "{targets:?}");
+}
+
+#[tokio::test]
+async fn jellyfin_and_emby_tell_page_by_page_what_one_user_has_watched() {
+    let not_played = r#"{"Id":"m2","Name":"Heat","ProviderIds":{"Tmdb":"949"},"UserData":{"Played":false}}"#;
+    // A file that ends with the fourth episode; then one of a show without ids and without numbers.
+    let double = r#"{"Id":"e1","SeriesId":"s1","SeriesName":"Dark","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":4,"ProviderIds":{"Tvdb":"12"},"UserData":{"Played":true,"PlayCount":0}}"#;
+    let odd = r#"{"Id":"e2","SeriesId":"s2","SeriesName":"Odd","IndexNumber":-1,"ProviderIds":{"Tvdb":null},"UserData":{"Played":true,"PlayCount":1}}"#;
+    let shows = [r#"{"Id":"s1","ProviderIds":{"Tvdb":"7"},"UserData":{"Played":false}}"#, r#"{"Id":"s2"}"#];
+    for kind in [MediaServer::Jellyfin, MediaServer::Emby] {
+        let server = TestServer::start(vec![
+            Reply::ok("/Users", r#"[{"Id":"a1","Name":"Anna","Policy":{}},{"Id":"b2","Name":"Ben"}]"#),
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Movie", &emby_items(&[PLAYED_MOVIE], 2)),
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Movie", &emby_items(&[not_played], 2)),
+            // Without a count, an empty page is the end.
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Episode", &emby_items(&[double], 0)),
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Episode", &emby_items(&[odd], 0)),
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Episode", &emby_items(&[], 0)),
+            Reply::ok("/Items?UserId=b2&IncludeItemTypes=Series", &emby_items(&shows, 2)),
+        ]);
+        let client = client(kind, &server, "topsecret");
+        let users = client.users().await.unwrap();
+        assert_eq!(users.iter().map(|user| user.name.as_str()).collect::<Vec<_>>(), ["Anna", "Ben"]);
+        let plays = client.plays(Some(&users[1].id)).await.unwrap();
+
+        let watched = Watched { plays: 2, last: Some(Timestamp(1_772_230_620)) };
+        let up = Play { title: "Up (2009)".to_owned(), ids: vec![id(Provider::Tmdb, "14160")], episode: None, watched };
+        assert_eq!(plays[0], up);
+        let episodes: Vec<_> = plays[1..]
+            .iter()
+            .map(|play| (play.title.as_str(), play.ids.clone(), play.episode.clone().unwrap()))
+            .collect();
+        let show = || vec![id(Provider::Tvdb, "7")];
+        let number = Some(EpisodeNumber { season: 1, episode: 2 });
+        let expected = [
+            ("Dark", show(), PlayedEpisode { number, ids: vec![id(Provider::Tvdb, "12")], last: Some(4) }),
+            ("Odd", Vec::new(), PlayedEpisode { number: None, ids: Vec::new(), last: None }),
+        ];
+        assert_eq!(episodes, expected);
+        assert_eq!(plays[1].watched, Watched { plays: 1, last: None }, "marked by hand");
+
+        let targets = server.targets();
+        assert!(targets[1].contains("StartIndex=0") && targets[2].contains("StartIndex=1"), "{targets:?}");
+        assert!(targets[1].contains("IsPlayed=true") && !targets.last().unwrap().contains("IsPlayed"), "{targets:?}");
+        has_only_read(&server, "topsecret");
+        assert_eq!(client.plays(None).await, Err(ProviderError::UnsupportedId));
+    }
+}
+
+#[tokio::test]
+async fn plex_tells_what_the_owner_of_the_token_has_watched() {
+    let sections = r#"{"MediaContainer":{"Directory":[{"key":"1","type":"movie"},{"key":"2","type":"show"},{"key":"3","type":"artist"}]}}"#;
+    let page = |items: &str, more: &str| format!(r#"{{"MediaContainer":{{"size":1{more},"Metadata":[{items}]}}}}"#);
+    let up = r#"{"ratingKey":"10","guid":"plex://movie/1","title":"Up","year":2009,"viewCount":2,"lastViewedAt":1772230620,"Guid":[{"id":"imdb://tt1049413"},{"id":"tmdb://14160"}]}"#;
+    let heat = r#"{"ratingKey":"11","title":"Heat","Guid":[{"id":"tmdb://949"}]}"#;
+    let episode = r#"{"ratingKey":"22","title":"Lies","grandparentRatingKey":"20","grandparentTitle":"Dark","parentIndex":0,"index":2,"viewCount":1,"Guid":[{"id":"tvdb://12"}]}"#;
+    let show = r#"{"ratingKey":"20","title":"Dark","Guid":[{"id":"tvdb://7"}]}"#;
+    let server = TestServer::start(vec![
+        Reply::ok("/library/sections/1/all?type=1&", &page(up, r#","offset":0,"totalSize":2"#)),
+        Reply::ok("/library/sections/1/all?type=1&", &page(heat, r#","offset":1,"totalSize":2"#)),
+        // Not in pages at all.
+        Reply::ok("/library/sections/2/all?type=4&", &page(episode, "")),
+        Reply::ok("/library/sections/2/all?type=2&", &page(show, "")),
+        Reply::ok("/library/sections", sections),
+    ]);
+    let client = client(MediaServer::Plex, &server, "topsecret");
+    let plays = client.plays(None).await.unwrap();
+    assert_eq!(plays.len(), 2, "{plays:?}");
+    assert_eq!((plays[0].title.as_str(), plays[0].episode.is_none()), ("Up (2009)", true));
+    assert_eq!(plays[0].ids, [id(Provider::Imdb, "tt1049413"), id(Provider::Tmdb, "14160")]);
+    assert_eq!(plays[0].watched, Watched { plays: 2, last: Some(Timestamp(1_772_230_620)) });
+    let number = Some(EpisodeNumber { season: 0, episode: 2 });
+    assert_eq!((plays[1].title.as_str(), &plays[1].ids[..]), ("Dark", &[id(Provider::Tvdb, "7")][..]));
+    assert_eq!(plays[1].episode, Some(PlayedEpisode { number, ids: vec![id(Provider::Tvdb, "12")], last: None }));
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 5, "{:?}", server.targets());
+    assert!(requests[1].contains("x-plex-container-start: 0") && requests[2].contains("x-plex-container-start: 1"));
+    assert!(requests[1].contains("unwatched=0") && !requests[4].contains("unwatched"));
+    has_only_read(&server, "topsecret");
+    assert_eq!(client.users().await, Err(ProviderError::UnsupportedId));
+}
+
+#[tokio::test]
+async fn half_a_list_is_none() {
+    let movies = "/Items?UserId=a1&IncludeItemTypes=Movie";
+    for (code, expected) in [(401, ProviderError::RejectedKey), (500, ProviderError::Unavailable)] {
+        let replies = vec![Reply::ok(movies, &emby_items(&[PLAYED_MOVIE], 2)), Reply::status(movies, code)];
+        let server = TestServer::start(replies);
+        assert_eq!(client(MediaServer::Jellyfin, &server, "key").plays(Some("a1")).await, Err(expected));
+    }
+    // One was taken away, or marked as not watched, while the list was read: the next page lacks the one that moved up.
+    let shorter = [emby_items(&[PLAYED_MOVIE], 3), emby_items(&[PLAYED_MOVIE], 2), emby_items(&[], 2)];
+    let mut replies: Vec<_> = shorter.iter().map(|page| Reply::ok(movies, page)).collect();
+    replies.push(Reply::ok("/Items", &emby_items(&[], 0)));
+    let server = TestServer::start(replies);
+    let plays = client(MediaServer::Jellyfin, &server, "key").plays(Some("a1")).await;
+    assert_eq!(plays, Err(ProviderError::InvalidAnswer));
+    // The server is there, but the list does not end.
+    let endless = TestServer::start(vec![Reply::ok("/Items", &emby_items(&[PLAYED_MOVIE], 0))]);
+    let client = client(MediaServer::Jellyfin, &endless, "key");
+    let stopped = tokio::time::timeout(Duration::from_millis(300), client.plays(Some("a1"))).await;
+    assert!(stopped.is_err(), "it can be stopped");
+}
+
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -221,6 +338,7 @@ async fn neither_secrets_nor_folders_get_into_the_log() {
         let client = client(kind, &server, "topsecret topsecret");
         assert!(client.refresh(&folders(&["/data/Private Title"])).await.is_err());
         assert!(client.check().await.is_err());
+        assert!(client.plays(Some("Private")).await.is_err());
     }
     let trakt = crate::Trakt::at("topsecret topsecret", &server.url, &server.url).unwrap();
     assert!(trakt.refresh("topsecret").await.is_err());

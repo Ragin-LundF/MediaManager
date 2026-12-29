@@ -6,7 +6,11 @@ use crate::ids::{ItemRef, JobId};
 pub enum JobKind {
     Scan,
     Probe,
+    /// Looks for videos that end too early.
+    Check,
     Scrape,
+    /// Finds albums and artists at the music services. It changes only the database.
+    MatchMusic,
     /// Gets new ratings and nothing else.
     Ratings,
     Artwork,
@@ -18,6 +22,10 @@ pub enum JobKind {
     Trash,
     Rename,
     UndoRename,
+    /// Writes what the library shows into the tags of MP3 files.
+    WriteTags,
+    /// Puts back the tags that were there before, or finishes a write that was cut off.
+    RestoreTags,
     /// Compares watched state and ratings with Trakt or Kodi.
     Sync,
     /// Tells media servers about changed files. Only listed when a server does not answer.
@@ -50,6 +58,10 @@ pub struct JobProgress {
     /// Title or file name of the item in work.
     pub current: Option<String>,
     pub error_count: u32,
+    /// About how long it still takes, for jobs that wait for a slow service.
+    pub seconds_left: Option<u32>,
+    /// A service has too much to do; the job goes on by itself.
+    pub is_paused: bool,
 }
 
 /// Error codes; the UI has a text for each.
@@ -72,14 +84,30 @@ pub enum ErrorCode {
     NotTrashed,
     /// The drive has no Trash that takes a file, so the file stayed and nothing replaced it.
     TrashFailed,
+    /// The drive has no Trash, and only some files of a folder could be deleted. The log names them.
+    DeletedInPart,
     /// An undone rename had moved these files to the Trash, and only the user can put them back.
     InTrash,
     /// A file of a rename is at none of its names, so nothing can be done with it.
     Missing,
     /// Movies can only become one inside the same folder of a library.
     OtherFolder,
+    /// No other whole video of the title is there, so this one stays.
+    LastVideo,
+    /// Another file is a link that leads to this one, or could.
+    LinkedTo,
+    /// A DVD or Blu-ray is many files; the app does not take one away from a title that stays.
+    IsDisc,
     /// A file or an answer that cannot be read.
     InvalidData,
+    /// The end of a video is missing.
+    EndsEarly,
+    /// Videos of this type do not say how large they should be, so nobody can tell whether their end is missing.
+    CannotCheck,
+    /// An `artist.nfo` lies in a folder that is a category, not an artist. A media server takes it for an artist.
+    NotAnArtist,
+    /// An album or artist without a folder that belongs to it alone has no place for its files.
+    NoOwnFolder,
     /// A program such as `ffprobe` is not installed.
     ToolMissing,
     /// Trailers need `yt-dlp`, which the user installs.
@@ -112,7 +140,25 @@ pub enum ErrorCode {
     TimedOut,
     /// A program would take the name of a title for an option.
     LooksLikeOption,
+    /// The settings do not allow the app to write tags into MP3 files.
+    TagsNotAllowed,
+    /// The app does not touch this MP3 file, because something about it is unclear.
+    TagsRefused,
+    /// The drive did not keep the new file as it was written, so the old one stayed.
+    CopyDiffers,
+    /// A drive failed while a file was put in place. The whole new file lies beside it under another name.
+    LeftBeside,
+    /// A copy of a song that was cut off lies beside the file with its name.
+    CopyBeside,
     Internal,
+}
+
+impl ErrorCode {
+    /// Something the user may want to know, though nothing went wrong.
+    #[must_use]
+    pub fn is_hint(self) -> bool {
+        self == Self::NotAnArtist
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

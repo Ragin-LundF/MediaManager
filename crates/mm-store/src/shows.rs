@@ -20,13 +20,15 @@ impl Store {
         })
     }
 
-    /// The show an item belongs to; `None` for movies, sets and items that are gone.
+    /// The show an item belongs to; `None` for movies, sets, music and items that are gone.
     pub fn show_of(&self, item: ItemRef) -> Result<Option<ShowId>> {
         let (sql, id) = match item {
             ItemRef::Show(id) => ("SELECT id FROM shows WHERE id = ?1", id.0),
             ItemRef::Season(id) => ("SELECT show_id FROM seasons WHERE id = ?1", id.0),
             ItemRef::Episode(id) => ("SELECT show_id FROM episodes WHERE id = ?1", id.0),
-            ItemRef::Movie(_) | ItemRef::MovieSet(_) => return Ok(None),
+            ItemRef::Movie(_) | ItemRef::MovieSet(_) | ItemRef::Artist(_) | ItemRef::Album(_) | ItemRef::Track(_) => {
+                return Ok(None);
+            }
         };
         self.read(|tx| Ok(tx.prepare_cached(sql)?.query_row([id], |row| row.get(0).map(ShowId)).optional()?))
     }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Task};
-use mm_app::{BackupFacts, Error, Restored, Result};
+use mm_app::{BackupFacts, Error, Restored, Result, WeeklyBackup};
 
 use super::{Backend, saving};
 use crate::app::i18n::t;
@@ -25,6 +25,12 @@ pub fn back_up(target: PathBuf, cx: &mut App) -> Task<Result<()>> {
 pub fn read_backup(source: PathBuf, cx: &App) -> Task<Result<BackupFacts>> {
     let Some(app) = Backend::app(cx) else { return Task::ready(Err(Error::Internal)) };
     cx.background_spawn(async move { app.read_backup(source).await })
+}
+
+/// Newest first.
+pub fn weekly_backups(cx: &App) -> Task<Result<Vec<WeeklyBackup>>> {
+    let Some(app) = Backend::app(cx) else { return Task::ready(Ok(Vec::new())) };
+    cx.background_spawn(async move { app.weekly_backups().await })
 }
 
 /// It takes the place of all data when the app starts the next time.

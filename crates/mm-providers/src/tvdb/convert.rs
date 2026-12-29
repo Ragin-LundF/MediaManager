@@ -56,6 +56,7 @@ pub fn candidate(mut hit: Hit, locale: &ScrapeLocale) -> Candidate {
             poster_url: image_url(hit.image_url),
             score: 0.0,
             reasons: Vec::new(),
+            music: None,
         },
     }
 }
@@ -72,6 +73,7 @@ pub fn result(details: &Details, locale: &ScrapeLocale) -> SearchResult {
         poster_url: image_url(details.image.clone()),
         score: 1.0,
         reasons: Vec::new(),
+        music: None,
     }
 }
 

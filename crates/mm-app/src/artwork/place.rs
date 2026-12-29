@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{ItemRef, LibraryId, RootId};
+use mm_domain::jobs::ErrorCode;
 use mm_domain::movies::Movie;
 use mm_domain::profile::Profile;
 use mm_domain::tv::Episode;
 use mm_files::{DownloadedImage, FileError, ImageKind, LibraryRoot};
 use mm_naming::names::{
-    Image, MoviePlace, episode_artwork, movie_artwork, season_artwork, set_artwork, show_artwork, video_bases,
+    Image, MoviePlace, album_artwork, artist_artwork, episode_artwork, movie_artwork, season_artwork, set_artwork,
+    show_artwork, video_bases,
 };
 
 use super::actors::Place;
@@ -46,6 +48,14 @@ pub fn set_names(scope: &Scope, kind: ArtworkKind, extension: &str) -> Vec<Strin
     set_artwork(scope.profile(), Image { kind, extension, number: 1 })
 }
 
+pub fn album_names(scope: &Scope, kind: ArtworkKind, extension: &str) -> Vec<String> {
+    album_artwork(scope.profile(), Image { kind, extension, number: 1 }).into_iter().collect()
+}
+
+pub fn artist_names(scope: &Scope, kind: ArtworkKind, extension: &str) -> Vec<String> {
+    artist_artwork(scope.profile(), Image { kind, extension, number: 1 }).into_iter().collect()
+}
+
 /// The library whose rules count for the images of an item.
 pub fn library_of(core: &Core, item: ItemRef) -> Result<LibraryId> {
     let store = &core.store;
@@ -59,6 +69,9 @@ pub fn library_of(core: &Core, item: ItemRef) -> Result<LibraryId> {
             let show = store.show_of(item)?.ok_or(Error::NotFound)?;
             store.show(show)?.ok_or(Error::NotFound)?.library_id
         }
+        ItemRef::Album(id) => store.album(id)?.ok_or(Error::NotFound)?.library_id,
+        ItemRef::Artist(id) => store.artist(id)?.ok_or(Error::NotFound)?.library_id,
+        ItemRef::Track(_) => return Err(Error::NotFound),
     })
 }
 
@@ -184,6 +197,36 @@ impl Swap<'_> {
                 let result = self.in_series(&scope, (&root, series.show.root_id), &mut series, item, extension)?;
                 result.map(|()| series.show.library_id)
             }
+            ItemRef::Album(id) => {
+                let mut album = store.album(id)?.ok_or(Error::NotFound)?;
+                core.note_title(&album.metadata.title);
+                if !store.album_has_own_folder(&album)? {
+                    return Err(Error::File(ErrorCode::NoOwnFolder));
+                }
+                let scope = Scope::load(store, album.library_id)?;
+                let root = scope.open_root(album.root_id)?;
+                let names = album_names(&scope, kind, extension);
+                let old = self.replaced(&album.folder, &album.files, |_, _| Vec::new());
+                let result = self.run((&root, album.root_id), &album.folder, &names, &old, &mut album.files);
+                let (library, tracks) = (album.library_id, store.tracks(id)?);
+                store.save_albums(&[(album, tracks)])?;
+                result.map(|()| library)
+            }
+            ItemRef::Artist(id) => {
+                let mut artist = store.artist(id)?.ok_or(Error::NotFound)?;
+                core.note_title(&artist.metadata.name);
+                let is_own = store.artist_has_own_folder(&artist)?;
+                let home = artist.home.clone().filter(|_| is_own);
+                let (root_id, folder) = home.ok_or(Error::File(ErrorCode::NoOwnFolder))?;
+                let scope = Scope::load(store, artist.library_id)?;
+                let root = scope.open_root(root_id)?;
+                let names = artist_names(&scope, kind, extension);
+                let old = self.replaced(&folder, &artist.files, |_, _| Vec::new());
+                let result = self.run((&root, root_id), &folder, &names, &old, &mut artist.files);
+                store.save_artists(std::slice::from_ref(&artist))?;
+                result.map(|()| artist.library_id)
+            }
+            ItemRef::Track(_) => Err(Error::NotFound),
         }
     }
 

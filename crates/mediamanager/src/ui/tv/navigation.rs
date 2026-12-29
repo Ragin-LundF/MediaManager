@@ -58,7 +58,7 @@ impl ShowPage {
     }
 
     /// Moves the cursor; the panel follows it.
-    fn go_to(&mut self, block: usize, cx: &mut Context<Self>) {
+    pub(super) fn go_to(&mut self, block: usize, cx: &mut Context<Self>) {
         self.cursor = block;
         if let Some(line) = self.lines.as_ref().and_then(|lines| lines.line_of(block)) {
             self.scroll.scroll_to_item(line, ScrollStrategy::Nearest);

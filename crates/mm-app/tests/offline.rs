@@ -11,11 +11,12 @@ use std::time::Duration;
 
 use common::{Fixture, fixture, library, movies_in, wait};
 use mm_app::{
-    App, Error, Files, ImageChoice, OfflineFolder, OfflineState, ScrapeOptions, SearchQuery, Secret, ThumbnailWidth,
+    App, Error, Files, ImageChoice, OfflineFolder, OfflineState, ScrapeOptions, SearchQuery, Secret, TagRunId,
+    TagWrites, ThumbnailWidth,
 };
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::commands::UserCommand;
-use mm_domain::ids::{ItemRef, JobId, LibraryId};
+use mm_domain::ids::{AlbumId, ItemRef, JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, JobKind, JobState};
 use mm_domain::library::LibraryKind;
 use mm_domain::profile::MediaServer;
@@ -456,6 +457,9 @@ fn an_open_offline_library_changes_nothing_anywhere() {
     let image = ImageChoice::File(fixture.path("Movies/Heat (1995)/poster.jpg"));
     assert!(wait(app.set_artwork(item, kind, image, Files::Write)).is_err());
     assert!(wait(app.remove_artwork(item, kind, Files::Write)).is_err());
+    let tags = wait(app.preview_tags(AlbumId(1), None, std::sync::Arc::default()));
+    assert!(matches!(tags, Err(Error::ReadOnly)));
+    assert!(matches!(wait(app.remove_tag_backups()), Err(Error::ReadOnly)));
     // Another offline library.
     fs::create_dir(fixture.path("Second")).unwrap();
     assert!(matches!(wait(app.accept_offline_folder(fixture.path("Second"))), Err(Error::ReadOnly)));
@@ -464,7 +468,7 @@ fn an_open_offline_library_changes_nothing_anywhere() {
     let connection = ServerConnection { address: "http://127.0.0.1:9".to_owned(), ..ServerConnection::default() };
     assert!(matches!(wait(app.test_server(MediaServer::Kodi, connection)), Err(Error::ReadOnly)));
     assert!(wait(app.trakt_code()).is_err());
-    let query = SearchQuery { title: "Heat".to_owned(), year: None, runtime_minutes: None };
+    let query = SearchQuery { title: "Heat".to_owned(), year: None, runtime_minutes: None, ..SearchQuery::default() };
     assert!(wait(app.search(item, query)).map_or(true, |found| found.is_empty()));
     // Jobs, with them programs of the user.
     let touch = UserCommand {
@@ -482,11 +486,14 @@ fn an_open_offline_library_changes_nothing_anywhere() {
         app.start_artwork(library_id, items(), None),
         app.start_nfo_write(library_id, items(), true, Files::Write),
         app.start_trash(library_id, items(), Files::Write),
+        app.start_version_trash(library_id, item, mm_domain::ids::MediaFileId(1), Files::Write),
         app.start_rename(library_id, plan),
         app.start_trailers(library_id, items()),
         app.start_subtitles(library_id, items()),
         app.start_command(library_id, items(), touch),
         app.start_kind_change(library_id, items()),
+        app.start_tag_write(TagWrites::sample(library_id, AlbumId(1), Vec::new())),
+        app.start_tag_restore(TagRunId(1)),
         app.update_offline_library(folder.clone()),
     ];
     let is_cancelled =

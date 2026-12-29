@@ -47,6 +47,28 @@ async fn too_many_requests_wait_as_long_as_asked() {
 }
 
 #[tokio::test]
+async fn a_busy_server_gets_growing_pauses_whatever_short_one_it_names() {
+    let server = TestServer::start(vec![Reply::status("/a", 503).header("Retry-After: 0")]);
+    let config = HttpConfig {
+        base_url: server.url.clone(),
+        auth: Auth::None,
+        rate: RateLimit { concurrent: 4, requests: 100, per: Duration::from_secs(1) },
+        first_backoff: Duration::from_millis(60),
+        limit_text: None,
+    };
+    let begin = Instant::now();
+    assert_eq!(get(&HttpClient::new(config)).await, Err(ProviderError::Busy));
+    assert!(begin.elapsed() >= Duration::from_millis(60 + 120 + 240));
+}
+
+#[tokio::test]
+async fn a_key_in_the_address_is_not_sent_along_with_a_redirect() {
+    let server = TestServer::start(vec![Reply::status("/a", 301).header("Location: /b"), Reply::ok("/b", "true")]);
+    assert_eq!(get(&client_with(&server.url, Auth::Address)).await, Err(ProviderError::Unavailable));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn final_answers_are_not_retried() {
     for (status, error) in [
         (400, ProviderError::NotFound),

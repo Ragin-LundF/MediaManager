@@ -28,6 +28,7 @@ enum Kind {
 pub struct PushButton {
     id: ElementId,
     label: SharedString,
+    spoken: Option<SharedString>,
     icon: Option<&'static str>,
     key: Option<SharedString>,
     kind: Kind,
@@ -46,6 +47,7 @@ impl PushButton {
         Self {
             id: id.into(),
             label: label.into(),
+            spoken: None,
             icon: None,
             key: None,
             kind: Kind::Normal,
@@ -67,6 +69,12 @@ impl PushButton {
 
     pub fn with_icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// What a screen reader says instead of the label, where several buttons have the same.
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
         self
     }
 
@@ -157,11 +165,12 @@ impl RenderOnce for PushButton {
         let (fill, hover) = if self.disabled { (off, off) } else { (accent, Theme::hovered(accent, on_accent)) };
         let shape = is_primary.then(|| shape_background(fill, hover, cx).into_any_element());
         let selector = format!("PushButton {}", self.id);
+        let spoken = self.spoken.unwrap_or_else(|| self.label.clone());
         Button::new(self.id)
             .debug_selector(move || selector)
             .accessibility_label(match self.hint.or(self.tip) {
-                Some(reason) => format!("{}, {reason}", self.label).into(),
-                None => self.label.clone(),
+                Some(reason) => format!("{spoken}, {reason}").into(),
+                None => spoken,
             })
             .disabled(self.disabled)
             .relative()

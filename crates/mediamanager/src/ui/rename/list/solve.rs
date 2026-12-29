@@ -33,7 +33,7 @@ pub fn solution(
     Some(match conflict.reason {
         ConflictReason::TargetExists | ConflictReason::DuplicateTarget => button("rename.open_other")
             .on_click(cx.listener(move |page, _, window, cx| page.open_other(title, root, &path, window, cx))),
-        ConflictReason::EmptyName => button("bulk.edit")
+        ConflictReason::EmptyName | ConflictReason::MisleadingName => button("bulk.edit")
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(Go(Route::Edit(item))), cx)),
         ConflictReason::SourceMissing => button("library.scan")
             .hint(commands::obstacle(&Command::Scan(page.library), page.library, cx))
@@ -41,7 +41,7 @@ pub fn solution(
         ConflictReason::PathTooLong | ConflictReason::OutsideRoot => {
             button("rename.change_rules").on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
         }
-        ConflictReason::CannotMove => button("movie.reveal")
+        ConflictReason::CannotMove | ConflictReason::NotOneAlbum | ConflictReason::Listed => button("movie.reveal")
             .on_click(cx.listener(move |page, _, window, cx| page.reveal(root, &[&path], window, cx))),
     })
 }
@@ -55,8 +55,9 @@ fn other_title(preview: &Preview, title: usize, path: &Path, library: &[Title]) 
         .find(|other| other.item != own && other.changes.iter().any(|change| change.to == path || change.from == path));
     let is_there = |title: &Title| {
         let name = match title.row {
-            TitleRow::Movie(_) => path.file_name(),
+            TitleRow::Movie(_) | TitleRow::Album(_) => path.file_name(),
             TitleRow::Show(_) => path.iter().next(),
+            TitleRow::Artist(_) => None,
         };
         name.is_some_and(|name| *name == *title.file_name)
     };

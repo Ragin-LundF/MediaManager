@@ -23,6 +23,9 @@ ids!(
     ShowId,
     SeasonId,
     EpisodeId,
+    ArtistId,
+    AlbumId,
+    TrackId,
     MediaFileId,
     JobId,
     RenameRunId,
@@ -34,7 +37,7 @@ ids!(
 #[serde(transparent)]
 pub struct Timestamp(pub i64);
 
-/// Any item of a library, where jobs and rename plans handle movies and TV alike.
+/// Any item of a library, where jobs and rename plans handle movies, TV and music alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "id")]
 pub enum ItemRef {
@@ -43,6 +46,9 @@ pub enum ItemRef {
     Show(ShowId),
     Season(SeasonId),
     Episode(EpisodeId),
+    Artist(ArtistId),
+    Album(AlbumId),
+    Track(TrackId),
 }
 
 impl ItemRef {

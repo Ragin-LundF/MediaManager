@@ -7,19 +7,26 @@ mod plex;
 use std::collections::HashSet;
 use std::time::Duration;
 
+use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::profile::MediaServer;
+use mm_domain::servers::ServerUser;
+use mm_domain::tv::EpisodeNumber;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::entry::{Entry, Watched};
+use crate::entry::{Entry, Play, Watched};
 use crate::error::ProviderError;
 use crate::http::{Auth, HttpClient, HttpConfig, RateLimit, parse};
 
 const RATE: RateLimit = RateLimit { concurrent: 2, requests: 20, per: Duration::from_secs(1) };
 /// With more changed folders, one look at the whole library is less work for the server.
 const MOST_FOLDERS: usize = 50;
+/// Items asked for at once.
+const PAGE_SIZE: usize = 500;
+/// A million items; ends a list whose end never comes.
+const MOST_PAGES: usize = 2000;
 
 /// A server that answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +116,30 @@ impl MediaServerClient {
         if self.server == MediaServer::Kodi { kodi::watched(self).await } else { Err(ProviderError::UnsupportedId) }
     }
 
+    /// Who has an account at Jellyfin or Emby. The others do not tell.
+    ///
+    /// # Errors
+    /// It cannot be reached, refuses, or is another server.
+    pub async fn users(&self) -> Result<Vec<ServerUser>, ProviderError> {
+        match self.server {
+            MediaServer::Jellyfin | MediaServer::Emby => emby::users(self).await,
+            MediaServer::Plex | MediaServer::Kodi => Err(ProviderError::UnsupportedId),
+        }
+    }
+
+    /// Everything that `user` has watched, by the id from [`Self::users`]. At Plex it is the owner of the token. Only
+    /// reads, page by page; dropping it ends that. For Kodi there is [`Self::watched`].
+    ///
+    /// # Errors
+    /// It cannot be reached, refuses, or needs a user.
+    pub async fn plays(&self, user: Option<&str>) -> Result<Vec<Play>, ProviderError> {
+        match (self.server, user) {
+            (MediaServer::Jellyfin | MediaServer::Emby, Some(user)) => emby::plays(self, user).await,
+            (MediaServer::Plex, _) => plex::plays(self).await,
+            _ => Err(ProviderError::UnsupportedId),
+        }
+    }
+
     async fn send(&self, path: &str, request: RequestBuilder) -> Result<Vec<u8>, ProviderError> {
         let (status, body) = self.http.once(path, request).await?;
         match status {
@@ -122,6 +153,44 @@ impl MediaServerClient {
     async fn read<T: DeserializeOwned>(&self, path: &str, request: RequestBuilder) -> Result<T, ProviderError> {
         parse(path, &self.send(path, request).await?)
     }
+}
+
+/// A part of a list.
+struct Page<T> {
+    items: Vec<T>,
+    /// Of the whole list, if the server tells.
+    total: Option<usize>,
+}
+
+/// Asks for one page after the other, each by the place of its first item. The server decides how long they are. A list
+/// that got shorter meanwhile is `InvalidAnswer`: what moved up was in none of the pages.
+async fn all_pages<T>(ask: impl AsyncFn(usize) -> Result<Page<T>, ProviderError>) -> Result<Vec<T>, ProviderError> {
+    let mut all = Vec::new();
+    let mut expected = None;
+    for _ in 0..MOST_PAGES {
+        let Page { items, total } = ask(all.len()).await?;
+        let is_last = items.is_empty();
+        all.extend(items);
+        expected = expected.max(total);
+        if expected.is_some_and(|expected| all.len() >= expected) || (is_last && expected.is_none()) {
+            return Ok(all);
+        }
+        if is_last {
+            break;
+        }
+    }
+    Err(ProviderError::InvalidAnswer)
+}
+
+/// Negative numbers are none.
+fn episode_number(season: Option<i64>, episode: Option<i64>) -> Option<EpisodeNumber> {
+    Some(EpisodeNumber { season: u32::try_from(season?).ok()?, episode: u32::try_from(episode?).ok()? })
+}
+
+/// The ids of services the app knows too.
+fn known_ids(ids: impl IntoIterator<Item = (String, String)>) -> Vec<ExternalId> {
+    let ids = ids.into_iter().map(|(provider, value)| ExternalId { provider: Provider::from(provider), value });
+    ids.filter(|id| !matches!(id.provider, Provider::Other(_)) && !id.value.is_empty()).collect()
 }
 
 /// The address of a server as it is used and may be stored. Accepts `nas:8096` too.

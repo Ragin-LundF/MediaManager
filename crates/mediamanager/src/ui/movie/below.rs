@@ -25,7 +25,9 @@ impl MoviePage {
                 .line_height(relative(1.2))
                 .child(theme.title_case(t(key)))
         };
-        let files = div().min_w_0().child(heading("media.files")).child(file_list(&movie.files, cx));
+        let owner = Some((movie.library_id, ItemRef::Movie(movie.id)));
+        let files =
+            div().min_w_0().child(heading("media.files")).child(file_list(&movie.files, owner, &self.problems, cx));
         let streams = self.videos().first().and_then(|file| file.info.as_ref()).map(stream_facts);
         let mut details = details(movie, cx);
         details.extend(streams.into_iter().flatten());

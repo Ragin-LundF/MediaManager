@@ -102,7 +102,7 @@ pub fn run(app: &App, request: &Request, console: &mut Console) -> End {
         let done = match request.work {
             Work::Scan => {
                 app.start_scan(library.id);
-                Ok(finish(app, library, console))
+                finish(app, library, console)
             }
             Work::Match => match_titles(app, library, request.write, console),
             Work::Rename => rename(app, library, request, console),
@@ -166,7 +166,7 @@ fn match_titles(app: &App, library: &Library, write: bool, console: &mut Console
             _ => console.say(&[&name, &path]),
         }
     }
-    Ok(end)
+    end
 }
 
 fn rename(app: &App, library: &Library, request: &Request, console: &mut Console) -> Result<End> {
@@ -193,7 +193,7 @@ fn rename(app: &App, library: &Library, request: &Request, console: &mut Console
     if request.write && !plan.items.is_empty() {
         app.start_rename(library.id, plan);
     }
-    Ok(end.max(finish(app, library, console)))
+    Ok(end.max(finish(app, library, console)?))
 }
 
 fn show(plan: &RenamePlan, console: &mut Console) {
@@ -228,16 +228,17 @@ fn titles(app: &App, library: &Library, is_wanted: impl Fn(&[AttentionFlag]) -> 
     Ok(movies.chain(shows).collect())
 }
 
-fn finish(app: &App, library: &Library, console: &mut Console) -> End {
+fn finish(app: &App, library: &Library, console: &mut Console) -> Result<End> {
     let end = problems(app, console);
     let key = match end {
         End::Fine => "cli.done",
         End::Problems => "cli.done_with_problems",
         _ => "cli.failed",
     };
-    let count = titles(app, library, |_| true).map_or(0, |titles| titles.len());
+    let albums = block_on(app.albums(Some(library.id)))?;
+    let count = titles(app, library, |_| true)?.len() + albums.iter().filter(|album| !album.gone).count();
     console.problem(&tr(key, &[("name", &library.name), ("n", &number(count))]));
-    end
+    Ok(end)
 }
 
 /// Waits for all jobs, also those that follow others, and tells what went wrong.
@@ -259,7 +260,7 @@ fn problems(app: &App, console: &mut Console) -> End {
         }
         if job.progress.state != JobState::Done {
             end = End::Failed;
-        } else if !errors.is_empty() {
+        } else if errors.iter().any(|error| !error.code.is_hint()) {
             end = end.max(End::Problems);
         }
         for error in errors {

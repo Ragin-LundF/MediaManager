@@ -6,7 +6,7 @@ use mm_domain::files::{FileRole, KnownFile};
 use mm_domain::ids::{ItemRef, MediaFileId, Timestamp};
 use mm_domain::parsed::ParsedName;
 use mm_parser::parse_movie;
-use mm_scan::{FileChange, MovieGroup, ScannedFile, ShowGroup};
+use mm_scan::{FileChange, MovieGroup, ScannedFile};
 
 /// What the library knows of its files, to find the item a scanned file belongs to.
 pub struct FileIndex<'a> {
@@ -40,10 +40,13 @@ impl Name {
 }
 
 impl<'a> FileIndex<'a> {
-    pub fn new(known: &'a [KnownFile], missing: &[MediaFileId], movies: &[MovieGroup], shows: &[ShowGroup]) -> Self {
-        let in_shows = shows.iter().flat_map(ShowGroup::all_files);
-        let found: HashSet<_> =
-            movies.iter().flat_map(|movie| &movie.files).chain(in_shows).filter_map(known_id).collect();
+    /// `found`: the files in all groups of the scan.
+    pub fn new<'f>(
+        known: &'a [KnownFile],
+        missing: &[MediaFileId],
+        found: impl Iterator<Item = &'f ScannedFile>,
+    ) -> Self {
+        let found: HashSet<_> = found.filter_map(known_id).collect();
         let mut gone: HashSet<_> = missing.iter().copied().collect();
         gone.extend(known.iter().filter(|file| file.missing).map(|file| file.id));
         gone.retain(|id| !found.contains(id));
@@ -74,9 +77,18 @@ impl<'a> FileIndex<'a> {
         self.found.contains(&file)
     }
 
+    /// Files the scan neither found nor misses: those of untouched items, and those behind a folder that cannot be read.
+    pub fn away(&self) -> impl Iterator<Item = &'a KnownFile> {
+        self.known.values().copied().filter(|file| !self.is_gone(file.id) && !self.is_found(file.id))
+    }
+
     /// Items that had the file at its path until now.
     pub fn owners(&self, file: &ScannedFile) -> &'a [ItemRef] {
         known_id(file).and_then(|id| self.known.get(&id)).map_or(&[], |known| &known.owners)
+    }
+
+    pub fn role(&self, file: &ScannedFile) -> Option<&'a FileRole> {
+        known_id(file).and_then(|id| self.known.get(&id)).map(|known| &known.role)
     }
 
     /// Items of a file that is gone and looks the same: it was renamed or moved outside the app.

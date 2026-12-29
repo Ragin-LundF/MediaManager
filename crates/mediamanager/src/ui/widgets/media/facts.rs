@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use crate::ui::theme::theme;
 
-type OnClick = Box<dyn Fn(&mut Window, &mut App)>;
+pub type OnClick = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// A name and what belongs to it: "Director", "Ridley Scott".
 pub struct Fact {
@@ -55,7 +55,8 @@ pub fn facts(id: &'static str, name_width: f32, facts: Vec<Fact>, cx: &App) -> i
     }))
 }
 
-fn link(id: ElementId, text: &SharedString, on_click: OnClick, cx: &App) -> AnyElement {
+/// Underlined words that lead somewhere.
+pub fn link(id: ElementId, text: &SharedString, on_click: OnClick, cx: &App) -> AnyElement {
     let theme = theme(cx);
     Button::new(id)
         .accessibility_label(text.clone())
@@ -68,7 +69,7 @@ fn link(id: ElementId, text: &SharedString, on_click: OnClick, cx: &App) -> AnyE
         .map(|button| button.hover(|style| style.text_color(theme.colors.text)))
         .focus_visible(|style| style.bg(theme.colors.selected))
         // A path has no spaces; it may break after a slash.
-        .child(div().min_w_0().text_left().child(text.replace('/', "/\u{200b}")))
+        .child(div().min_w_0().text_left().line_height(relative(1.4)).child(text.replace('/', "/\u{200b}")))
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
 }

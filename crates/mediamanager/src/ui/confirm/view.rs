@@ -19,6 +19,7 @@ use super::diff::{self, Line};
 use super::parts::{bar, blank, draw, kind_color, kind_name, split};
 use super::{Choice, Dialog, Question};
 use crate::app::i18n::{number, t, tr};
+use crate::app::settings_model::SettingsModel;
 use crate::ui::theme::theme;
 use crate::ui::widgets::choices;
 use crate::ui::widgets::controls::PushButton;
@@ -161,6 +162,13 @@ impl Confirm {
         });
         self.opened = Some(Opened { change: index, content: None, _reading: reading });
         cx.notify();
+    }
+
+    /// Whether files that go or are replaced can be lost for good. No preview knows which drive has a trash.
+    fn may_delete(&self, cx: &App) -> bool {
+        let goes = |change: &FileChange| matches!(change.kind, FileChangeKind::Trashed | FileChangeKind::Replaced);
+        cx.global::<SettingsModel>().0.delete_without_trash
+            && (self.question.may_lose_files || self.changes.iter().any(goes))
     }
 
     /// "Files: 5 (New: 3, Replaced: 2)"
@@ -338,9 +346,11 @@ impl Render for Confirm {
                         .child(t("confirm.changed")),
                 )
             })
-            .children(
-                self.question.text.clone().map(|text| div().debug_selector(|| "confirm-text".into()).child(text)),
-            );
+            .children(self.question.text.clone().map(|text| div().debug_selector(|| "confirm-text".into()).child(text)))
+            .when(self.may_delete(cx), |column| {
+                let text = div().debug_selector(|| "confirm-may-delete".into()).child(t("confirm.may_delete"));
+                column.child(text.text_color(theme.colors.error))
+            });
         if self.phase == Phase::Looking {
             let text = self.waiting();
             return column.child(div().debug_selector(|| "confirm-looking".into()).text_color(muted).child(text));

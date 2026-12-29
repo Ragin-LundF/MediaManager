@@ -6,15 +6,13 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled, div, px, relative,
 };
-use mm_domain::library::{Library, LibraryKind};
 
 use super::LibraryView;
-use super::columns::{Moving, moving_label};
+use super::columns::{Moving, Table, moving_label};
 use super::facts::{cell_text, field_text};
 use crate::app::columns::Columns;
 use crate::app::field::Field;
 use crate::app::i18n::t;
-use crate::app::library_data::LibraryData;
 use crate::app::library_look::Looks;
 use crate::app::title::{Gap, Title};
 use crate::ui::theme::theme;
@@ -36,15 +34,18 @@ pub(super) fn column(field: Field, columns: &Columns) -> Column {
     }
     match field {
         Field::Title => TITLE,
-        Field::Year => Column::Fixed(56.),
+        Field::Year | Field::Discs => Column::Fixed(56.),
         Field::Runtime | Field::Added => Column::Fixed(92.),
         Field::Episodes | Field::Resolution | Field::Watched => Column::Fixed(88.),
-        Field::Codec => Column::Fixed(72.),
-        Field::Genres => Column::Flexible(120., 1.),
-        Field::Seasons | Field::Rating => Column::Fixed(70.),
-        Field::Gaps => Column::Fixed(110.),
+        Field::Codec | Field::Length | Field::Format => Column::Fixed(72.),
+        Field::Genres | Field::Label => Column::Flexible(120., 1.),
+        Field::Seasons | Field::Rating | Field::Albums => Column::Fixed(70.),
+        Field::Gaps => Column::Fixed(132.),
         Field::File => Column::Flexible(120., 2.),
         Field::Size => Column::Fixed(76.),
+        Field::Artist => Column::Flexible(140., 1.4),
+        Field::Tracks => Column::Fixed(64.),
+        Field::Folder => Column::Flexible(130., 1.),
     }
 }
 
@@ -59,30 +60,25 @@ pub fn min_width(columns: &Columns) -> f32 {
     own + (columns.shown.len() + 2) as f32 * GAP + ENDS
 }
 
-pub(super) fn gaps_of(kind: LibraryKind) -> &'static [Gap] {
-    match kind {
-        LibraryKind::Movies => Gap::MOVIES,
-        LibraryKind::Tv => Gap::SHOWS,
-        LibraryKind::Mixed => &Gap::ALL,
-    }
-}
-
 impl LibraryView {
-    pub(super) fn table_header(&self, library: &Library, columns: &Columns, cx: &mut Context<Self>) -> Div {
+    pub(super) fn table_header(&self, columns: &Columns, cx: &mut Context<Self>) -> Div {
+        let table = (self.library, self.listing(cx));
         let cells: Vec<_> = std::iter::once(&Field::Title)
             .chain(&columns.shown)
-            .map(|field| self.header_cell(*field, library, cx))
+            .map(|field| self.header_cell(*field, table, cx))
             .collect();
-        table_header(cx).child(cell(CHECK)).children(cells).child(cell(CHOOSER).child(Self::chooser(library, cx)))
+        table_header(cx).child(cell(CHECK)).children(cells).child(cell(CHOOSER).child(Self::chooser(table, cx)))
     }
 
-    fn header_cell(&self, field: Field, library: &Library, cx: &mut Context<Self>) -> Div {
+    fn header_cell(&self, field: Field, table: Table, cx: &mut Context<Self>) -> Div {
         let theme = theme(cx);
         let order = self.order;
+        let listing = table.1;
+        let text = field_text(field, listing);
         let is_current = order.by == field;
         let arrow = if field.starts_high() == order.reversed { "arrow-up" } else { "arrow-down" };
         let direction = if arrow == "arrow-up" { t("sort.ascending") } else { t("sort.descending") };
-        let label = if is_current { format!("{}, {direction}", field_text(field)) } else { field_text(field).into() };
+        let label = if is_current { format!("{text}, {direction}") } else { text.into() };
         let button = Button::new(SharedString::from(format!("sort-{field:?}")))
             .debug_selector(|| format!("sort-{field:?}"))
             .accessibility_label(label)
@@ -96,28 +92,31 @@ impl LibraryView {
             .hover(|style| style.bg(theme.colors.hover))
             .focus_visible(|style| style.border_2().border_color(theme.colors.focus))
             .map(|button| match field {
-                Field::Gaps => button.children(gaps_of(library.kind).iter().map(|gap| {
-                    slot().id(gap_icon(*gap)).tooltip(tooltip(gap_text(*gap))).child(icon(gap_icon(*gap), px(13.)))
+                Field::Gaps => button.children(listing.gaps().iter().map(|gap| {
+                    slot()
+                        .id(gap_icon(*gap))
+                        .tooltip(tooltip(gap_text(*gap, listing)))
+                        .child(icon(gap_icon(*gap), px(13.)))
                 })),
-                _ => button.child(div().truncate().line_height(relative(1.4)).child(field_text(field))),
+                _ => button.child(div().truncate().line_height(relative(1.4)).child(text)),
             })
             .when(is_current && field != Field::Gaps, |button| button.child(icon(arrow, px(13.))))
             .on_click(cx.listener(move |view, _, _, cx| {
-                Looks::change(view.library, cx, |look| look.order = look.order.choose(field));
+                let order = view.order.choose(field);
+                Looks::change(view.library, cx, |look| look.set_order(listing, order));
             }));
         let button = button.when(field != Field::Title, |button| {
-            button.on_drag(Moving(field), move |_, _, _, cx| moving_label(field, cx))
+            button.on_drag(Moving(field), move |_, _, _, cx| moving_label(field, listing, cx))
         });
-        Self::header_frame(field, library, button, cx)
+        Self::header_frame(field, table, button, cx)
     }
 
     pub(super) fn table_row(&mut self, position: usize, columns: &Columns, cx: &mut Context<Self>) -> AnyElement {
         let Some(title) = self.title(position) else { return div().into_any_element() };
         let theme = theme(cx);
         let selected = self.selection.contains(title.item());
-        let name = if title.has(Gap::Match) { title.file_name.clone() } else { title.name().to_owned().into() };
-        let library = LibraryData::global(cx).library(self.library);
-        let gaps = library.map_or(&Gap::ALL[..], |library| gaps_of(library.kind));
+        let name = if title.is_unknown() { title.file_name.clone() } else { title.name().to_owned().into() };
+        let gaps = self.listing(cx).gaps();
         let cells: Vec<_> = columns.shown.iter().map(|field| data_cell(title, *field, gaps, columns, cx)).collect();
         let tick = Button::new(("tick", position))
             .focusable(false)
@@ -164,18 +163,23 @@ fn data_cell(title: &Title, field: Field, gaps: &[Gap], columns: &Columns, cx: &
     let cell = cell(column(field, columns)).when(is_right(field), Styled::justify_end);
     match field {
         Field::Gaps => {
-            let missing: Vec<&str> = gaps.iter().filter(|gap| title.has(**gap)).map(|gap| gap_text(*gap)).collect();
+            let missing: Vec<&str> =
+                gaps.iter().filter(|gap| title.has(**gap)).map(|gap| gap_text(*gap, title.listing())).collect();
             let label = if missing.is_empty() { t("library.complete").to_owned() } else { missing.join(", ") };
             let slots = gaps.iter().map(|gap| gap_slot(title.has(*gap), theme.colors.gap, theme.colors.warn));
             cell.child(div().id("gaps").role(Role::Group).aria_label(label).flex().gap(px(4.)).children(slots))
         }
         Field::Watched if title.is_watched() => cell.child(icon("check", px(13.)).text_color(theme.colors.ok)),
         // The year read from the name of an unknown file is a guess.
-        Field::Year if title.has(Gap::Match) => cell,
+        Field::Year if title.is_unknown() => cell,
         _ => cell
-            .when(matches!(field, Field::File | Field::Runtime | Field::Genres | Field::Added), |cell| {
-                cell.text_color(theme.colors.text_muted)
-            })
+            .when(
+                matches!(
+                    field,
+                    Field::File | Field::Runtime | Field::Genres | Field::Added | Field::Label | Field::Folder
+                ),
+                |cell| cell.text_color(theme.colors.text_muted),
+            )
             .child(div().truncate().child(cell_text(title, field))),
     }
 }

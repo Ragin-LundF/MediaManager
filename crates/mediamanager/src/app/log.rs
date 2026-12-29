@@ -21,7 +21,8 @@ const WAITING: usize = 1024;
 const FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
 const LEVEL_VARIABLE: &str = "MEDIAMANAGER_LOG";
-const LEVEL: &str = "warn,MediaManager=info,mm_app=info,mm_store=info";
+// One line for each odd tag, without the file it is in, helps nobody.
+const LEVEL: &str = "warn,lofty=error,MediaManager=info,mm_app=info,mm_store=info";
 
 static WRITER: OnceLock<LogWriter> = OnceLock::new();
 

@@ -48,6 +48,12 @@ pub enum ConflictReason {
     OutsideRoot,
     /// The file cannot come along: a disc whose files lie loose among other videos would be torn apart.
     CannotMove,
+    /// The folder does not hold just one album, so it is not clear what its name should be.
+    NotOneAlbum,
+    /// Folders with this name are not seen as an album or artist: a scan takes them for a disc, or ignores them.
+    MisleadingName,
+    /// A playlist outside the folder has the old names in it.
+    Listed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +63,8 @@ pub struct RenameConflict {
     pub reason: ConflictReason,
 }
 
-/// The rename of one movie, show or episode; a show includes its seasons. An item with conflicts is skipped as a whole.
+/// The rename of one movie, show, episode, artist or album; a show includes its seasons, an album its tracks. An item
+/// with conflicts is skipped as a whole.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemRename {
     pub item: ItemRef,
@@ -103,7 +110,7 @@ pub struct RenameRun {
     pub started: Timestamp,
     pub state: RenameRunState,
     pub library_id: LibraryId,
-    /// Movies, shows and episodes.
+    /// Movies, shows, episodes, artists and albums.
     pub item_count: u32,
     /// Like `item_count`, but all episodes of a show count as the show.
     pub title_count: u32,

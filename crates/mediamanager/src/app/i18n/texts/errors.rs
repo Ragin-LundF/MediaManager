@@ -15,8 +15,27 @@ pub const TEXTS: &[Text] = &[
     ),
     (
         "error.data_folder",
-        "The folder for the data of the app cannot be used. Check its permissions.",
-        "Der Datenordner der App ist nicht benutzbar. Prüfe seine Rechte.",
+        "The folder for the data of the app cannot be used. Make room on its drive, or check its permissions.",
+        "Der Datenordner der App ist nicht benutzbar. Schaffe Platz auf seinem Laufwerk oder prüfe seine Rechte.",
+    ),
+    (
+        "error.before_update",
+        "This version of the app has to update your library, and makes a copy of it first. That copy failed, so nothing \
+         was changed. Make room on the drive, or check the permissions of the folder for the data of the app, and start \
+         again.",
+        "Diese Version der App muss deine Bibliothek aktualisieren und legt vorher eine Kopie an. Das ging schief, deshalb \
+         wurde nichts geändert. Schaffe Platz auf dem Laufwerk oder prüfe die Rechte des Datenordners der App, und starte \
+         neu.",
+    ),
+    (
+        "error.ends_early",
+        "The end of the file is missing. The video may be damaged.",
+        "Das Ende der Datei fehlt. Das Video könnte beschädigt sein.",
+    ),
+    (
+        "error.cannot_check",
+        "Not checked: these files do not say how long they should be. Most MKV, WebM, MP4 and MOV files do.",
+        "Nicht geprüft: Diese Dateien geben nicht an, wie lang sie sein müssen. Die meisten MKV, WebM, MP4 und MOV tun es.",
     ),
     ("error.keychain", "The keychain refused access.", "Der Schlüsselbund hat den Zugriff verweigert."),
     ("error.database", "The library file cannot be read.", "Die Bibliotheksdatei ist nicht lesbar."),
@@ -73,6 +92,11 @@ pub const TEXTS: &[Text] = &[
         "Dieses Laufwerk hat keinen nutzbaren Papierkorb, deshalb ist die alte Datei geblieben. Schalte auf einem NAS den Papierkorb des freigegebenen Ordners ein, oder erlaube in Einstellungen, System das endgültige Löschen.",
     ),
     (
+        "error.deleted_in_part",
+        "Only some of its files could be deleted, for good. The log names them. The rest stayed.",
+        "Nur ein Teil der Dateien ließ sich löschen, und das endgültig. Das Protokoll nennt sie. Der Rest ist geblieben.",
+    ),
+    (
         "error.in_trash",
         "The rename put this in the Trash, and it is still there. Put it back yourself if you need it.",
         "Das hat die Umbenennung in den Papierkorb gelegt, und dort liegt es noch. Hole es selbst zurück, wenn du es brauchst.",
@@ -84,6 +108,16 @@ pub const TEXTS: &[Text] = &[
     ),
     ("error.invalid_path", "This path cannot be used.", "Dieser Pfad ist nicht benutzbar."),
     ("error.invalid_data", "The content cannot be read.", "Der Inhalt ist nicht lesbar."),
+    (
+        "error.not_an_artist",
+        "This folder is a category, not an artist, but media servers take it for one because of this file. It stays as it is.",
+        "Dieser Ordner ist eine Kategorie, kein Interpret, aber Medienserver halten ihn wegen dieser Datei für einen. Sie bleibt, wie sie ist.",
+    ),
+    (
+        "error.no_own_folder",
+        "It has no folder for itself alone, so there is no place for its files.",
+        "Es hat keinen Ordner für sich allein, deshalb gibt es keinen Platz für die Dateien.",
+    ),
     (
         "error.tool_missing",
         "ffprobe is not installed. Install FFmpeg to read video details.",
@@ -133,8 +167,14 @@ pub const TEXTS: &[Text] = &[
         "Another sync came first. Compare again when it is done.",
         "Ein anderer Abgleich kam zuvor. Vergleiche noch einmal, wenn er fertig ist.",
     ),
+    ("error.stopped", "Cancelled.", "Abgebrochen."),
     ("error.no_match", "No title fits well enough.", "Kein Titel passt gut genug."),
     ("error.no_title", "A title is needed.", "Ein Titel ist nötig."),
+    (
+        "error.other_artist",
+        "The tags of the tracks say who the artist is. Here only the spelling of the name can change.",
+        "Die Tags der Titel sagen, wer der Interpret ist. Hier lässt sich nur die Schreibweise ändern.",
+    ),
     ("error.locked", "This title is locked.", "Dieser Titel ist gesperrt."),
     (
         "error.episode_locked",

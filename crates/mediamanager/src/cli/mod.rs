@@ -3,7 +3,7 @@
 mod arguments;
 mod run;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

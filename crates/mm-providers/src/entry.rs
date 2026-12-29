@@ -26,6 +26,28 @@ pub struct Watched {
     pub last: Option<Timestamp>,
 }
 
+/// A movie or an episode that was watched, as a media server knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Play {
+    /// Of the movie or show, for the user.
+    pub title: String,
+    /// Of the movie or show.
+    pub ids: Vec<ExternalId>,
+    /// `None` for a movie.
+    pub episode: Option<PlayedEpisode>,
+    pub watched: Watched,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayedEpisode {
+    /// In the order of the server.
+    pub number: Option<EpisodeNumber>,
+    /// Its own; in a file with several episodes, those of the first.
+    pub ids: Vec<ExternalId>,
+    /// Number of the last episode in the file, if it holds several. Some in between may be missing.
+    pub last: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rated {
     /// 1 to 10.

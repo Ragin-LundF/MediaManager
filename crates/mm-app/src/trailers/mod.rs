@@ -123,7 +123,7 @@ fn get_missing(
     match (target, Place::load(core, item)) {
         // Parts of a show have no trailer of their own.
         (Target::Show(_, picked), _) if !picked.show => Ok(()),
-        (Target::Set(_), _) => Ok(()),
+        (Target::Set(_) | Target::Album(_) | Target::Artist(_), _) => Ok(()),
         (_, Ok(place)) if place.has_trailer(core) => Ok(()),
         (_, Ok(place)) => {
             // Whether it can be placed at all turns out before the download.
@@ -233,7 +233,7 @@ impl Place {
                 let (name, metadata) = (show_trailer(extension), show.metadata);
                 (metadata.title, show.library_id, show.root_id, show.folder, name, show.files, metadata.trailers)
             }
-            ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => return Err(Error::NotFound),
+            _ => return Err(Error::NotFound),
         };
         let root = Scope::load(store, library)?.open_root(root_id)?;
         let trailers = trailers.into_iter().filter(|trailer| watch_link(&trailer.url).is_some()).collect();

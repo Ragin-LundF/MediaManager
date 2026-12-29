@@ -39,6 +39,16 @@ pub fn media_info(json: &[u8], file: &Path) -> Result<Probed, ProbeError> {
     Ok(Probed { info, video_index: video.and_then(|video| integer(&video["index"])).unwrap_or(0) })
 }
 
+/// `AVERROR_INVALIDDATA`: the only error that is about the content. A drive that does not answer, a file that is gone
+/// and a missing permission have other codes.
+const INVALID_DATA: i64 = -1_094_995_529;
+
+/// Whether `ffprobe` gave up because of what is in the file.
+pub fn is_invalid_data(json: &[u8]) -> bool {
+    let root: Value = serde_json::from_slice(json).unwrap_or_default();
+    root["error"]["code"].as_i64() == Some(INVALID_DATA)
+}
+
 /// Whether the frame answer carries the SMPTE 2094-40 metadata.
 pub fn has_hdr10_plus(json: &[u8]) -> bool {
     let root: Value = serde_json::from_slice(json).unwrap_or_default();

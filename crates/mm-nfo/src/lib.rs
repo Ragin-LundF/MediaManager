@@ -12,6 +12,7 @@ mod text;
 mod xml;
 
 pub mod movies;
+pub mod music;
 pub mod sets;
 pub mod tv;
 

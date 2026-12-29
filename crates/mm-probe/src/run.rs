@@ -1,7 +1,7 @@
 //! Runs a program with a time limit, an output limit and a cancel flag.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
@@ -11,13 +11,13 @@ use crate::ProbeError;
 
 const POLL: Duration = Duration::from_millis(10);
 
-/// The standard output of a successful run.
+/// The standard output, and how the program ended.
 pub fn capture(
     mut command: Command,
     timeout: Duration,
     max_bytes: usize,
     cancel: &AtomicBool,
-) -> Result<Vec<u8>, ProbeError> {
+) -> Result<(ExitStatus, Vec<u8>), ProbeError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(ProbeError::Cancelled);
     }
@@ -46,8 +46,10 @@ pub fn capture(
         }
         if output.is_some() {
             match child.try_wait() {
-                Ok(Some(status)) if !status.success() => break Err(ProbeError::Failed(status)),
-                Ok(Some(_)) => break output.take().unwrap_or(Ok(Vec::new())).map_err(ProbeError::Io),
+                Ok(Some(status)) => {
+                    let output = output.take().unwrap_or(Ok(Vec::new()));
+                    break output.map(|bytes| (status, bytes)).map_err(ProbeError::Io);
+                }
                 Ok(None) => {}
                 Err(error) => break Err(error.into()),
             }

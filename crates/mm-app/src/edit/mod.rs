@@ -9,13 +9,15 @@ use mm_domain::jobs::ItemError;
 use mm_domain::locks::LockedFields;
 use mm_domain::metadata::UserState;
 use mm_domain::movies::Movie;
+use mm_domain::music::{Album, Artist};
 use mm_domain::tv::{Episode, Season, Show};
+use mm_scan::music::artist_key;
 
 pub(crate) use fields::Fields;
 
 use crate::app::Core;
 use crate::items::{Picked, Scope};
-use crate::nfo::{NfoMode, save_movie};
+use crate::nfo::{NfoMode, save_movie, save_music_album, save_music_artist};
 use crate::series::Series;
 use crate::sets::Sets;
 use crate::{App, AppEvent, Error, Files, Reply, Result};
@@ -106,6 +108,42 @@ impl App {
             })?;
             let item = series.episodes.into_iter().find(|episode| episode.id == id).ok_or(Error::NotFound)?;
             Ok(Saved { item, problems })
+        })
+    }
+
+    /// Stores the changed metadata and locks of an album, like [`Self::save_movie`].
+    pub fn save_album(&self, before: Album, after: Album, files: Files) -> Reply<Saved<Album>> {
+        self.change(files, ItemRef::Album(before.id), move |core| {
+            require_title(&after.metadata.title)?;
+            let id = before.id;
+            let mut album = core.store.album(id)?.ok_or(Error::NotFound)?;
+            album.metadata.take_changes(&before.metadata, &after.metadata);
+            lock(&mut album.locked, &before.locked, &after.locked);
+            let scope = Scope::load(&core.store, album.library_id)?;
+            let problems = save_music_album(core, &scope, album, core.store.tracks(id)?, NfoMode::Auto)?;
+            core.events.send(AppEvent::ItemsChanged(scope.library.id));
+            Ok(Saved { item: core.store.album(id)?.ok_or(Error::NotFound)?, problems })
+        })
+    }
+
+    /// Stores the changed metadata and locks of an artist, like [`Self::save_movie`]. Fails with
+    /// [`Error::OtherArtist`] when the name is not just spelled differently.
+    pub fn save_artist(&self, before: Artist, after: Artist, files: Files) -> Reply<Saved<Artist>> {
+        self.change(files, ItemRef::Artist(before.id), move |core| {
+            require_title(&after.metadata.name)?;
+            let id = before.id;
+            let mut artist = core.store.artist(id)?.ok_or(Error::NotFound)?;
+            let key = artist_key(&artist.metadata.name);
+            artist.metadata.take_changes(&before.metadata, &after.metadata);
+            // With another name, the next scan would not find the artist again.
+            if artist_key(&artist.metadata.name) != key {
+                return Err(Error::OtherArtist);
+            }
+            lock(&mut artist.locked, &before.locked, &after.locked);
+            let scope = Scope::load(&core.store, artist.library_id)?;
+            let problems = save_music_artist(core, &scope, artist, NfoMode::Auto)?;
+            core.events.send(AppEvent::ItemsChanged(scope.library.id));
+            Ok(Saved { item: core.store.artist(id)?.ok_or(Error::NotFound)?, problems })
         })
     }
 }

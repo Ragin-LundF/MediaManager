@@ -12,11 +12,12 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 use mm_app::{
-    FANART_TV_ATTRIBUTION, FANART_TV_URL, OMDB_ATTRIBUTION, OMDB_URL, OPENSUBTITLES_ATTRIBUTION, OPENSUBTITLES_URL,
+    DISCOGS_ATTRIBUTION, DISCOGS_URL, FANART_TV_ATTRIBUTION, FANART_TV_URL, MUSICBRAINZ_ATTRIBUTION, MUSICBRAINZ_URL,
+    OMDB_ATTRIBUTION, OMDB_URL, OPENSUBTITLES_ATTRIBUTION, OPENSUBTITLES_URL, THEAUDIODB_ATTRIBUTION, THEAUDIODB_URL,
     TMDB_ATTRIBUTION, TMDB_URL, TVDB_ATTRIBUTION, TVDB_URL, TVMAZE_ATTRIBUTION, TVMAZE_URL,
 };
 
-use mm_domain::languages::{REGIONAL, is_wanted_language};
+use mm_domain::languages::{LANGUAGES, subtitle_languages};
 use subtitles::SubtitleRows;
 
 use super::edits::{change_settings, settings};
@@ -24,12 +25,6 @@ use super::row::{SettingRow, explanation, section};
 use super::{Goal, Group, Show};
 use crate::app::i18n::{language, t};
 use crate::ui::widgets::controls::{PushButton, Segment, segments, select, toggle};
-
-/// The languages offered for texts, by code.
-pub const LANGUAGES: [&str; 22] = [
-    "de", "en", "fr", "es", "it", "nl", "pt", "pl", "cs", "da", "sv", "no", "fi", "hu", "tr", "ru", "uk", "ar", "hi",
-    "ja", "ko", "zh",
-];
 
 /// Countries whose age ratings are offered, with the text key of their name.
 const COUNTRIES: [(&str, &str); 14] = [
@@ -54,6 +49,8 @@ pub struct SourcesPane {
     tvdb: Entity<KeyField>,
     fanart: Entity<KeyField>,
     omdb: Entity<KeyField>,
+    audiodb: Entity<KeyField>,
+    discogs: Entity<KeyField>,
     subtitles: Entity<SubtitleRows>,
     show: Show,
 }
@@ -67,6 +64,8 @@ impl SourcesPane {
             tvdb: key(&key::TVDB),
             fanart: key(&key::FANART_TV),
             omdb: key(&key::OMDB),
+            audiodb: key(&key::THEAUDIODB),
+            discogs: key(&key::DISCOGS),
             subtitles,
             show,
         }
@@ -92,6 +91,12 @@ impl Render for SourcesPane {
             .child(credit("omdb", OMDB_ATTRIBUTION, OMDB_URL, cx))
             .child(SettingRow::new("settings.tvmaze").detail(t("settings.no_key_needed")))
             .child(credit("tvmaze", TVMAZE_ATTRIBUTION, TVMAZE_URL, cx))
+            .child(SettingRow::new("settings.musicbrainz").detail(t("settings.musicbrainz_detail")))
+            .child(credit("musicbrainz", MUSICBRAINZ_ATTRIBUTION, MUSICBRAINZ_URL, cx))
+            .child(self.audiodb.clone())
+            .child(credit("audiodb", THEAUDIODB_ATTRIBUTION, THEAUDIODB_URL, cx))
+            .child(self.discogs.clone())
+            .child(credit("discogs", DISCOGS_ATTRIBUTION, DISCOGS_URL, cx))
             .child(section(t("settings.combining"), cx))
             .children(order::rows(scrape, cx))
             .child(section(t("settings.languages"), cx))
@@ -122,8 +127,7 @@ pub fn subtitle_language_choices(
     current: &str,
     on_choose: impl Fn(&'static str, &mut App) + Clone + 'static,
 ) -> Vec<Segment> {
-    let regions = |code| REGIONAL.into_iter().filter(move |region| is_wanted_language(code, region));
-    choices(LANGUAGES.into_iter().flat_map(|code| std::iter::once(code).chain(regions(code))), current, on_choose)
+    choices(subtitle_languages(), current, on_choose)
 }
 
 fn choices(
@@ -187,7 +191,7 @@ fn trailer_quality(cx: &App) -> SettingRow {
 
 /// The text a source asks for, as it wants it, with its address.
 fn credit(id: &'static str, text: &'static str, url: &'static str, cx: &App) -> impl IntoElement + use<> {
-    div().flex().items_center().gap(px(8.)).py(px(6.)).child(explanation(text, cx).flex_1()).child(
+    div().flex().items_center().gap(px(8.)).py(px(6.)).child(explanation(text, cx).flex_1().min_w_0()).child(
         PushButton::new(id, url.trim_start_matches("https://").trim_end_matches('/'))
             .quiet()
             .with_icon("external-link")

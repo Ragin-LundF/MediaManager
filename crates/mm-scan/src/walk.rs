@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mm_domain::files::FileRole;
 use mm_domain::ids::Timestamp;
@@ -34,6 +34,7 @@ pub struct Problem {
 }
 
 pub struct Walker<'a, 's> {
+    kind: LibraryKind,
     root: &'a Path,
     /// Folded.
     skipped_folders: Vec<String>,
@@ -61,6 +62,7 @@ impl<'a, 's> Walker<'a, 's> {
         on_progress: &'a (dyn Fn(ScanProgress<'_>) + Sync),
     ) -> Self {
         Self {
+            kind: request.kind,
             root: &request.root.path,
             skipped_folders: request.skipped_folders.iter().map(|name| names::folded(name)).collect(),
             part,
@@ -121,7 +123,7 @@ impl<'a, 's> Walker<'a, 's> {
             self.add_problem(path, ErrorCode::InvalidPath);
             return None;
         };
-        if names::is_ignored(&name) {
+        if names::is_ignored_in(&name, self.kind) {
             return None;
         }
         self.read_named(&path, name, entry, real_roots).unwrap_or_else(|error| {
@@ -165,7 +167,7 @@ impl<'a, 's> Walker<'a, 's> {
     }
 
     pub fn is_skipped(&self, folder: &str) -> bool {
-        names::is_ignored_folder(folder) || self.skipped_folders.contains(&names::folded(folder))
+        names::is_ignored_folder_in(folder, self.kind) || self.skipped_folders.contains(&names::folded(folder))
     }
 
     /// `None` for a folder that is not scanned.
@@ -257,11 +259,13 @@ pub fn is_disc_folder(name: &str) -> bool {
 /// Time of the last change as the library stores it.
 #[must_use]
 pub fn modified_of(metadata: &Metadata) -> Timestamp {
-    let Ok(modified) = metadata.modified() else {
-        return Timestamp(0);
-    };
+    metadata.modified().map_or(Timestamp(0), timestamp_of)
+}
+
+#[must_use]
+pub fn timestamp_of(time: SystemTime) -> Timestamp {
     let seconds = |duration: std::time::Duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
-    Timestamp(match modified.duration_since(UNIX_EPOCH) {
+    Timestamp(match time.duration_since(UNIX_EPOCH) {
         Ok(after) => seconds(after),
         Err(before) => -seconds(before.duration()),
     })

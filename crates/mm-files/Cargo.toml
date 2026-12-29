@@ -9,7 +9,10 @@ description = "Safe writes, journalled rename and undo, OS trash, image download
 [dependencies]
 mm-domain.workspace = true
 image.workspace = true
+# Only the second opinion on MP3 tags the app has written itself.
+lofty.workspace = true
 reqwest.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

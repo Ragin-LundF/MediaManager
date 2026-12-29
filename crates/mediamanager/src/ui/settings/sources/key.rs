@@ -6,7 +6,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
 };
-use mm_app::{OPENSUBTITLES_KEY_URL, Secret};
+use mm_app::{DISCOGS_TOKEN_URL, OPENSUBTITLES_KEY_URL, Secret};
 use mm_domain::metadata::Provider;
 
 use crate::app::backend::{Backend, error_text};
@@ -28,7 +28,9 @@ pub struct Service {
 }
 
 /// The keychain answered, or has another key now.
-pub struct KeyChanged;
+pub struct KeyChanged {
+    pub is_another: bool,
+}
 
 impl EventEmitter<KeyChanged> for KeyField {}
 
@@ -63,6 +65,22 @@ pub static OMDB: Service = Service {
     not_set: "settings.omdb_not_set",
     placeholder: "settings.plain_key_placeholder",
     page: Some("https://www.omdbapi.com/apikey.aspx"),
+};
+pub static THEAUDIODB: Service = Service {
+    secret: Secret::Source(Provider::TheAudioDb),
+    name: "TheAudioDB",
+    row: "settings.audiodb_key",
+    not_set: "settings.audiodb_not_set",
+    placeholder: "settings.plain_key_placeholder",
+    page: Some("https://www.theaudiodb.com/pricing"),
+};
+pub static DISCOGS: Service = Service {
+    secret: Secret::Source(Provider::Discogs),
+    name: "Discogs",
+    row: "settings.discogs_key",
+    not_set: "settings.discogs_not_set",
+    placeholder: "settings.discogs_placeholder",
+    page: Some(DISCOGS_TOKEN_URL),
 };
 
 pub static SUBTITLES: Service = Service {
@@ -138,7 +156,7 @@ impl KeyField {
                 let _ = field.update(cx, |field, cx| {
                     field.is_set = Some(*answer.as_ref().unwrap_or(&false));
                     field.problem = answer.err().map(|error| error_text(&error));
-                    cx.emit(KeyChanged);
+                    cx.emit(KeyChanged { is_another: false });
                     cx.notify();
                 });
             })
@@ -217,7 +235,7 @@ impl KeyField {
                         field.is_set = Some(is_set);
                         field.is_replacing = false;
                         field.clear(window, cx);
-                        cx.emit(KeyChanged);
+                        cx.emit(KeyChanged { is_another: true });
                         if is_set {
                             field.test(cx);
                         }

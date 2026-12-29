@@ -171,7 +171,7 @@ fn merge(core: &Core, id: MovieId, others: &[MovieId]) -> Outcome {
 }
 
 /// The version of a video as the paths of its parts.
-fn version_of(files: &[MediaFile], video: MediaFileId) -> Option<HashSet<PathBuf>> {
+pub(crate) fn version_of(files: &[MediaFile], video: MediaFileId) -> Option<HashSet<PathBuf>> {
     let path = &files.iter().find(|file| file.id == video && file.role == FileRole::Video)?.path;
     version_paths(files).into_iter().find(|paths| paths.contains(path))
 }
@@ -260,7 +260,7 @@ fn behind_title(name: &str, parsed: &ParsedName) -> Option<String> {
 
 /// A movie that got a folder of its own, or shares one now, uses other names for its files. `movies` are about to be
 /// stored, and `gone` to be removed.
-fn set_layouts(store: &Store, movies: &mut [Movie], gone: &[ItemRef]) -> mm_store::Result<()> {
+pub(crate) fn set_layouts(store: &Store, movies: &mut [Movie], gone: &[ItemRef]) -> mm_store::Result<()> {
     let known = store.known_files(movies[0].library_id)?;
     let ours: Vec<ItemRef> = movies.iter().map(|movie| ItemRef::Movie(movie.id)).chain(gone.iter().copied()).collect();
     let layouts: Vec<_> = movies
@@ -336,7 +336,7 @@ fn place_of(files: &[MediaFile]) -> Option<(PathBuf, MovieLayout)> {
 }
 
 /// A movie whose last video in its folder is gone lies where the others are.
-fn settle(movie: &mut Movie) {
+pub(crate) fn settle(movie: &mut Movie) {
     let mut home = videos(&movie.files).filter(|video| movie.is_home(&video.path));
     let is_disc = !matches!(movie.layout, MovieLayout::OwnFolder | MovieLayout::SharedFolder);
     let is_right = if is_disc { home.any(|video| disc_of(&video.path).is_some()) } else { home.next().is_some() };

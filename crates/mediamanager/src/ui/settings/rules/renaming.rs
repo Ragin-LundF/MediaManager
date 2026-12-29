@@ -22,6 +22,7 @@ use crate::ui::widgets::controls::{PushButton, Segment, icon, input, select};
 
 const MOVIES: [TemplateKind; 2] = [TemplateKind::MovieFolder, TemplateKind::MovieFile];
 const SERIES: [TemplateKind; 3] = [TemplateKind::ShowFolder, TemplateKind::SeasonFolder, TemplateKind::EpisodeFile];
+const MUSIC: [TemplateKind; 3] = [TemplateKind::ArtistFolder, TemplateKind::AlbumFolder, TemplateKind::TrackFile];
 
 pub struct RenamingPane {
     scope: Entity<Scope>,
@@ -86,8 +87,8 @@ fn change_profile(id: u32, edit: impl FnOnce(&mut RenameProfile), cx: &mut App) 
 
 impl RenamingPane {
     pub fn new(scope: Entity<Scope>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let fields: Vec<_> =
-            MOVIES.into_iter().chain(SERIES).map(|kind| (kind, cx.new(|cx| InputState::new(window, cx)))).collect();
+        let kinds = MOVIES.into_iter().chain(SERIES).chain(MUSIC);
+        let fields: Vec<_> = kinds.map(|kind| (kind, cx.new(|cx| InputState::new(window, cx)))).collect();
         let name = cx.new(|cx| InputState::new(window, cx));
         let unwanted = cx.new(|cx| InputState::new(window, cx).placeholder("*.txt, *.url"));
         let all = fields.iter().map(|(_, state)| state).chain([&name, &unwanted]);
@@ -298,12 +299,14 @@ impl RenamingPane {
             .enumerate()
             .map(|(depth, kind)| path_line(depth, "folder", name(*kind).replace('/', " / ")))
             .collect();
+        let (symbol, ending) =
+            if *file == TemplateKind::TrackFile { ("music", "flac") } else { ("clapperboard", "mkv") };
         result_box(cx)
             .debug_selector(|| "template result".into())
             .mt(px(16.))
             .child(div().mb(px(6.)).font_weight(FontWeight::BOLD).child(t("settings.result")))
             .children(folders)
-            .child(path_line(kinds.len() - 1, "clapperboard", format!("{}.mkv", name(*file))))
+            .child(path_line(kinds.len() - 1, symbol, format!("{}.{ending}", name(*file))))
     }
 }
 
@@ -318,6 +321,9 @@ impl Render for RenamingPane {
             .child(section(t("settings.series"), cx))
             .children(SERIES.map(|kind| self.field(kind, cx)))
             .child(self.result(&SERIES, cx))
+            .child(section(t("settings.music"), cx))
+            .children(MUSIC.map(|kind| self.field(kind, cx)))
+            .child(self.result(&MUSIC, cx))
             .child(section(t("settings.after_rename"), cx))
             .child(self.unwanted_row(cx))
             .child(explanation(t("settings.template_help"), cx).mt(px(16.)))
@@ -385,6 +391,9 @@ fn of(templates: &mut RenameTemplates, kind: TemplateKind) -> &mut String {
         TemplateKind::ShowFolder => &mut templates.show_folder,
         TemplateKind::SeasonFolder => &mut templates.season_folder,
         TemplateKind::EpisodeFile => &mut templates.episode_file,
+        TemplateKind::ArtistFolder => &mut templates.artist_folder,
+        TemplateKind::AlbumFolder => &mut templates.album_folder,
+        TemplateKind::TrackFile => &mut templates.track_file,
     }
 }
 
@@ -395,6 +404,9 @@ fn template_text(kind: TemplateKind) -> &'static str {
         TemplateKind::ShowFolder => "settings.show_folder",
         TemplateKind::SeasonFolder => "settings.season_folder",
         TemplateKind::EpisodeFile => "settings.episode_file",
+        TemplateKind::ArtistFolder => "settings.artist_folder",
+        TemplateKind::AlbumFolder => "settings.album_folder",
+        TemplateKind::TrackFile => "settings.track_file",
     }
 }
 

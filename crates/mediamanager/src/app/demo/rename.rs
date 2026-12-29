@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui_kit::App;
-use mm_domain::ids::{ItemRef, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
+use mm_domain::ids::{AlbumId, ItemRef, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
 use mm_domain::rename::{
     ConflictReason, ItemRename, JournaledOperation, RenameConflict, RenameOperation, RenamePlan, RenameRun,
     RenameRunState,
@@ -20,11 +20,37 @@ pub fn preview(items: &[ItemRef], cx: &App) -> Planned {
     let titles = items.iter().filter_map(|item| Some(data.find(*item)?.1));
     // Asked for one title, it is shown even if its name is right.
     let titles = titles.filter(|title| items.len() == 1 || title.has(Gap::Name));
-    let items = titles.enumerate().map(|(index, title)| item(index, title.item(), title.name(), title.year()));
-    Planned { plan: RenamePlan { items: items.collect(), ..RenamePlan::default() }, shows: HashMap::new() }
+    let items = titles.enumerate().filter_map(|(index, title)| match title.item() {
+        ItemRef::Album(id) => album(index, id, cx),
+        item => Some(movie(index, item, title.name(), title.year())),
+    });
+    Planned { plan: RenamePlan { items: items.collect(), ..RenamePlan::default() }, owners: HashMap::new() }
 }
 
-fn item(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRename {
+fn album(index: usize, id: AlbumId, cx: &App) -> Option<ItemRename> {
+    let (album, tracks) = super::music::album(id, cx)?;
+    let title = &album.metadata.title;
+    let new =
+        album.folder.with_file_name(album.metadata.year.map_or(title.clone(), |year| format!("{title} ({year})")));
+    let mut operations = vec![RenameOperation::Move { from: album.folder.clone(), to: new.clone() }];
+    operations.extend(tracks.iter().filter_map(|track| {
+        let old = track.files[0].path.strip_prefix(&album.folder).ok()?;
+        let name = old.file_name()?.to_str()?.replacen(' ', " - ", 1);
+        Some(RenameOperation::Move { from: new.join(old), to: new.join(old.with_file_name(name)) })
+    }));
+    let conflicts = (index == 2).then_some(RenameConflict { path: new, reason: ConflictReason::TargetExists });
+    Some(ItemRename {
+        item: ItemRef::Album(id),
+        also: Vec::new(),
+        root_id: album.root_id,
+        operations,
+        conflicts: conflicts.into_iter().collect(),
+        stays: Vec::new(),
+        stamp: 0,
+    })
+}
+
+fn movie(index: usize, item: ItemRef, name: &str, year: Option<u16>) -> ItemRename {
     let year = year.unwrap_or(1984);
     let old = name.to_lowercase().replace(' ', ".");
     let folder = PathBuf::from(format!("{old}.{year}.1080p.BluRay-GRP"));
@@ -58,7 +84,7 @@ pub fn operations(run: RenameRunId) -> Vec<JournaledOperation> {
     let first = usize::try_from(run.0).unwrap_or_default() % names.len();
     let names = names.iter().cycle().skip(first).take(names.len()).enumerate();
     let items = names.flat_map(|(index, name)| {
-        let item = item(0, ItemRef::Movie(MovieId(0)), name, Some(1984 + u16::try_from(index).unwrap_or_default()));
+        let item = movie(0, ItemRef::Movie(MovieId(0)), name, Some(1984 + u16::try_from(index).unwrap_or_default()));
         item.operations.into_iter().map(move |operation| (item.item, operation))
     });
     items

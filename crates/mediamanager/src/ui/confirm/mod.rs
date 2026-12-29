@@ -29,6 +29,7 @@ const DEMO_TITLES: usize = 400;
 pub type Asked<T> = Task<Option<Result<T>>>;
 
 #[derive(Debug, Clone, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct Question {
     title: SharedString,
     text: Option<SharedString>,
@@ -37,6 +38,7 @@ pub struct Question {
     can_keep_files: bool,
     is_always_asked: bool,
     is_dangerous: bool,
+    may_lose_files: bool,
 }
 
 impl Question {
@@ -55,9 +57,9 @@ impl Question {
         self
     }
 
-    /// Adds a paragraph to the text.
-    pub fn warn(mut self, text: &str) -> Self {
-        self.text = Some(self.text.map_or_else(|| text.to_owned(), |before| format!("{before}\n\n{text}")).into());
+    /// Files can go to the trash or be replaced. A list of files says so by itself.
+    pub fn may_lose_files(mut self, may_lose: bool) -> Self {
+        self.may_lose_files = may_lose;
         self
     }
 

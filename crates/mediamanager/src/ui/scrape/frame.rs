@@ -52,17 +52,22 @@ impl MatchPage {
                 )
                 .child(div().min_w_0().truncate().text_color(theme.colors.text_muted).child(text))
         }));
-        let no_title = t(if self.is_show() { "match.no_series" } else { "match.no_movie" });
-        let mut buttons = vec![
-            PushButton::new("no-title", no_title)
-                .key("N")
-                .on_click(cx.listener(|page, _, window, cx| page.no_title(window, cx)))
-                .into_any_element(),
+        let mut buttons = Vec::new();
+        if !self.is_music(cx) {
+            let no_title = t(if self.is_show() { "match.no_series" } else { "match.no_movie" });
+            buttons.push(
+                PushButton::new("no-title", no_title)
+                    .key("N")
+                    .on_click(cx.listener(|page, _, window, cx| page.no_title(window, cx)))
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
             PushButton::new("skip", t("match.skip"))
                 .key("S")
                 .on_click(cx.listener(|page, _, window, cx| page.skip(window, cx)))
                 .into_any_element(),
-        ];
+        );
         if !self.results().is_empty() {
             buttons.push(
                 PushButton::new("primary", tr("match.take", &[("n", &(self.chosen + 1))]))
@@ -79,23 +84,27 @@ impl MatchPage {
 
     /// Nothing is open any more.
     pub(super) fn done(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_music = self.is_music(cx);
+        let done = t(if is_music { "match.music_done" } else { "match.done" });
         if self.queue.len() == 0 {
             let is_loading = self.titles.is_none();
             let (title, text) = if is_loading {
                 (t("library.loading"), String::new())
             } else {
-                (t("match.nothing"), t("match.nothing_text").to_owned())
+                (if is_music { done } else { t("match.nothing") }, t("match.nothing_text").to_owned())
             };
             return empty(title, &text, true, Vec::new(), cx).into_any_element();
         }
         let count = |is_counted: fn(&Fate) -> bool| self.queue.entries().filter(|(_, e)| is_counted(&e.fate)).count();
         let on_shelf = count(|fate| matches!(fate, Fate::Taken(_) | Fate::Matched));
-        let mut text = tr("match.done_text", &[("n", &number(on_shelf))]);
+        let mut text =
+            tr(if is_music { "match.music_done_text" } else { "match.done_text" }, &[("n", &number(on_shelf))]);
         let skipped = count(|fate| *fate == Fate::Skipped);
         if skipped > 0 {
             text = format!("{text} {}", tr("match.done_skipped", &[("n", &number(skipped))]));
         }
-        let title = if skipped > 0 { t("match.through") } else { t("match.done") };
+        let through = if is_music { "match.music_through" } else { "match.through" };
+        let title = if skipped > 0 { t(through) } else { done };
         let back = PushButton::new("primary", t("match.leave"))
             .primary()
             .large()

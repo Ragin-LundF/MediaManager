@@ -1,0 +1,57 @@
+{
+ "name": "Foxes",
+ "mbid_id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+ "artistthumb": [
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/music/t/other.jpg",
+   "likes": "1"
+  },
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/music/t/liked.jpg",
+   "likes": "4"
+  }
+ ],
+ "artistbackground": [
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/music/b/b.jpg",
+   "likes": "0"
+  }
+ ],
+ "hdmusiclogo": [
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/music/l/big.png",
+   "likes": "0"
+  }
+ ],
+ "musiclogo": [
+  {
+   "id": "1",
+   "url": "https://assets.fanart.tv/fanart/music/l/small.png",
+   "likes": "9"
+  }
+ ],
+ "albums": {
+  "1b022e01-4da6-387b-8658-8678046e4cef": {
+   "albumcover": [
+    {
+     "id": "1",
+     "url": "https://assets.fanart.tv/fanart/music/a/cover.jpg",
+     "likes": "3"
+    }
+   ],
+   "cdart": [
+    {
+     "id": "1",
+     "url": "https://assets.fanart.tv/fanart/music/a/disc.png",
+     "likes": "0",
+     "disc": "1",
+     "size": "1000"
+    }
+   ]
+  }
+ }
+}

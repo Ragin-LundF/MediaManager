@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::rename::ConflictReason;
 
 use super::plan;
 use crate::Result;
@@ -22,7 +23,7 @@ pub(crate) struct WrongNames(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    /// Movies, shows and episodes; a show also for its episodes.
+    /// Movies, shows, episodes, artists and albums; a show also for its episodes, and albums also for their artist.
     items: Arc<HashSet<(LibraryId, ItemRef)>>,
     /// The change the items are from.
     count: Option<u64>,
@@ -108,14 +109,23 @@ fn find(core: &Core) -> Result<HashSet<(LibraryId, ItemRef)>> {
         let movies = store.movie_rows(Some(library.id))?.into_iter().filter(|movie| !movie.hidden && !movie.gone);
         let whole = || Picked { show: true, ..Picked::default() };
         let shows = store.show_rows(Some(library.id))?.into_iter().filter(|show| !show.hidden && !show.gone);
+        let mut albums = store.stored_albums(library.id)?;
+        albums.retain(|album| !album.is_gone);
         let targets: Vec<Target> = movies
             .map(|movie| Target::Movie(movie.id))
             .chain(shows.map(|show| Target::Show(show.id, whole())))
+            .chain(albums.iter().map(|album| Target::Album(album.id)))
             .collect();
-        for item in plan(store, &scope, &targets)?.items {
+        for item in plan(store, &scope, &targets, false)?.items {
+            // Nobody knows which name it should have.
+            if item.conflicts.iter().any(|conflict| conflict.reason == ConflictReason::NotOneAlbum) {
+                continue;
+            }
             for owner in std::iter::once(item.item).chain(item.also) {
                 wrong.insert((library.id, owner));
                 wrong.extend(store.show_of(owner)?.map(|show| (library.id, ItemRef::Show(show))));
+                let in_folder = albums.iter().filter(|album| owner == ItemRef::Artist(album.artist_id));
+                wrong.extend(in_folder.map(|album| (library.id, ItemRef::Album(album.id))));
             }
         }
     }

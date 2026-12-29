@@ -63,10 +63,9 @@ impl ShowPage {
             .children(data.plot.clone().map(|plot| paragraph(plot).mt(px(14.))))
             .child(buttons().child(edit).child(watch_button))
             .child(div().mt(px(16.)).child(facts("season", NAMES, about, cx)))
-            .children(
-                (!detail.files.is_empty())
-                    .then(|| div().child(heading(t("media.files"), cx)).child(file_list(&detail.files, cx))),
-            )
+            .children((!detail.files.is_empty()).then(|| {
+                div().child(heading(t("media.files"), cx)).child(file_list(&detail.files, None, &self.problems, cx))
+            }))
             .into_any_element()
     }
 }

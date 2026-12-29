@@ -2,10 +2,10 @@
 
 use gpui_kit::Keystroke;
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
+use mm_domain::ids::{AlbumId, ArtistId, ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
 use mm_domain::settings::{AppearanceSettings, ColorMode, UiLanguage};
 
-use super::{DOCUMENTARIES, KIDS, MOVIES, SERIES, titles};
+use super::{DOCUMENTARIES, KIDS, MOVIES, MUSIC, SERIES, music, titles};
 use crate::app::field::Field;
 use crate::app::library_look::Layout;
 use crate::app::route::{Route, Show};
@@ -37,6 +37,20 @@ impl Link {
     /// `None` outside demo mode.
     pub fn from_env() -> Option<Self> {
         std::env::var(VARIABLE).ok().map(|link| Self::parse(&link))
+    }
+
+    /// The other pictures and tests go without the library with music.
+    pub fn shows_music(&self) -> bool {
+        match self.route {
+            Route::Library { id, .. } | Route::Match(id, _) | Route::Rename(id, _) => id == MUSIC,
+            Route::Artists(_)
+            | Route::Album(_)
+            | Route::Artist(_)
+            | Route::WriteTags(..)
+            | Route::Artwork(ItemRef::Album(_) | ItemRef::Artist(_), _)
+            | Route::Edit(ItemRef::Album(_) | ItemRef::Artist(_)) => true,
+            _ => self.state.as_deref() == Some("tags"),
+        }
     }
 
     /// Unknown parts are ignored: this is a tool for screenshots, not a public interface.
@@ -72,6 +86,7 @@ impl Link {
                 Some("year") => Field::Year,
                 Some("rating") => Field::Rating,
                 Some("runtime") => Field::Runtime,
+                Some("artist") => Field::Artist,
                 _ => Field::Added,
             },
             state: value("state").map(str::to_owned),
@@ -90,12 +105,14 @@ impl Link {
 
 fn gap(name: &str) -> Option<Gap> {
     Some(match name {
+        "damaged" => Gap::Damaged,
         "match" => Gap::Match,
         "poster" => Gap::Poster,
         "nfo" => Gap::Nfo,
         "name" => Gap::Name,
         "fanart" => Gap::Backdrop,
         "ep" => Gap::Episodes,
+        "tags" => Gap::Tags,
         _ => return None,
     })
 }
@@ -107,10 +124,18 @@ fn route(path: &str, show: Show) -> Route {
     let index = index.split('/').next().and_then(|index| index.parse().ok()).unwrap_or(0);
     let library = library_id(library);
     let id = titles::item_id(library, index);
-    let item = if [SERIES, KIDS].contains(&library) { ItemRef::Show(ShowId(id)) } else { ItemRef::Movie(MovieId(id)) };
+    let item = match library {
+        SERIES | KIDS => ItemRef::Show(ShowId(id)),
+        MUSIC => ItemRef::Album(AlbumId(id)),
+        _ => ItemRef::Movie(MovieId(id)),
+    };
     match page {
         "movie" => Route::Movie(MovieId(id)),
         "show" => Route::Show(ShowId(id)),
+        "artists" => Route::Artists(library),
+        "album" => Route::Album(AlbumId(id)),
+        "tags" => Route::WriteTags(AlbumId(id), None),
+        "artist" => Route::Artist(ArtistId(music::artist_id(index))),
         "sets" => Route::Sets(library),
         // `movies-2` is the second set; 0 stands for a new one.
         "set" => Route::Set(library, MovieSetId(index_of(argument))),
@@ -128,8 +153,11 @@ fn route(path: &str, show: Show) -> Route {
         "artwork" if argument.ends_with("/fanart") => Route::Artwork(item, ArtworkKind::Fanart),
         "artwork" if argument.ends_with("/extrafanart") => Route::Artwork(item, ArtworkKind::Extrafanart),
         "artwork" => Route::Artwork(item, ArtworkKind::Poster),
+        "rename" if argument == "music" => Route::Rename(MUSIC, None),
         "rename" => Route::Rename(library, None),
         "duplicates" => Route::Duplicates,
+        "storage" => Route::Storage,
+        "cleanup" => Route::CleanUp,
         "log" => Route::Log,
         "history" => Route::RenameHistory,
         "welcome" => Route::FirstRun,
@@ -146,6 +174,7 @@ fn library_id(name: &str) -> LibraryId {
         "series" => SERIES,
         "kids" => KIDS,
         "docs" => DOCUMENTARIES,
+        "music" => MUSIC,
         _ => MOVIES,
     }
 }

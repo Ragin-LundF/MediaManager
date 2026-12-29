@@ -3,6 +3,8 @@
 mod before;
 mod check;
 mod leftovers;
+mod lists;
+mod music;
 mod names;
 mod run;
 mod unwanted;
@@ -22,6 +24,9 @@ use rayon::prelude::*;
 
 pub(crate) use names::{WrongNames, refresh};
 pub(crate) use run::folder_of;
+pub(crate) use unwanted::{
+    files_of as unwanted_files_of, has_link, is_disc_file, is_more_video, is_unwanted_name, patterns_of,
+};
 
 use crate::items::{Scope, Target, targets};
 use crate::series::Series;
@@ -100,7 +105,7 @@ pub(crate) fn open_runs(store: &Store) -> mm_store::Result<HashSet<RenameRunId>>
 
 fn preview(store: &Store, scope: &Scope, items: Vec<ItemRef>, keeps_unwanted: bool) -> Result<RenamePlan> {
     let targets = targets(store, &items)?;
-    let mut plan = plan(store, scope, &targets)?;
+    let mut plan = plan(store, scope, &targets, true)?;
     if !keeps_unwanted {
         unwanted::add(store, scope, &targets, &mut plan)?;
     }
@@ -112,7 +117,8 @@ fn preview(store: &Store, scope: &Scope, items: Vec<ItemRef>, keeps_unwanted: bo
     Ok(plan)
 }
 
-fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> {
+/// `asks_disk`: also counts lists of tracks that the library does not know.
+fn plan(store: &Store, scope: &Scope, targets: &[Target], asks_disk: bool) -> Result<RenamePlan> {
     let library = scope.library.id;
     let known = store.known_files(library)?;
     let existing = || {
@@ -137,6 +143,10 @@ fn plan(store: &Store, scope: &Scope, targets: &[Target]) -> Result<RenamePlan> 
             .map(|movie| MovieToRename { movie, set: places.get(&movie.id).copied(), stays_beside_others })
             .collect();
         plan = plan_movies(&movies, templates, existing())?;
+    }
+
+    if scope.library.kind == LibraryKind::Music {
+        return music::plan(store, scope, targets, templates, existing(), asks_disk);
     }
 
     let shows = targets.par_iter().filter_map(|target| match target {

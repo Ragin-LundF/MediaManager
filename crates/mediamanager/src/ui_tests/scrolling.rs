@@ -11,7 +11,11 @@ use gpui_kit::platform::current_headless_renderer;
 use gpui_kit::{AnyWindowHandle, HeadlessAppContext, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
 use gpui_platform_apple::AppleTextSystem;
 
+use mm_domain::ids::LibraryId;
+
 use crate::app::backend;
+use crate::app::demo::MUSIC;
+use crate::app::demo::link::Link;
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::{Layout, Looks};
 use crate::app::route::Route;
@@ -51,13 +55,43 @@ fn scrolling_through_every_layout() {
     frame(&mut cx, window);
     println!("start to the first frame with titles: {:?}, {}", start.elapsed(), footprint());
 
-    for layout in [Layout::Posters, Layout::Shelf, Layout::Table, Layout::Folders, Layout::Posters] {
-        cx.update(|cx| Looks::change(library, cx, |look| look.layout = layout));
-        scroll(&mut cx, window, 1_000_000.);
+    measure(
+        &mut cx,
+        window,
+        library,
+        &[Layout::Posters, Layout::Shelf, Layout::Table, Layout::Folders, Layout::Posters],
+    );
+}
+
+/// 2,500 invented albums; needs no data.
+#[test]
+#[ignore = "measures the release build"]
+fn scrolling_through_music() {
+    let mut cx = HeadlessAppContext::with_platform(
+        Arc::new(AppleTextSystem::new()),
+        Arc::new(Assets),
+        current_headless_renderer,
+    );
+    let link = Link::parse("lib/music");
+    let window = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::prepare_demo(&link, cx);
+        open_main_window(link.route.clone(), size(px(1440.), px(920.)), cx)
+    });
+    cx.run_until_parked();
+    let window = cx.foreground_executor.block_test(window).unwrap().0;
+    frame(&mut cx, window);
+    measure(&mut cx, window, MUSIC, &[Layout::Posters, Layout::Table, Layout::Folders]);
+}
+
+fn measure(cx: &mut HeadlessAppContext, window: AnyWindowHandle, library: LibraryId, layouts: &[Layout]) {
+    for layout in layouts {
+        cx.update(|cx| Looks::change(library, cx, |look| look.layout = *layout));
+        scroll(cx, window, 1_000_000.);
         let mut times: Vec<Duration> = (0..FRAMES)
             .map(|_| {
-                scroll(&mut cx, window, -300.);
-                frame(&mut cx, window)
+                scroll(cx, window, -300.);
+                frame(cx, window)
             })
             .collect();
         times.sort_unstable();

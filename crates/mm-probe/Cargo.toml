@@ -8,6 +8,7 @@ description = "Technical data of media files through ffprobe."
 
 [dependencies]
 mm-domain.workspace = true
+lofty.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

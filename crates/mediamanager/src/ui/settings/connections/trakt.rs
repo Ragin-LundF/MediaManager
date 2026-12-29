@@ -56,7 +56,7 @@ impl TraktRows {
         let key = cx.new(|cx| KeyField::new(&TRAKT, window, cx));
         let subscription = cx.subscribe(&key, |rows, _, _: &KeyChanged, cx| rows.ask_login(cx));
         let sync = cx.new(|_| {
-            SyncRow::new("connect.trakt_sync", "connect.trakt_sync_detail", "connect.log_in_first", |app| {
+            SyncRow::new("connect.trakt_sync", "connect.trakt_sync_detail", "connect.log_in_first", |app, _, _| {
                 app.plan_trakt_sync()
             })
         });

@@ -59,8 +59,12 @@ impl LockedFields {
     /// ids say that the match is right.
     pub(crate) fn merging(&self, current: &[ExternalId], incoming: &[ExternalId]) -> Merge<'_> {
         let is_other = |new: &ExternalId| current.iter().any(|id| id.provider == new.provider && id.value != new.value);
-        let replaces = !self.contains(LockableField::ExternalIds) && incoming.iter().any(is_other);
-        Merge { locked: self, replaces }
+        self.merging_other(incoming.iter().any(is_other))
+    }
+
+    /// Like [`Self::merging`], for whoever knows better than the ids alone whether it `is_other`.
+    pub(crate) fn merging_other(&self, is_other: bool) -> Merge<'_> {
+        Merge { locked: self, replaces: is_other && !self.contains(LockableField::ExternalIds) }
     }
 }
 

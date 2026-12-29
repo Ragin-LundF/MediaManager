@@ -225,7 +225,7 @@ fn a_double_file_is_one_block_and_watched_as_a_whole(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("x enter");
     wait(cx, "both are watched", move |_, cx| match &titles(library, cx)[0].row {
         crate::app::title::TitleRow::Show(row) => row.watched_count == 2,
-        crate::app::title::TitleRow::Movie(_) => false,
+        _ => false,
     });
     let watched: Vec<bool> = rows(show, cx).iter().map(|row| row.watched).collect();
     assert_eq!(watched, [true, true, false, false]);
@@ -364,4 +364,47 @@ fn another_order_shows_what_changes_first(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait_for_answer(cx, |app| app.show(show), |detail| detail.unwrap().show.alternative.is_some());
     assert_eq!(present(show, cx)[..3], [line(1, "Two"), line(2, "One"), line(3, "Three")]);
+}
+
+#[gpui_kit::test]
+fn a_version_of_an_episode_goes_from_its_list_of_files(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let season = temp.path().join("Shows/Tidewater (2016)/Season 01");
+    fs::create_dir_all(&season).unwrap();
+    let small = season.join("Tidewater S01E03.720p.mkv");
+    fs::write(&small, "small").unwrap();
+    let (workspace, _, cx) = start_with_source(temp.path(), cx);
+    let (_, show) = add_show(temp.path(), &workspace, cx);
+    let trash = "PushButton trash-version-0";
+    click("block-0", cx);
+    wait_for("side-title", cx);
+    assert!(!is_there(trash, cx), "it has one video");
+    click("block-1", cx);
+    wait_for(trash, cx);
+    let episode = rows(show, cx)[2].id;
+    let names = |cx: &mut VisualTestContext| -> Vec<String> {
+        let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+        let episode = cx.foreground_executor.block_test(app.episode(episode)).unwrap().unwrap();
+        let mut files = episode.files;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.iter().map(|file| file.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    };
+    let before = names(cx);
+    assert_eq!(before, ["Tidewater S01E03.720p.mkv", "Tidewater S01E03.mkv"]);
+    click(trash, cx);
+    wait_for("PushButton confirm-write", cx);
+    cx.simulate_keystrokes("enter");
+    let gone = small.clone();
+    wait(cx, "one is gone", move |_, _| !gone.exists());
+    assert!(season.join("Tidewater S01E03.mkv").exists());
+    for _ in 0..500 {
+        if !is_there(trash, cx) {
+            break;
+        }
+        // The library is read again after a moment.
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!is_there(trash, cx), "the list is loaded again");
+    assert_eq!(names(cx), ["Tidewater S01E03.mkv"]);
 }

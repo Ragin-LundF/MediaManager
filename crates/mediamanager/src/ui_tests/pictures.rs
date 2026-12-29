@@ -78,7 +78,7 @@ fn paint(file: &Path, link: &Link) {
                 let items: Vec<_> = episodes.iter().take(5).map(|row| ItemRef::Episode(row.id)).collect();
                 crate::ui::tv::open_numbers(SERIES, &items, window, cx);
             }
-            Some("merge") => crate::ui::versions::merge(MOVIES, duplicates(cx).swap_remove(2), window, cx),
+            Some("merge") => crate::ui::versions::merge(MOVIES, duplicates(cx).movies.swap_remove(2), window, cx),
             _ => {}
         });
     })

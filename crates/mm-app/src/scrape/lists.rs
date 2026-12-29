@@ -54,7 +54,7 @@ fn keep(store: &Store, Wanted(set, collection): &Wanted, answer: Result<Vec<SetM
         }
         Err(error) => {
             tracing::warn!(%error, "no list of the movies of a set");
-            !matches!(error, E::MissingKey | E::RejectedKey | E::Offline | E::Unavailable | E::RateLimited)
+            !matches!(error, E::MissingKey | E::RejectedKey | E::Offline | E::Unavailable | E::Busy | E::RateLimited)
         }
     }
 }

@@ -32,6 +32,9 @@ struct Live {
     done: u32,
     total: Option<u32>,
     current: Option<String>,
+    seconds_left: Option<u32>,
+    /// Threads that wait for a service with too much to do.
+    pauses: usize,
     progress_sent: Option<Instant>,
     /// Libraries with changes the UI does not know yet.
     changed: Vec<LibraryId>,
@@ -125,6 +128,24 @@ impl JobContext {
         self.show(&mut live, label);
     }
 
+    /// It is shown with the next progress.
+    pub fn set_seconds_left(&self, seconds: u32) {
+        self.lock().seconds_left = Some(seconds);
+    }
+
+    /// Tells the user that the job waits, until the end of the returned value.
+    pub fn pause(&self) -> impl Drop {
+        self.count_pauses(|pauses| pauses + 1);
+        Pause(self)
+    }
+
+    /// At once, because nothing else may come for minutes.
+    fn count_pauses(&self, count: impl FnOnce(usize) -> usize) {
+        let mut live = self.lock();
+        live.pauses = count(live.pauses);
+        self.queue.update(self.id, |progress| live.write_to(progress));
+    }
+
     /// Notes what went wrong with one item. The job goes on.
     pub fn report(&self, error: ItemError) {
         self.queue.add_error(self.id, error);
@@ -161,7 +182,7 @@ impl JobContext {
         self.send_changes(&mut live);
         self.queue.update(self.id, |progress| {
             live.write_to(progress);
-            progress.current = None;
+            (progress.current, progress.seconds_left, progress.is_paused) = (None, None, false);
             progress.state = end;
         });
     }
@@ -195,11 +216,21 @@ impl Drop for Placing<'_> {
     }
 }
 
+struct Pause<'a>(&'a JobContext);
+
+impl Drop for Pause<'_> {
+    fn drop(&mut self) {
+        self.0.count_pauses(|pauses| pauses - 1);
+    }
+}
+
 impl Live {
     fn write_to(&self, progress: &mut JobProgress) {
         progress.done = self.done;
         progress.total = self.total;
         progress.current.clone_from(&self.current);
+        progress.seconds_left = self.seconds_left;
+        progress.is_paused = self.pauses > 0;
     }
 }
 

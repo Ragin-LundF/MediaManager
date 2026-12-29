@@ -9,6 +9,7 @@ pub const TEXTS: &[Text] = &[
     ("logbook.all", "All", "Alles"),
     ("logbook.problems", "Problems", "Probleme"),
     ("logbook.problem", "Problem", "Problem"),
+    ("logbook.hint", "Hint", "Hinweis"),
     ("logbook.copy", "Copy", "Kopieren"),
     ("logbook.copy_one", "Copy this entry", "Diesen Eintrag kopieren"),
     ("logbook.show_file", "Show log file", "Protokolldatei zeigen"),

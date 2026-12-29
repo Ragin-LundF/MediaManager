@@ -15,6 +15,9 @@ pub enum ProviderError {
     /// A timeout, a broken connection or a server error, also after the retries.
     #[error("the provider does not answer at the moment")]
     Unavailable,
+    /// The server has too much to do, also after the retries.
+    #[error("the provider is overloaded at the moment")]
+    Busy,
     #[error("too many requests to the provider")]
     RateLimited,
     #[error("the provider does not know this item")]
@@ -38,7 +41,7 @@ impl ProviderError {
     pub fn code(self) -> ErrorCode {
         match self {
             Self::MissingKey | Self::RejectedKey | Self::Refused => ErrorCode::Unauthorized,
-            Self::Offline | Self::Unavailable => ErrorCode::Network,
+            Self::Offline | Self::Unavailable | Self::Busy => ErrorCode::Network,
             Self::RateLimited => ErrorCode::RateLimited,
             Self::NotFound => ErrorCode::NotFound,
             Self::UnknownFolders => ErrorCode::UnknownFolders,

@@ -1,12 +1,14 @@
-//! Technical data of media files through ffprobe.
+//! Technical data of videos through ffprobe, tags and technical data of audio files.
 //!
 //! The API blocks; call it from a worker thread.
 
 mod disc;
+mod ending;
 mod error;
 mod find;
 mod map;
 mod run;
+mod tags;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -15,8 +17,10 @@ use std::time::Duration;
 
 use mm_domain::streams::{HdrFormat, MediaInfo};
 
+pub use ending::{Ending, ending};
 pub use error::ProbeError;
 pub use find::{find_program, program_folders};
+pub use tags::{TagError, read_tags};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
@@ -86,7 +90,15 @@ impl Ffprobe {
     fn run(&self, what: &[OsString], input: &OsString, cancel: &AtomicBool) -> Result<Vec<u8>, ProbeError> {
         let mut command = std::process::Command::new(&self.program);
         // A playlist disguised as a video must not make ffprobe open network addresses.
-        command.args(["-v", "error", "-of", "json", "-protocol_whitelist", "file"]).args(what).arg("-i").arg(input);
-        run::capture(command, self.timeout, MAX_OUTPUT_BYTES, cancel)
+        command.args(["-v", "error", "-show_error", "-of", "json", "-protocol_whitelist", "file"]);
+        command.args(what).arg("-i").arg(input);
+        let (status, answer) = run::capture(command, self.timeout, MAX_OUTPUT_BYTES, cancel)?;
+        if status.success() {
+            Ok(answer)
+        } else if map::is_invalid_data(&answer) {
+            Err(ProbeError::Damaged)
+        } else {
+            Err(ProbeError::Failed(status))
+        }
     }
 }

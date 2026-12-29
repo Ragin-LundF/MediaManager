@@ -42,7 +42,7 @@ impl Filter {
 pub struct Arranged {
     /// Indices into the titles that are listed one by one.
     pub shown: Vec<usize>,
-    /// The first position in `shown` of every letter, when sorted by title.
+    /// The first position in `shown` of every letter, when sorted by title or artist.
     pub letters: Vec<(char, usize)>,
     /// The open folder, when the titles are shown by folder.
     pub level: Option<Level>,
@@ -55,10 +55,10 @@ impl Arranged {
     }
 
     /// Of these only what is in the folder at `place`, sorted into its folders.
-    pub fn in_folder(self, titles: &[Title], filter: &Filter, roots: &[LibraryRoot], place: &Place) -> Self {
+    pub fn in_folder(self, titles: &[Title], filter: &Filter, by: Field, roots: &[LibraryRoot], place: &Place) -> Self {
         let mut level = folders::level(titles, &self.shown, roots, place, filter);
         let shown = std::mem::take(&mut level.listed);
-        let letters = if self.letters.is_empty() { Vec::new() } else { letters(titles, &shown) };
+        let letters = if self.letters.is_empty() { Vec::new() } else { letters(titles, &shown, by) };
         Self { shown, letters, level: Some(level) }
     }
 }
@@ -86,14 +86,15 @@ pub fn arrange(titles: &[Title], filter: &Filter, order: Order) -> Arranged {
         .collect();
     let high_first = order.by.starts_high() != order.reversed;
     shown.sort_by(|a, b| order.by.compare(&titles[*a], &titles[*b], high_first));
-    let letters = if order.by == Field::Title { letters(titles, &shown) } else { Vec::new() };
+    let has_letters = matches!(order.by, Field::Title | Field::Artist);
+    let letters = if has_letters { letters(titles, &shown, order.by) } else { Vec::new() };
     Arranged { shown, letters, level: None }
 }
 
-fn letters(titles: &[Title], shown: &[usize]) -> Vec<(char, usize)> {
+fn letters(titles: &[Title], shown: &[usize], by: Field) -> Vec<(char, usize)> {
     let mut letters: Vec<(char, usize)> = Vec::new();
     for (position, index) in shown.iter().enumerate() {
-        let letter = titles[*index].letter();
+        let letter = titles[*index].letter(by);
         if letters.iter().all(|(known, _)| *known != letter) {
             letters.push((letter, position));
         }
@@ -203,8 +204,8 @@ mod tests {
         let arranged = arrange(&titles, &Filter::default(), BY_TITLE);
         assert!(arranged.letters.is_sorted());
         for (letter, position) in &arranged.letters {
-            assert_eq!(titles[arranged.shown[*position]].letter(), *letter);
-            assert!(*position == 0 || titles[arranged.shown[position - 1]].letter() != *letter);
+            assert_eq!(titles[arranged.shown[*position]].letter(Field::Title), *letter);
+            assert!(*position == 0 || titles[arranged.shown[position - 1]].letter(Field::Title) != *letter);
         }
         assert_eq!(arrange(&titles, &Filter::default(), Order::default()).letters, []);
     }
@@ -215,7 +216,11 @@ mod tests {
         let titles = demo::movies();
         let filter = Filter {
             text: "e".into(),
-            criteria: vec![Criterion::Resolution(Resolution::P1080), Criterion::Watched(false)],
+            criteria: vec![
+                Criterion::Resolution(Resolution::P1080),
+                Criterion::Watched(false),
+                Criterion::NoAudio("de".into()),
+            ],
             ..Default::default()
         };
         for by in [Field::Added, Field::Title, Field::File, Field::Rating, Field::Gaps] {

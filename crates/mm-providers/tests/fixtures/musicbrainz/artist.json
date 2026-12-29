@@ -1,0 +1,27 @@
+{
+ "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+ "name": "Nirvana",
+ "sort-name": "Nirvana",
+ "disambiguation": "1980s–1990s US grunge band",
+ "country": "US",
+ "type": "Group",
+ "life-span": {
+  "end": "1994-04-05",
+  "ended": true,
+  "begin": "1987"
+ },
+ "relations": [
+  {
+   "type": "discogs",
+   "url": {
+    "resource": "https://www.discogs.com/artist/125246"
+   }
+  },
+  {
+   "type": "wikidata",
+   "url": {
+    "resource": "https://www.wikidata.org/wiki/Q11649"
+   }
+  }
+ ]
+}

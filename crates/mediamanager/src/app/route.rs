@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId, MovieSetId, ShowId};
+use mm_domain::ids::{AlbumId, ArtistId, ItemRef, LibraryId, MovieId, MovieSetId, ShowId, TrackId};
 
 use super::criteria::Criterion;
 use super::library_look::Order;
@@ -16,8 +16,12 @@ pub enum Route {
         id: LibraryId,
         show: Option<Show>,
     },
+    /// The artists of a library with music.
+    Artists(LibraryId),
     Movie(MovieId),
     Show(ShowId),
+    Album(AlbumId),
+    Artist(ArtistId),
     Sets(LibraryId),
     Set(LibraryId, MovieSetId),
     /// The texts of a set, or a new one: [`MovieSetId::NEW`].
@@ -28,11 +32,17 @@ pub enum Route {
     /// What several titles have in common.
     EditMany(LibraryId, Arc<[ItemRef]>),
     Artwork(ItemRef, ArtworkKind),
+    /// The tags of an album, or of some of its tracks, before they are written.
+    WriteTags(AlbumId, Option<Arc<[TrackId]>>),
     /// The files of a library whose names differ, or the given titles.
     Rename(LibraryId, Option<Arc<[ItemRef]>>),
     RenameHistory,
     /// Movies of all libraries that are there more than once.
     Duplicates,
+    /// What the libraries take, and how full their drives are.
+    Storage,
+    /// What deleted videos leave behind.
+    CleanUp,
     /// What happened while the app is open.
     Log,
     FirstRun,
@@ -57,8 +67,10 @@ impl Route {
                 | Self::Edit(_)
                 | Self::EditMany(..)
                 | Self::Artwork(..)
+                | Self::WriteTags(..)
                 | Self::Rename(..)
                 | Self::RenameHistory
+                | Self::CleanUp
         )
     }
 

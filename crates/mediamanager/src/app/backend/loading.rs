@@ -170,8 +170,16 @@ fn reload(id: LibraryId, cx: &mut App) {
                 // Removed meanwhile.
                 break;
             };
-            let shelf = cx.background_spawn(async move { shelf(&app, id, kind).await }).await;
-            cx.update(|cx| show_shelf(id, shelf, cx));
+            let (shelf, artists) = cx
+                .background_spawn(async move {
+                    match kind {
+                        LibraryKind::Music => music(&app, id).await.map(|(albums, artists)| (albums, Some(artists))),
+                        _ => shelf(&app, id, kind).await.map(|shelf| (shelf, None)),
+                    }
+                })
+                .await
+                .map_or_else(|error| (Err(error), None), |(shelf, artists)| (Ok(shelf), artists));
+            cx.update(|cx| show_shelf(id, shelf, artists, cx));
             cx.background_executor().timer(LOAD_PAUSE).await;
             let changed = cx.update(|cx| cx.global_mut::<Backend>().loading.get_mut(&id).is_some_and(std::mem::take));
             if !changed {
@@ -183,7 +191,7 @@ fn reload(id: LibraryId, cx: &mut App) {
     .detach();
 }
 
-fn show_shelf(id: LibraryId, shelf: mm_app::Result<Shelf>, cx: &mut App) {
+fn show_shelf(id: LibraryId, shelf: mm_app::Result<Shelf>, artists: Option<Shelf>, cx: &mut App) {
     cx.update_global::<LibraryData, _>(|data, _| match shelf {
         Ok(_) if data.library(id).is_none() => {}
         Ok(shelf) => {
@@ -191,6 +199,9 @@ fn show_shelf(id: LibraryId, shelf: mm_app::Result<Shelf>, cx: &mut App) {
                 data.set_trouble(id, None);
             }
             data.set_shelf(id, shelf);
+            if let Some(artists) = artists {
+                data.set_artists(id, artists);
+            }
         }
         Err(error) => {
             tracing::error!(%error, ?id, "titles not loaded");
@@ -217,6 +228,21 @@ async fn shelf(app: &Arc<mm_app::App>, id: LibraryId, kind: LibraryKind) -> mm_a
     let shelf = Shelf::new(all).with_unassigned(app.unassigned_videos(id).await?);
     tracing::debug!(?id, titles = shelf.titles.len(), elapsed = ?start.elapsed(), "titles loaded");
     Ok(shelf)
+}
+
+/// The albums and the artists. An album that is gone is not listed at all; it comes back with its files.
+async fn music(app: &mm_app::App, id: LibraryId) -> mm_app::Result<(Shelf, Shelf)> {
+    let (albums, artists) = (app.albums(Some(id)), app.artists(Some(id)));
+    let (albums, artists) = (albums.await?, artists.await?);
+    let sort_names: HashMap<_, _> =
+        artists.iter().filter_map(|artist| Some((artist.id, artist.sort_name.clone()?))).collect();
+    let albums = albums.into_iter().filter(|album| !album.gone).map(|album| {
+        let sort_name = sort_names.get(&album.artist_id);
+        Title::from_row(TitleRow::Album(album), None).by_artist(sort_name.map(String::as_str))
+    });
+    let artists = artists.into_iter().map(|artist| Title::from_row(TitleRow::Artist(artist), None));
+    let albums = Shelf::new(albums.collect()).with_unassigned(app.unassigned_videos(id).await?);
+    Ok((albums, Shelf::new(artists.collect())))
 }
 
 fn titles<Row, Id: Eq + Hash>(

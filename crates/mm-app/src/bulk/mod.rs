@@ -2,6 +2,7 @@
 
 mod change;
 mod trash;
+mod version;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::sets;
 use crate::{App, AppEvent, Files, ItemWork, Reply};
 use change::{change_movie, change_series, keep_added};
 pub(crate) use trash::trasher;
+pub(crate) use version::{is_note, leads_to, markers_of, version_trasher};
 
 /// What happens to all picked items. For seasons and shows, watched counts for the episodes below them.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,6 +182,8 @@ pub(crate) fn changer(
                 }
                 series.save(core, &scope, Some(&before), NfoMode::Auto, &Picked::default())?
             }
+            // shortcut: none of the changes is for music; add its words when somebody wants to edit many albums at once.
+            Target::Album(_) | Target::Artist(_) => return Ok(None),
             Target::Set(id) => {
                 let Some(mut set) = sets::find(&core.store, *id)? else { return Ok(None) };
                 for change in &changes {

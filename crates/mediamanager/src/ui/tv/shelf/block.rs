@@ -141,6 +141,7 @@ fn mark(episodes: &[EpisodeRow], look: &Look) -> Option<&'static str> {
         State::Gone => Some("circle-alert"),
         State::Later => Some("clock"),
         State::Unwanted => Some("ban"),
+        State::Present if is_damaged(episodes) => Some("triangle-alert"),
         State::Present if episodes.iter().any(|row| row.attention.contains(&AttentionFlag::MissingNfo)) => {
             Some("file-text")
         }
@@ -148,11 +149,16 @@ fn mark(episodes: &[EpisodeRow], look: &Look) -> Option<&'static str> {
     }
 }
 
+fn is_damaged(episodes: &[EpisodeRow]) -> bool {
+    episodes.iter().any(|row| row.attention.contains(&AttentionFlag::DamagedVideo))
+}
+
 /// "S02E05 Dry Dock, missing"
 fn label(episodes: &[EpisodeRow], look: &Look) -> SharedString {
     let names = episodes.iter().map(|row| format!("{} {}", code(row.number), row.title).trim_end().to_owned());
     let mut parts: Vec<String> = names.collect();
     parts.extend(state_text(look).map(str::to_owned));
+    parts.extend(is_damaged(episodes).then(|| t("gap.damaged").to_owned()));
     parts.join(", ").into()
 }
 

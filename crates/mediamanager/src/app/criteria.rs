@@ -3,8 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use mm_domain::music::TagProblem;
 use mm_domain::release::{MediaSource, Resolution};
-use mm_domain::rows::AttentionFlag;
+use mm_domain::rows::{AlbumRow, AttentionFlag, MissingLanguages};
 use mm_domain::streams::HdrFormat;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,9 @@ pub enum Criterion {
     Codec(String),
     /// Language code.
     Audio(String),
+    /// Language code. Of a show, one episode is enough.
+    NoAudio(String),
+    NoSubtitles(String),
     Source(MediaSource),
     Tag(String),
     /// The title was deleted from its drive: shown only when asked for.
@@ -37,6 +41,13 @@ pub enum Criterion {
     NoNumber,
     /// Hidden from the library: shown only when asked for.
     Hidden,
+    /// "FLAC"; an album has every format of its tracks.
+    Format(String),
+    /// Every track of the album is, or not.
+    Lossless(bool),
+    TagProblem(TagProblem),
+    /// Name of the artist of an album.
+    Artist(String),
 }
 
 /// A group of criteria in the filter. The order is the one of the filter.
@@ -51,9 +62,14 @@ pub enum Facet {
     Hdr,
     Codec,
     Audio,
+    MissingLanguage,
     Source,
     Tag,
     Files,
+    Format,
+    Sound,
+    TagProblem,
+    Artist,
 }
 
 impl Criterion {
@@ -68,18 +84,34 @@ impl Criterion {
             Self::Hdr(_) => Facet::Hdr,
             Self::Codec(_) => Facet::Codec,
             Self::Audio(_) => Facet::Audio,
+            Self::NoAudio(_) | Self::NoSubtitles(_) => Facet::MissingLanguage,
             Self::Source(_) => Facet::Source,
             Self::Tag(_) => Facet::Tag,
             Self::VideoGone | Self::NoNumber | Self::Hidden => Facet::Files,
+            Self::Format(_) => Facet::Format,
+            Self::Lossless(_) => Facet::Sound,
+            Self::TagProblem(_) => Facet::TagProblem,
+            Self::Artist(_) => Facet::Artist,
         }
     }
 
-    /// Values with an order of their own go from high to low; all others by how many titles have them.
+    /// Of the missing languages, only German, English, the `wanted` ones and what is `chosen` already show in the list.
+    pub fn is_offered(&self, wanted: &[String], chosen: &[Self]) -> bool {
+        match self {
+            Self::NoAudio(code) | Self::NoSubtitles(code) => {
+                ["de", "en"].contains(&code.as_str()) || wanted.contains(code) || chosen.contains(self)
+            }
+            _ => true,
+        }
+    }
+
+    /// Values with an order of their own go from high to low, audio before subtitles; all others by how many titles have them.
     fn rank(&self) -> u32 {
         match self {
             Self::Decade(year) => u32::from(*year),
             Self::Rating(points) => u32::from(*points),
             Self::Resolution(resolution) => *resolution as u32,
+            Self::NoAudio(_) => 1,
             _ => 0,
         }
     }
@@ -95,7 +127,14 @@ pub fn facets(titles: &[Title]) -> Vec<FacetValues> {
         let criteria = match (title.is_gone(), title.is_hidden()) {
             (true, _) => vec![Criterion::VideoGone],
             (false, true) => vec![Criterion::Hidden],
-            (false, false) => criteria_of(title),
+            (false, false) => {
+                let mut criteria = criteria_of(title);
+                if let Some(missing) = missing_languages(title) {
+                    criteria.extend(missing.audio.iter().map(|&code| Criterion::NoAudio(code.into())));
+                    criteria.extend(missing.subtitles.iter().map(|&code| Criterion::NoSubtitles(code.into())));
+                }
+                criteria
+            }
         };
         for criterion in criteria {
             *counts.entry(criterion).or_default() += 1;
@@ -115,14 +154,36 @@ pub fn fits(title: &Title, chosen: &[Criterion]) -> bool {
     let has = criteria_of(title);
     chosen.iter().all(|criterion| {
         let facet = criterion.facet();
-        chosen.iter().any(|other| other.facet() == facet && has.contains(other))
+        chosen.iter().any(|other| other.facet() == facet && (has.contains(other) || lacks(title, other)))
     })
 }
 
+/// Whether `criterion` is a language that the title lacks. Apart from [`criteria_of`], as there are dozens per title.
+fn lacks(title: &Title, criterion: &Criterion) -> bool {
+    let (Some(missing), Criterion::NoAudio(code) | Criterion::NoSubtitles(code)) =
+        (missing_languages(title), criterion)
+    else {
+        return false;
+    };
+    let codes = if matches!(criterion, Criterion::NoAudio(_)) { &missing.audio } else { &missing.subtitles };
+    codes.contains(&code.as_str())
+}
+
+fn missing_languages(title: &Title) -> Option<&MissingLanguages> {
+    match &title.row {
+        TitleRow::Movie(row) => Some(&row.missing_languages),
+        TitleRow::Show(row) => Some(&row.missing_languages),
+        TitleRow::Album(_) | TitleRow::Artist(_) => None,
+    }
+}
+
+/// Without the languages that are missing.
 fn criteria_of(title: &Title) -> Vec<Criterion> {
     let kind = match &title.row {
         TitleRow::Movie(_) => Criterion::Movie,
         TitleRow::Show(_) => Criterion::Show,
+        TitleRow::Album(row) => return criteria_of_album(row),
+        TitleRow::Artist(row) => return row.genres.iter().cloned().map(Criterion::Genre).collect(),
     };
     let mut criteria = vec![kind, Criterion::Watched(title.is_watched())];
     criteria.extend(title.genres().iter().cloned().map(Criterion::Genre));
@@ -134,6 +195,7 @@ fn criteria_of(title: &Title) -> Vec<Criterion> {
     let mut resolutions = match &title.row {
         TitleRow::Movie(row) => row.resolution.into_iter().collect(),
         TitleRow::Show(row) => row.resolutions.clone(),
+        TitleRow::Album(_) | TitleRow::Artist(_) => Vec::new(),
     };
     for resolution in &mut resolutions {
         if *resolution < Resolution::P720 {
@@ -152,6 +214,15 @@ fn criteria_of(title: &Title) -> Vec<Criterion> {
     criteria.extend(title.is_gone().then_some(Criterion::VideoGone));
     criteria.extend(flags.contains(&AttentionFlag::MissingNumber).then_some(Criterion::NoNumber));
     criteria.extend(title.is_hidden().then_some(Criterion::Hidden));
+    criteria
+}
+
+fn criteria_of_album(row: &AlbumRow) -> Vec<Criterion> {
+    let mut criteria = vec![Criterion::Lossless(row.lossless), Criterion::Artist(row.artist.clone())];
+    criteria.extend(row.genres.iter().cloned().map(Criterion::Genre));
+    criteria.extend(row.year.map(|year| Criterion::Decade(year / 10 * 10)));
+    criteria.extend(row.formats.iter().cloned().map(Criterion::Format));
+    criteria.extend(row.tag_problems.iter().copied().map(Criterion::TagProblem));
     criteria
 }
 
@@ -180,6 +251,42 @@ mod tests {
         assert_eq!(values(Facet::Resolution)[0].0, Criterion::Resolution(Resolution::P2160));
         assert_eq!(values(Facet::Watched).iter().map(|(_, count)| count).sum::<usize>(), titles.len());
         assert!(!facets.iter().any(|(facet, _)| *facet == Facet::Files), "nothing to filter by");
+    }
+
+    #[test]
+    fn missing_languages_count_for_movies_and_shows() {
+        let mut titles = demo::movies();
+        titles.truncate(3);
+        titles.push(demo::show());
+        let missing: [[&[&'static str]; 2]; 4] = [[&["de"], &["de", "en"]], [&[], &["en"]], [&[], &[]], [&["de"], &[]]];
+        for (title, missing) in titles.iter_mut().zip(missing) {
+            let [audio, subtitles] = missing.map(<[_]>::to_vec);
+            let missing = MissingLanguages { audio, subtitles };
+            match &mut title.row {
+                TitleRow::Movie(row) => row.missing_languages = missing,
+                TitleRow::Show(row) => row.missing_languages = missing,
+                _ => panic!("no music"),
+            }
+        }
+        let (no_german, no_subtitles) =
+            (Criterion::NoAudio("de".into()), |code: &str| Criterion::NoSubtitles(code.into()));
+        let facets = facets(&titles);
+        let (_, values) = facets.iter().find(|(facet, _)| *facet == Facet::MissingLanguage).unwrap();
+        assert_eq!(values[..], [(no_german.clone(), 2), (no_subtitles("en"), 2), (no_subtitles("de"), 1)]);
+        let chosen = [no_german];
+        let fitting: Vec<_> = titles.iter().map(|title| fits(title, &chosen)).collect();
+        assert_eq!(fitting, [true, false, false, true]);
+    }
+
+    #[test]
+    fn only_the_wanted_languages_are_offered_and_chosen_ones_stay() {
+        let offered = |code: &str, wanted: &[&str], chosen: &[Criterion]| {
+            let wanted: Vec<_> = wanted.iter().map(|&code| code.to_owned()).collect();
+            Criterion::NoSubtitles(code.into()).is_offered(&wanted, chosen)
+        };
+        assert!(offered("de", &[], &[]) && offered("en", &["fr"], &[]) && offered("fr", &["fr"], &[]));
+        assert!(!offered("fr", &["it"], &[]) && !offered("fr", &[], &[Criterion::NoAudio("fr".into())]));
+        assert!(offered("fr", &[], &[Criterion::NoSubtitles("fr".into())]), "from a saved view");
     }
 
     #[test]

@@ -1,11 +1,9 @@
-use std::sync::atomic::Ordering;
-
-use mm_domain::ids::{ItemRef, LibraryId};
-use mm_domain::jobs::ItemError;
+use mm_domain::ids::{ItemRef, LibraryId, MediaFileId};
+use mm_domain::jobs::{ErrorCode, ItemError};
 
 use super::{Files, WritePreview};
 use crate::app::Core;
-use crate::bulk::{BulkChange, changer, trasher};
+use crate::bulk::{BulkChange, changer, trasher, version_trasher};
 use crate::items::{Target, targets};
 use crate::jobs::Stop;
 use crate::nfo::nfo_writer;
@@ -20,6 +18,8 @@ pub enum ItemWork {
     Change(Vec<BulkChange>),
     /// [`App::start_trash`]
     Trash,
+    /// [`App::start_version_trash`], for the version that this video belongs to.
+    TrashVersion(MediaFileId),
 }
 
 /// What happens to one item: its library and what went wrong with its files, or `None` when it is gone.
@@ -33,6 +33,7 @@ impl ItemWork {
             Self::Nfo { replace_damaged } => Box::new(nfo_writer(core, library, replace_damaged)?),
             Self::Change(changes) => Box::new(changer(core, library, changes, files.now())?),
             Self::Trash => Box::new(trasher(core, library)?),
+            Self::TrashVersion(video) => Box::new(version_trasher(core, library, video)?),
         })
     }
 }
@@ -47,15 +48,22 @@ impl App {
         work: ItemWork,
         preview: WritePreview,
     ) -> Reply<()> {
+        // It goes or it stays: a question without files would hide why.
+        let is_refusal = matches!(work, ItemWork::TrashVersion(_));
         self.run(move |core| {
             let copy = core.copy()?;
             let result = work.prepare(&copy, library, &Files::Preview(preview.clone())).and_then(|work| {
                 for target in targets(&copy.store, &items)? {
-                    if preview.0.is_cancelled.load(Ordering::Relaxed) || core.jobs.is_closed() {
+                    if preview.is_cancelled() || core.jobs.is_closed() {
                         return Err(Stop::Cancelled);
                     }
-                    preview.look(&copy, target.item(), |core| work(core, &target))?;
-                    preview.0.done.fetch_add(1, Ordering::Relaxed);
+                    let outcome = preview.look(&copy, target.item(), |core| work(core, &target))?;
+                    if is_refusal {
+                        let problem =
+                            outcome.map_or(Some(ErrorCode::NotFound), |(_, problems)| Some(problems.first()?.code));
+                        problem.map_or(Ok(()), |code| Err(Stop::failed("", code)))?;
+                    }
+                    preview.advance();
                 }
                 Ok(())
             });

@@ -1,0 +1,682 @@
+{
+ "release-count": 5,
+ "release-offset": 0,
+ "releases": [
+  {
+   "id": "006cb56d-6eff-4b7d-853f-ecd2db97f3b2",
+   "title": "Nevermind",
+   "date": "1991-09-24",
+   "country": "US",
+   "disambiguation": "",
+   "status": "Official",
+   "label-info": [
+    {
+     "catalog-number": "DGC-24425",
+     "label": {
+      "id": "68803e28-86fe-4a95-985f-8e493795ab31",
+      "name": "DGC Records"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "type": "discogs",
+     "url": {
+      "resource": "https://www.discogs.com/release/1813006"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "Vinyl",
+     "track-count": 12,
+     "tracks": [
+      {
+       "position": 1,
+       "title": "Smells Like Teen Spirit",
+       "length": 301240,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 2,
+       "title": "In Bloom",
+       "length": 254760,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 3,
+       "title": "Come as You Are",
+       "length": 219106,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 4,
+       "title": "Breed",
+       "length": 183826,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 5,
+       "title": "Lithium",
+       "length": 257040,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 6,
+       "title": "Polly",
+       "length": 176933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 7,
+       "title": "Territorial Pissings",
+       "length": 142933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 8,
+       "title": "Drain You",
+       "length": 224000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 9,
+       "title": "Lounge Act",
+       "length": 156933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 10,
+       "title": "Stay Away",
+       "length": 212266,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 11,
+       "title": "On a Plain",
+       "length": 196493,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 12,
+       "title": "Something in the Way",
+       "length": 232866,
+       "recording": {
+        "video": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "237b8564-c726-4cb0-b804-348c30697325",
+   "title": "Nevermind",
+   "date": "2011-09-23",
+   "country": "AU",
+   "disambiguation": "20th Anniversary Edition",
+   "status": "Official",
+   "label-info": [
+    {
+     "catalog-number": "2777908",
+     "label": {
+      "id": "0fadc2ce-f7de-4e27-bbe6-612b317e716b",
+      "name": "Geffen"
+     }
+    },
+    {
+     "catalog-number": "2777908",
+     "label": {
+      "id": "38dc88de-7720-4100-9d5b-3cdc41b0c474",
+      "name": "Sub Pop Records"
+     }
+    },
+    {
+     "catalog-number": "2777908",
+     "label": {
+      "id": "edaafb43-0124-4732-a2e3-f7a9936c8bd4",
+      "name": "Universal Music Group International"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "type": "discogs",
+     "url": {
+      "resource": "https://www.discogs.com/release/3940923"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "position": 1,
+       "title": "Smells Like Teen Spirit",
+       "length": 302000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 2,
+       "title": "In Bloom",
+       "length": 254893,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 3,
+       "title": "Come as You Are",
+       "length": 219066,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 4,
+       "title": "Breed",
+       "length": 183840,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 5,
+       "title": "Lithium",
+       "length": 256960,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 6,
+       "title": "Polly",
+       "length": 177040,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 7,
+       "title": "Territorial Pissings",
+       "length": 143000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 8,
+       "title": "Drain You",
+       "length": 223893,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 9,
+       "title": "Lounge Act",
+       "length": 156840,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 10,
+       "title": "Stay Away",
+       "length": 212493,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 11,
+       "title": "On a Plain",
+       "length": 196373,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 12,
+       "title": "Something in the Way",
+       "length": 1235160,
+       "recording": {
+        "video": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "8e061dc4-790e-4587-ba53-011e7852f88d",
+   "title": "Nevermind",
+   "date": "1991-09-24",
+   "country": "US",
+   "disambiguation": "",
+   "status": "Official",
+   "label-info": [
+    {
+     "catalog-number": "GED24425",
+     "label": {
+      "id": "0fadc2ce-f7de-4e27-bbe6-612b317e716b",
+      "name": "Geffen"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "type": "amazon asin",
+     "url": {
+      "resource": "https://www.amazon.com/gp/product/B000003TA4"
+     }
+    },
+    {
+     "type": "discogs",
+     "url": {
+      "resource": "https://www.discogs.com/release/700259"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "position": 1,
+       "title": "Smells Like Teen Spirit",
+       "length": 301133,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 2,
+       "title": "In Bloom",
+       "length": 254933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 3,
+       "title": "Come as You Are",
+       "length": 219066,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 4,
+       "title": "Breed",
+       "length": 183760,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 5,
+       "title": "Lithium",
+       "length": 257000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 6,
+       "title": "Polly",
+       "length": 177000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 7,
+       "title": "Territorial Pissings",
+       "length": 143133,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 8,
+       "title": "Drain You",
+       "length": 223866,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 9,
+       "title": "Lounge Act",
+       "length": 156773,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 10,
+       "title": "Stay Away",
+       "length": 212466,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 11,
+       "title": "On a Plain",
+       "length": 196400,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 12,
+       "title": "Something in the Way / Endless, Nameless",
+       "length": 1235066,
+       "recording": {
+        "video": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a146429a-cedc-3ab0-9e41-1aaf5f6cdc2d",
+   "title": "Nevermind",
+   "date": "1991-09-24",
+   "country": "US",
+   "disambiguation": "",
+   "status": "Official",
+   "label-info": [
+    {
+     "catalog-number": "DGCD-24425",
+     "label": {
+      "id": "68803e28-86fe-4a95-985f-8e493795ab31",
+      "name": "DGC Records"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "type": "amazon asin",
+     "url": {
+      "resource": "https://www.amazon.com/gp/product/B000003TA4"
+     }
+    },
+    {
+     "type": "discogs",
+     "url": {
+      "resource": "https://www.discogs.com/release/924027"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "position": 1,
+       "title": "Smells Like Teen Spirit",
+       "length": 301106,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 2,
+       "title": "In Bloom",
+       "length": 254893,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 3,
+       "title": "Come as You Are",
+       "length": 219066,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 4,
+       "title": "Breed",
+       "length": 183840,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 5,
+       "title": "Lithium",
+       "length": 256960,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 6,
+       "title": "Polly",
+       "length": 177040,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 7,
+       "title": "Territorial Pissings",
+       "length": 143000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 8,
+       "title": "Drain You",
+       "length": 223893,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 9,
+       "title": "Lounge Act",
+       "length": 156840,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 10,
+       "title": "Stay Away",
+       "length": 212493,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 11,
+       "title": "On a Plain",
+       "length": 196373,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 12,
+       "title": "Something in the Way / Endless, Nameless",
+       "length": 1235160,
+       "recording": {
+        "video": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c12262e2-7185-4942-87ee-da27ddd45ddf",
+   "title": "Nevermind",
+   "date": "1991-09-24",
+   "country": "US",
+   "disambiguation": "First press error, no Endless Nameless",
+   "status": "Official",
+   "label-info": [
+    {
+     "catalog-number": "DGCD-24425",
+     "label": {
+      "id": "68803e28-86fe-4a95-985f-8e493795ab31",
+      "name": "DGC Records"
+     }
+    }
+   ],
+   "relations": [
+    {
+     "type": "discogs",
+     "url": {
+      "resource": "https://www.discogs.com/release/7974636"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "position": 1,
+       "title": "Smells Like Teen Spirit",
+       "length": 301240,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 2,
+       "title": "In Bloom",
+       "length": 254760,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 3,
+       "title": "Come as You Are",
+       "length": 219106,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 4,
+       "title": "Breed",
+       "length": 183826,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 5,
+       "title": "Lithium",
+       "length": 257040,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 6,
+       "title": "Polly",
+       "length": 176933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 7,
+       "title": "Territorial Pissings",
+       "length": 142933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 8,
+       "title": "Drain You",
+       "length": 224000,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 9,
+       "title": "Lounge Act",
+       "length": 156933,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 10,
+       "title": "Stay Away",
+       "length": 212266,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 11,
+       "title": "On a Plain",
+       "length": 196493,
+       "recording": {
+        "video": false
+       }
+      },
+      {
+       "position": 12,
+       "title": "Something in the Way",
+       "length": 232866,
+       "recording": {
+        "video": false
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

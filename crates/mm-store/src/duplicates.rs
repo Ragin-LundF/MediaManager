@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
-use mm_domain::ids::MovieId;
+use mm_domain::files::MediaFile;
+use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, ShowId};
 use mm_domain::metadata::ExternalId;
+use mm_domain::rows::VideosRow;
+use mm_domain::tv::EpisodeNumbers;
 
 use crate::set_lists::plain;
-use crate::sql::Json;
-use crate::{Result, Store};
+use crate::sql::{Json, json};
+use crate::{Result, Store, files};
 
 /// The title as letters and digits, and the year.
 type Name = (String, Option<i32>);
@@ -35,6 +38,87 @@ impl Store {
                 movies.push(Known { id: MovieId(id), name, ids: ids.remove(&id).map_or_default(|ids| ids.0) });
             }
             Ok(group(&movies))
+        })
+    }
+
+    /// Movies with more than one video, hidden ones left out. Parts count as well: only their names tell.
+    pub fn movies_with_videos(&self) -> Result<Vec<VideosRow>> {
+        self.read(|tx| {
+            let source = "(SELECT movie_id FROM media_files WHERE role = ?1 AND NOT missing AND movie_id IS NOT NULL
+                           GROUP BY movie_id HAVING count(*) > 1) v
+                          CROSS JOIN movies m ON m.id = v.movie_id CROSS JOIN media_files f ON f.movie_id = m.id
+                          WHERE f.role = ?1 AND NOT f.missing AND NOT m.hidden";
+            let mut videos = files::load(tx, "f.movie_id", source, [files::VIDEO])?;
+            let mut statement = tx.prepare_cached("SELECT library_id, title, year FROM movies WHERE id = ?1")?;
+            let mut ids: Vec<i64> = videos.keys().copied().collect();
+            ids.sort_unstable();
+            let rows = ids.into_iter().map(|id| {
+                statement.query_row([id], |row| {
+                    let title: String = row.get("title")?;
+                    let year: Option<i32> = row.get("year")?;
+                    let item = ItemRef::Movie(MovieId(id));
+                    Ok(VideosRow {
+                        library_id: LibraryId(row.get("library_id")?),
+                        item,
+                        page: item,
+                        name: year.map_or(title.clone(), |year| format!("{title} ({year})")),
+                        videos: videos.remove(&id).unwrap_or_default(),
+                    })
+                })
+            });
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// The same for episodes. Those with the very same videos are one row.
+    pub fn episodes_with_videos(&self) -> Result<Vec<VideosRow>> {
+        self.read(|tx| {
+            // CROSS JOIN keeps the order: SQLite would look at the files of whole libraries for each episode.
+            let source = "(SELECT l.episode_id FROM episode_files l JOIN media_files f ON f.id = l.file_id
+                           WHERE f.role = ?1 AND NOT f.missing GROUP BY l.episode_id HAVING count(*) > 1) m
+                          CROSS JOIN episodes e ON e.id = m.episode_id CROSS JOIN shows s ON s.id = e.show_id
+                          CROSS JOIN episode_files l ON l.episode_id = e.id
+                          CROSS JOIN media_files f ON f.id = l.file_id
+                          WHERE f.role = ?1 AND NOT f.missing AND NOT s.hidden";
+            let mut videos = files::load(tx, "l.episode_id", source, [files::VIDEO])?;
+            let mut statement = tx.prepare_cached(
+                "SELECT e.numbers, e.title, e.show_id, s.title AS show, s.episode_order, s.library_id
+                 FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id = ?1",
+            )?;
+            let mut episodes = Vec::with_capacity(videos.len());
+            for id in videos.keys() {
+                episodes.push(statement.query_row([id], |row| {
+                    let numbers: EpisodeNumbers = json(row, "numbers")?;
+                    let show = ShowId(row.get("show_id")?);
+                    let number = numbers.in_order(json(row, "episode_order")?);
+                    let code = number.map(|number| format!("S{:02}E{:02}", number.season, number.episode));
+                    let library = LibraryId(row.get("library_id")?);
+                    let titles: (String, String) = (row.get("show")?, row.get("title")?);
+                    Ok(((show, number.is_none(), number, *id), code, library, titles))
+                })?);
+            }
+            episodes.sort_unstable_by_key(|(place, ..)| *place);
+            let mut rows: Vec<VideosRow> = Vec::new();
+            let mut row_of: HashMap<Vec<MediaFileId>, usize> = HashMap::new();
+            for ((show, .., id), code, library_id, (show_title, title)) in episodes {
+                let videos: Vec<MediaFile> = videos.remove(&id).unwrap_or_default();
+                let same = videos.iter().map(|video| video.id).collect();
+                if let Some(row) = row_of.get(&same) {
+                    // The titles of all would be too long.
+                    let known = &mut rows[*row];
+                    known.name = [known.name.clone(), code.unwrap_or(title)].join(", ");
+                    continue;
+                }
+                row_of.insert(same, rows.len());
+                rows.push(VideosRow {
+                    library_id,
+                    item: ItemRef::Episode(EpisodeId(id)),
+                    page: ItemRef::Show(show),
+                    name: format!("{show_title} {}", code.unwrap_or(title)),
+                    videos,
+                });
+            }
+            Ok(rows)
         })
     }
 }

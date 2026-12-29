@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::component::scroll::Scrollbar;
@@ -7,8 +8,8 @@ use gpui_kit::{
     Task, Window, div, px,
 };
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::files::MediaFile;
-use mm_domain::ids::{ItemRef, LibraryId, MovieId};
+use mm_domain::files::{FileProblem, MediaFile};
+use mm_domain::ids::{ItemRef, LibraryId, MediaFileId, MovieId};
 use mm_domain::movies::Movie;
 
 use crate::app::actions::{Back, EditTitle, Go, MatchAgain, MoveLeft, MoveRight, Play, Primary, ShowArtwork};
@@ -37,6 +38,8 @@ pub(super) struct MoviePage {
     pub(super) id: MovieId,
     library: Option<Entity<LibraryView>>,
     pub(super) details: Details,
+    /// Its videos that may be damaged.
+    pub(super) problems: HashMap<MediaFileId, FileProblem>,
     /// The titles that the details belong to; new ones mean that something changed.
     known: Option<Arc<[Title]>>,
     /// Which of several versions is shown.
@@ -66,6 +69,7 @@ impl MoviePage {
             id,
             library,
             details: Details::Loading,
+            problems: HashMap::new(),
             known: None,
             version: 0,
             focus: cx.focus_handle(),
@@ -93,15 +97,17 @@ impl MoviePage {
             return;
         }
         self.known = titles;
-        let movie = backend::movie(self.id, cx);
+        let (movie, problems) = (backend::movie(self.id, cx), backend::video_problems(self.item(), cx));
         self.loading = cx.spawn(async move |page, cx| {
             let details = match movie.await {
                 Ok(Some(movie)) => Details::Ready(Box::new(movie)),
                 Ok(None) => Details::Failed(t("error.gone").into()),
                 Err(error) => Details::Failed(error_text(&error).into()),
             };
+            let problems = problems.await;
             let _ = page.update(cx, |page, cx| {
                 page.details = details;
+                page.problems = problems;
                 cx.notify();
             });
         });

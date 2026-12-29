@@ -15,7 +15,7 @@ use mm_domain::ids::ItemRef;
 use mm_domain::rows::ImageRef;
 
 use super::rows::Rows;
-use super::{kind_name, offered_as, own_image};
+use super::{is_music, kind_name, offered_as, own_image};
 use crate::app::actions::{Back, Go, MoveDown, MoveLeft, MoveRight, MoveUp, Primary, ToggleSelected};
 use crate::app::backend::online::{self, Source};
 use crate::app::backend::{self, Owner, error_text};
@@ -242,7 +242,7 @@ impl ArtworkPage {
             return;
         }
         let (item, kind) = (self.item, self.kind);
-        let question = Question::new(tr("confirm.image", &[("kind", &t(kind_name(kind)))]));
+        let question = Question::new(tr("confirm.image", &[("kind", &t(kind_name(self.item, kind)))]));
         let save = move |files, cx: &mut App| backend::set_artwork(item, kind, image.clone(), files, cx);
         let saved = ask(question, save, window, cx);
         // There can be more than one, so the next one can be chosen at once.
@@ -256,8 +256,10 @@ impl ArtworkPage {
         } else {
             ["artwork.remove_title", "artwork.remove_text", "artwork.remove"]
         };
-        let question =
-            Question::new(tr(title, &[("kind", &t(kind_name(kind)))])).about(t(text)).button(t(button)).always();
+        let question = Question::new(tr(title, &[("kind", &t(kind_name(self.item, kind)))]))
+            .about(t(text))
+            .button(t(button))
+            .always();
         let remove = move |files, cx: &mut App| backend::remove_artwork(item, kind, files, cx);
         let removed = ask(question, remove, window, cx);
         self.finish(removed, "artwork.removed", false, window, cx);
@@ -273,7 +275,7 @@ impl ArtworkPage {
     ) {
         self.is_saving = true;
         cx.notify();
-        let kind = t(kind_name(self.kind));
+        let kind = t(kind_name(self.item, self.kind));
         cx.spawn_in(window, async move |page, cx| {
             let result = work.await;
             let _ = page.update_in(cx, |page, window, cx| {
@@ -330,7 +332,7 @@ impl ArtworkPage {
             .into_iter()
             .map(|kind| {
                 let page = page.clone();
-                Segment::new(t(kind_name(kind)), kind == self.kind, move |window, cx| {
+                Segment::new(t(kind_name(self.item, kind)), kind == self.kind, move |window, cx| {
                     page.update(cx, |page, cx| page.show_kind(kind, window, cx));
                 })
             })
@@ -352,11 +354,15 @@ impl ArtworkPage {
         match &self.answer {
             Answer::Waiting => empty(t("artwork.waiting"), "", false, Vec::new(), cx).into_any_element(),
             Answer::Failed(trouble) => {
-                let (title, text) = trouble.texts();
+                let (title, text) = trouble.texts_for(is_music(self.item));
                 let page = cx.weak_entity();
                 let library = self.owner.as_ref().map(|owner| owner.library);
                 let way_out = match (trouble, self.item, library) {
-                    (Trouble::NoMatch, item @ (ItemRef::Movie(_) | ItemRef::Show(_)), Some(library)) => {
+                    (
+                        Trouble::NoMatch,
+                        item @ (ItemRef::Movie(_) | ItemRef::Show(_) | ItemRef::Album(_) | ItemRef::Artist(_)),
+                        Some(library),
+                    ) => {
                         let route = Route::Match(library, Some([item].into()));
                         let button = PushButton::new("match", t("artwork.match")).with_icon("search").large();
                         let go = move |window: &mut Window, cx: &mut App| {

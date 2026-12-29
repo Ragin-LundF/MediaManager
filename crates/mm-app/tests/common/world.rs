@@ -16,8 +16,8 @@ use mm_domain::scraped::{
 use mm_domain::tv::{AlternativeOrder, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, SeasonMetadata, ShowMetadata};
 use mm_files::{Existing, LibraryRoot};
 use mm_providers::{
-    ArtworkProvider, ArtworkTarget, MovieProvider, MovieSetProvider, Numbering, OpenSubtitles, RatingProvider,
-    ScrapeLocale, ShowProvider, Trakt,
+    ArtworkProvider, ArtworkTarget, Discogs, MovieProvider, MovieSetProvider, MusicBrainz, MusicProvider, Numbering,
+    OpenSubtitles, RatingProvider, ScrapeLocale, ShowProvider, TheAudioDb, Trakt,
 };
 
 type Answer<T> = Result<T, ProviderError>;
@@ -58,8 +58,14 @@ struct State {
     offline: usize,
     trash: Vec<PathBuf>,
     is_trash_full: bool,
+    /// What the trash still takes, if it has a limit.
+    trash_room: Option<usize>,
     is_write_broken: bool,
     has_no_trash: bool,
+    /// Where the music services are.
+    music: Option<String>,
+    audio_db: Option<String>,
+    busy_pause: Duration,
     /// Where Trakt is.
     trakt: Option<String>,
     /// Where OpenSubtitles is.
@@ -311,6 +317,18 @@ impl World {
         })
     }
 
+    pub fn set_audio_db(&self, url: &str) {
+        self.0.lock().unwrap().audio_db = Some(url.to_owned());
+    }
+
+    pub fn set_busy_pause(&self, pause: Duration) {
+        self.0.lock().unwrap().busy_pause = pause;
+    }
+
+    pub fn set_music(&self, url: &str) {
+        self.0.lock().unwrap().music = Some(url.to_owned());
+    }
+
     pub fn set_trakt(&self, url: &str) {
         self.0.lock().unwrap().trakt = Some(url.to_owned());
     }
@@ -336,6 +354,11 @@ impl World {
     /// The trash takes nothing any more.
     pub fn fill_trash(&self) {
         self.0.lock().unwrap().is_trash_full = true;
+    }
+
+    /// The trash takes this many files and no more.
+    pub fn limit_trash(&self, room: usize) {
+        self.0.lock().unwrap().trash_room = Some(room);
     }
 
     /// Names of the files and folders in the trash, sorted.
@@ -371,6 +394,23 @@ impl Services for World {
 
     fn ratings(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn RatingProvider>> {
         (*provider == Provider::Omdb && key.is_some()).then(|| Arc::new(self.clone()) as _)
+    }
+
+    fn music(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn MusicProvider>> {
+        if *provider == Provider::Discogs {
+            let url = self.0.lock().unwrap().music.clone()?;
+            return Some(Arc::new(Discogs::at(key?, &url).unwrap()));
+        }
+        if *provider == Provider::TheAudioDb {
+            let url = self.0.lock().unwrap().audio_db.clone()?;
+            return Some(Arc::new(TheAudioDb::at(key, &url).unwrap()));
+        }
+        let url = self.0.lock().unwrap().music.clone()?;
+        (*provider == Provider::MusicBrainz).then(|| Arc::new(MusicBrainz::at(&url)) as _)
+    }
+
+    fn busy_pause(&self) -> Duration {
+        self.0.lock().unwrap().busy_pause
     }
 
     fn trakt(&self, app: &str) -> Answer<Trakt> {
@@ -424,6 +464,9 @@ impl Services for World {
         if self.0.lock().unwrap().has_no_trash {
             return Err(FileError::NoTrash("test".to_owned()));
         }
+        if let Some(room) = &mut self.0.lock().unwrap().trash_room {
+            *room = room.checked_sub(1).ok_or_else(|| FileError::Trash("full".to_owned()))?;
+        }
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
             fs::remove_dir_all(&path)?;
@@ -460,6 +503,7 @@ fn found(id: &ExternalId, title: &str, year: Option<u16>) -> SearchResult {
         poster_url: None,
         score: 1.0,
         reasons: Vec::new(),
+        music: None,
     }
 }
 
@@ -584,6 +628,10 @@ impl ArtworkProvider for World {
     async fn show_artwork(&self, ids: &[ExternalId], _: &ScrapeLocale) -> Answer<ScrapedShow> {
         self.request(&Provider::FanartTv, &ids[0])?;
         Ok(self.0.lock().unwrap().fanart.clone())
+    }
+
+    async fn artist_artwork(&self, ids: &[ExternalId], locale: &ScrapeLocale) -> Answer<Vec<ArtworkCandidate>> {
+        self.movie_artwork(ids, locale).await
     }
 }
 

@@ -10,6 +10,15 @@ use serde::{Deserialize, Serialize};
 pub struct ServerConnection {
     pub address: String,
     pub paths: Vec<PathMapping>,
+    /// Whose watched state is taken over. Plex needs none: there it is the owner of the token.
+    pub user: Option<ServerUser>,
+}
+
+/// Somebody with an account at a media server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerUser {
+    pub id: String,
+    pub name: String,
 }
 
 /// The same folder on this computer and on the server.
@@ -67,7 +76,7 @@ mod tests {
 
     fn server(paths: &[(&str, &str)]) -> ServerConnection {
         let mapping = |(here, there): &(&str, &str)| PathMapping { here: here.into(), there: (*there).to_owned() };
-        ServerConnection { address: String::new(), paths: paths.iter().map(mapping).collect() }
+        ServerConnection { paths: paths.iter().map(mapping).collect(), ..ServerConnection::default() }
     }
 
     #[test]

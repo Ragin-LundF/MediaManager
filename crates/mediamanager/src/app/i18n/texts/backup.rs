@@ -13,6 +13,16 @@ pub const TEXTS: &[Text] = &[
          nicht dabei, sie bleiben im Schlüsselbund. Auch deine Mediendateien sind nicht dabei. Die Argumente \
          deiner eigenen Befehle sind dabei, also schreibe dort keine Passwörter hinein.",
     ),
+    ("settings.weekly_backup", "Automatic backup", "Automatische Sicherung"),
+    (
+        "settings.weekly_backup_text",
+        "When the app starts, once a week if something has changed. The last three are kept in the folder of the app data.",
+        "Beim Start der App, einmal in der Woche, wenn sich etwas geändert hat. Die letzten drei bleiben im Datenordner der \
+         App.",
+    ),
+    ("backup.weekly_last", "Last one: {time}", "Letzte: {time}"),
+    ("backup.weekly_none", "There is none yet.", "Es gibt noch keine."),
+    ("backup.weekly_restore", "Automatic: {time}…", "Automatische: {time} …"),
     ("settings.backup_do", "Back up…", "Sichern …"),
     ("settings.restore", "Restore", "Wiederherstellen"),
     (

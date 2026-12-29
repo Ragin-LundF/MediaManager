@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui_kit::App;
+use mm_app::Duplicates;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::{FileRole, MediaFile, SubtitleTags};
 use mm_domain::ids::{ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, Timestamp};
@@ -95,8 +96,19 @@ pub fn movie(id: MovieId, cx: &App) -> Option<Movie> {
     Some(details(id, library, title))
 }
 
-/// Two movies with a copy in another library, and one with two more in its own.
-pub fn duplicates(cx: &App) -> Vec<Vec<Movie>> {
+/// Two movies with a copy in another library, one with two more in its own, and titles with two versions.
+pub fn duplicates(cx: &App) -> Duplicates {
+    let movies = || (0..MOVIE_COUNT).filter_map(|index| movie(MovieId(titles::item_id(MOVIES, index)), cx));
+    let versions = movies().filter_map(|movie| {
+        let year = movie.metadata.year.map_or_default(|year| format!(" ({year})"));
+        let item = ItemRef::Movie(movie.id);
+        super::with_versions(item, item, movie.library_id, format!("{}{year}", movie.metadata.title), movie.files)
+    });
+    let versions = versions.take(3).collect();
+    Duplicates { movies: copies(cx), versions, episodes: super::tv::versions(cx) }
+}
+
+fn copies(cx: &App) -> Vec<Vec<Movie>> {
     let copies: [(usize, &[(LibraryId, usize)]); 3] =
         [(2, &[(DOCUMENTARIES, 4)]), (7, &[(MOVIES, 60), (MOVIES, 75), (DOCUMENTARIES, 9)]), (30, &[(MOVIES, 81)])];
     let load = |library, index| movie(MovieId(titles::item_id(library, index)), cx);
@@ -180,7 +192,7 @@ fn details(id: MovieId, library: LibraryId, title: &Title) -> Movie {
         edition: (index % 7 == 5).then_some(Edition::DirectorsCut),
         source: match &title.row {
             TitleRow::Movie(row) => row.source,
-            TitleRow::Show(_) => None,
+            _ => None,
         },
         set_id: set.map(|set| set.id),
         added: title.added(),

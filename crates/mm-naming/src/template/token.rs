@@ -86,6 +86,13 @@ tokens! {
     EpisodeNrDvd2 = "episodeNrDvd2",
     AbsoluteNr = "absoluteNr",
     AiredDate = "airedDate",
+    AlbumArtist = "albumArtist",
+    AlbumArtistSortable = "albumArtistSortable",
+    Album = "album",
+    TrackNr = "trackNr",
+    TrackNr2 = "trackNr2",
+    DiscNr = "discNr",
+    Artist = "artist",
 }
 
 const MOVIE: &[Token] = &[
@@ -158,6 +165,9 @@ const EPISODE: &[Token] = &[
     Token::OriginalFilename,
     Token::AiredDate,
 ];
+const ARTIST: &[Token] = &[Token::AlbumArtist, Token::AlbumArtistSortable];
+const ALBUM: &[Token] = &[Token::Album, Token::Year, Token::Genres];
+const TRACK: &[Token] = &[Token::DiscNr, Token::TrackNr, Token::TrackNr2, Token::Title, Token::Artist];
 
 fn groups(kind: TemplateKind) -> &'static [&'static [Token]] {
     match kind {
@@ -165,6 +175,9 @@ fn groups(kind: TemplateKind) -> &'static [&'static [Token]] {
         TemplateKind::ShowFolder => &[SHOW, &[Token::Parent]],
         TemplateKind::SeasonFolder => &[SHOW, SEASON],
         TemplateKind::EpisodeFile => &[EPISODE, SEASON, SHOW, MEDIA],
+        TemplateKind::ArtistFolder => &[ARTIST, &[Token::Parent]],
+        TemplateKind::AlbumFolder => &[ALBUM, ARTIST],
+        TemplateKind::TrackFile => &[TRACK, ALBUM, ARTIST],
     }
 }
 

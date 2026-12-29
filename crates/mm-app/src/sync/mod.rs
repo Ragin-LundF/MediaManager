@@ -1,9 +1,10 @@
-//! Compares what the user watched, rated and owns with Trakt, and takes the watched state over from Kodi.
+//! Compares what the user watched, rated and owns with Trakt, and takes the watched state over from media servers.
 //!
 //! First a [`SyncPlan`] says what would change on each side; only [`App::start_sync`] changes something. Nothing is ever
 //! removed, neither here nor there.
 
 mod compare;
+mod plays;
 mod trakt;
 
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -12,8 +13,9 @@ use mm_domain::ids::{ItemRef, JobId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::profile::MediaServer;
 use mm_domain::rows::UserDataChange;
-use mm_domain::servers::SyncDirection;
+use mm_domain::servers::{ServerConnection, ServerUser, SyncDirection};
 use mm_providers::{ProviderError, Trakt};
+use tokio::sync::Notify;
 
 use crate::app::Core;
 use crate::items::{label_of, problem};
@@ -22,12 +24,25 @@ use crate::servers;
 use crate::{App, Error, Reply, Result};
 pub use compare::{SyncCounts, SyncPlan};
 use compare::{Theirs, compare};
+use plays::compare_plays;
+pub use plays::{NotFound, WhyNotFound};
 pub use trakt::LoginState;
 use trakt::Session;
 
 const NAME: &str = "Trakt";
 /// Items stored at once, so that others get their turn in between.
 const BATCH: usize = 500;
+
+/// Ends a comparison that is under way. Copies are for the same one.
+#[derive(Debug, Clone, Default)]
+pub struct StopComparing(Arc<Notify>);
+
+impl StopComparing {
+    pub fn stop(&self) {
+        // Remembered, so it may also come first.
+        self.0.notify_one();
+    }
+}
 
 impl App {
     /// Asks Trakt for everything it knows and compares it in the direction of the settings. Not during another sync.
@@ -58,6 +73,49 @@ impl App {
             let watched = core.jobs.runtime().block_on(client.watched())?;
             let theirs = Theirs { watched, ..Theirs::default() };
             Ok(SyncPlan { syncs, ..compare(&core.store.user_data()?, &theirs, SyncDirection::FromTrakt) })
+        })
+    }
+
+    /// Who has an account at Jellyfin or Emby. The settings that were not stored yet count.
+    pub fn server_users(&self, server: MediaServer, connection: ServerConnection) -> Reply<Vec<ServerUser>> {
+        self.run(move |core| {
+            let client = servers::client(core, server, &connection)?;
+            Ok(core.jobs.runtime().block_on(client.users())?)
+        })
+    }
+
+    /// Asks Jellyfin, Emby or Plex what the user of the connection has watched, and compares it. The server stays as it
+    /// is. Not during another sync.
+    ///
+    /// # Errors
+    /// `NoServerUser` when Jellyfin or Emby has no such user (any more), `Stopped` after `stop`.
+    pub fn plan_server_import(
+        &self,
+        server: MediaServer,
+        connection: ServerConnection,
+        stop: StopComparing,
+    ) -> Reply<SyncPlan> {
+        self.run(move |core| {
+            let syncs = syncs_so_far(core)?;
+            let client = servers::client(core, server, &connection)?;
+            let user = connection.user.map(|user| user.id);
+            let ask = async {
+                // Or a user that is gone looks like one who has watched nothing.
+                if server != MediaServer::Plex {
+                    let users = client.users().await?;
+                    if !users.iter().any(|known| Some(&known.id) == user.as_ref()) {
+                        return Err(Error::NoServerUser);
+                    }
+                }
+                Ok(client.plays(user.as_deref()).await?)
+            };
+            let plays = core.jobs.runtime().block_on(async {
+                tokio::select! {
+                    plays = ask => plays,
+                    () = stop.0.notified() => Err(Error::Stopped),
+                }
+            })?;
+            Ok(SyncPlan { syncs, ..compare_plays(&core.store.user_data()?, &plays) })
         })
     }
 
@@ -102,9 +160,10 @@ fn run(core: &Core, plan: &SyncPlan, job: &JobContext) -> std::result::Result<()
             job.report(problem(item, &label_of(&core.store, item), ErrorCode::ChangedMeanwhile));
         }
         advance(changes.len());
-    }
-    for library in &plan.libraries {
-        job.items_changed(*library);
+        // After each batch, as the job may be cancelled before the next one.
+        for library in &plan.libraries {
+            job.items_changed(*library);
+        }
     }
     if plan.plays.is_empty() && plan.ratings.is_empty() && plan.owned.is_empty() {
         return Ok(());

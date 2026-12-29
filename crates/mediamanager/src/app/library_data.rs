@@ -28,12 +28,12 @@ pub enum ImageBytes {
 /// Reads an image, at least as wide as the given number of pixels if the original is. May block.
 pub type LoadImage = Arc<dyn Fn(ImageRef, u32) -> Option<ImageBytes> + Send + Sync>;
 
-/// The titles of one library, in the order they were added, newest first.
+/// The titles of one library, or the artists of one with music, in the order they were added, newest first.
 pub struct Shelf {
     pub titles: Arc<[Title]>,
     /// What the titles can be filtered by.
     pub facets: Vec<FacetValues>,
-    /// Videos that belong to no title, with their absolute paths.
+    /// Videos and tracks that belong to no title, with their absolute paths.
     pub unassigned: Vec<PathBuf>,
     gaps: HashMap<Gap, usize>,
     /// Without the hidden ones and those that are gone.
@@ -80,6 +80,8 @@ pub struct LibraryData {
     /// Also of libraries that are gone, whose jobs may still end.
     names: HashMap<LibraryId, String>,
     shelves: HashMap<LibraryId, Shelf>,
+    /// Of the libraries with music, whose titles are the albums.
+    artists: HashMap<LibraryId, Shelf>,
     troubles: HashMap<LibraryId, Trouble>,
     jobs: Vec<Job>,
     load_image: LoadImage,
@@ -93,6 +95,7 @@ impl LibraryData {
             libraries: Vec::new(),
             names: HashMap::new(),
             shelves: HashMap::new(),
+            artists: HashMap::new(),
             troubles: HashMap::new(),
             jobs: Vec::new(),
             load_image,
@@ -109,7 +112,9 @@ impl LibraryData {
     }
 
     pub fn set_libraries(&mut self, libraries: Vec<Library>) {
-        self.shelves.retain(|id, _| libraries.iter().any(|library| library.id == *id));
+        for shelves in [&mut self.shelves, &mut self.artists] {
+            shelves.retain(|id, _| libraries.iter().any(|library| library.id == *id));
+        }
         self.names.extend(libraries.iter().map(|library| (library.id, library.name.clone())));
         self.libraries = libraries;
     }
@@ -121,6 +126,10 @@ impl LibraryData {
 
     pub fn set_shelf(&mut self, library: LibraryId, titles: Shelf) {
         self.shelves.insert(library, titles);
+    }
+
+    pub fn set_artists(&mut self, library: LibraryId, artists: Shelf) {
+        self.artists.insert(library, artists);
     }
 
     pub fn set_trouble(&mut self, library: LibraryId, trouble: Option<Trouble>) {
@@ -155,6 +164,16 @@ impl LibraryData {
         self.shelves.get(&library)
     }
 
+    /// The titles of all libraries that are loaded. Compare them by address to see whether something has changed.
+    pub fn all_titles(&self) -> Vec<Arc<[Title]>> {
+        self.libraries.iter().filter_map(|library| Some(Arc::clone(&self.shelf(library.id)?.titles))).collect()
+    }
+
+    /// The artists of a library with music. `None` until they are loaded.
+    pub fn artists(&self, library: LibraryId) -> Option<&Shelf> {
+        self.artists.get(&library)
+    }
+
     /// Unfinished jobs first, in the order they run.
     pub fn jobs(&self) -> &[Job] {
         &self.jobs
@@ -166,7 +185,8 @@ impl LibraryData {
 
     /// The library that holds `item`, and its title.
     pub fn find(&self, item: ItemRef) -> Option<(LibraryId, &Title)> {
-        self.shelves.iter().find_map(|(library, shelf)| {
+        let shelves = if matches!(item, ItemRef::Artist(_)) { &self.artists } else { &self.shelves };
+        shelves.iter().find_map(|(library, shelf)| {
             shelf.titles.iter().find(|title| title.item() == item).map(|title| (*library, title))
         })
     }

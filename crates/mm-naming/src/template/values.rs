@@ -1,8 +1,11 @@
-//! Values of the tokens for movies, seasons and episodes.
+//! Values of the tokens for movies, seasons, episodes and music.
+
+use std::path::Path;
 
 use mm_domain::files::MediaFile;
 use mm_domain::metadata::{ExternalId, Person, PersonRole, Provider, Rating};
 use mm_domain::movies::{Movie, MovieLayout};
+use mm_domain::music::{Album, Track};
 use mm_domain::release::{Edition, MediaSource};
 use mm_domain::tv::{Episode, EpisodeNumber, EpisodeNumbers, EpisodeOrder, Season, Show, ShowStatus};
 
@@ -143,6 +146,62 @@ impl Values for EpisodeValues<'_> {
                 }
                 value => return value,
             },
+        };
+        Value::Text(text.unwrap_or_default())
+    }
+}
+
+pub struct ArtistValues<'a> {
+    pub name: &'a str,
+    /// The folders around that of the artist.
+    pub parent: &'a Path,
+}
+
+impl Values for ArtistValues<'_> {
+    fn value(&self, token: Token) -> Value {
+        Value::Text(match token {
+            Token::Parent => slashed(self.parent),
+            Token::AlbumArtist => self.name.to_owned(),
+            Token::AlbumArtistSortable => sortable(self.name),
+            _ => String::new(),
+        })
+    }
+}
+
+pub struct AlbumValues<'a> {
+    pub artist: &'a str,
+    pub album: &'a Album,
+}
+
+impl Values for AlbumValues<'_> {
+    fn value(&self, token: Token) -> Value {
+        let data = &self.album.metadata;
+        Value::Text(match token {
+            Token::Genres => return Value::List(data.genres.clone()),
+            Token::Album => data.title.clone(),
+            Token::Year => data.year.map_or_default(|year| year.to_string()),
+            _ => return ArtistValues { name: self.artist, parent: Path::new("") }.value(token),
+        })
+    }
+}
+
+pub struct TrackValues<'a> {
+    pub album: AlbumValues<'a>,
+    pub track: &'a Track,
+    /// Only where nothing else tells the discs apart.
+    pub disc: Option<u32>,
+}
+
+impl Values for TrackValues<'_> {
+    fn value(&self, token: Token) -> Value {
+        let (track, tags) = (self.track, &self.track.tags);
+        let text = match token {
+            Token::DiscNr => self.disc.map(|disc| disc.to_string()),
+            Token::TrackNr => track.number.map(|number| number.to_string()),
+            Token::TrackNr2 => track.number.map(|number| format!("{number:02}")),
+            Token::Title => Some(track.title.clone()),
+            Token::Artist => tags.artist.clone().or_else(|| Some(self.album.artist.to_owned())),
+            _ => return self.album.value(token),
         };
         Value::Text(text.unwrap_or_default())
     }

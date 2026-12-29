@@ -271,7 +271,8 @@ fn parts_stay_together() {
         ("Boot 1080p/movie.nfo", "<movie><title>Other</title></movie>"),
     ]);
     // The parts are neither versions nor copies.
-    assert_eq!(wait(fixture.app.duplicates()).unwrap(), Vec::<Vec<Movie>>::new());
+    let found = wait(fixture.app.duplicates()).unwrap();
+    assert!(found.movies.is_empty() && found.versions.is_empty(), "{found:?}");
     let boot = fixture.movie(library, "Das Boot");
     let job = fixture.app.start_split(library, boot.id, video(&boot, "Das Boot CD2.avi"));
     assert_eq!(fixture.finish(job), [("Das Boot".to_owned(), ErrorCode::NotFound)]);
@@ -280,6 +281,8 @@ fn parts_stay_together() {
     let merged = content(&fixture, library);
     assert!(merged.len() == 1 && merged[0].contains("CD1.avi [Version 1] #1"), "{merged:?}");
     assert!(merged[0].contains("CD2.avi [Version 1] #2"), "{merged:?}");
+    let versions = wait(fixture.app.duplicates()).unwrap().versions;
+    assert!(versions.len() == 1 && versions[0].videos.len() == 3, "{versions:?}");
     rescan(&fixture, library, &["Das Boot", "Boot 1080p"]);
     assert_eq!(content(&fixture, library), merged);
 
@@ -316,7 +319,7 @@ fn copies_are_found_across_libraries_but_only_merged_within_a_folder() {
     let other = fixture.add_library("Other", LibraryKind::Movies);
     fixture.scan(other);
 
-    let copies = wait(fixture.app.duplicates()).unwrap();
+    let copies = wait(fixture.app.duplicates()).unwrap().movies;
     let titles: Vec<Vec<_>> =
         copies.iter().map(|group| group.iter().map(|movie| movie.metadata.title.as_str()).collect()).collect();
     assert_eq!(titles, [vec!["Alien", "Alien"], vec!["Heat", "Heat 2", "Hitze"]]);
@@ -326,7 +329,7 @@ fn copies_are_found_across_libraries_but_only_merged_within_a_folder() {
     // A copy that is gone is none.
     fs::remove_dir_all(fixture.path("Other/Alien 1979 German")).unwrap();
     fixture.scan(other);
-    assert_eq!(wait(fixture.app.duplicates()).unwrap().len(), 1);
+    assert_eq!(wait(fixture.app.duplicates()).unwrap().movies.len(), 1);
 }
 
 #[test]
@@ -347,7 +350,7 @@ fn only_different_ids_of_one_provider_tell_movies_apart() {
         ("e/e.mkv", "eeeee"),
         ("e/e.nfo", &nfo("Twins", "imdb", "tt0000003")),
     ]);
-    let copies = wait(fixture.app.duplicates()).unwrap();
+    let copies = wait(fixture.app.duplicates()).unwrap().movies;
     let titles: Vec<Vec<_>> =
         copies.iter().map(|group| group.iter().map(|movie| movie.metadata.title.as_str()).collect()).collect();
     assert_eq!(titles, [vec!["Heat", "Heat"]]);

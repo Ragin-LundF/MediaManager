@@ -63,7 +63,7 @@ impl ArtworkPage {
                     .with_icon("trash")
                     .hint(self.obstacle(cx))
                     .on_click(cx.listener(|page, _, window, cx| page.ask_to_remove(window, cx)));
-                let small = if proportion(self.kind) >= 1. { px(72.) } else { px(108.) };
+                let small = if proportion(self.item, self.kind) >= 1. { px(72.) } else { px(108.) };
                 aside.child(heading("artwork.now")).child(
                     div()
                         .debug_selector(|| "current-image".into())
@@ -86,7 +86,7 @@ impl ArtworkPage {
         div()
             .flex_none()
             .w(width)
-            .h(width * proportion(self.kind))
+            .h(width * proportion(self.item, self.kind))
             .rounded(theme.radius_case)
             .overflow_hidden()
             .bg(theme.colors.sleeve)

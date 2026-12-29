@@ -15,7 +15,7 @@ use crate::series::Series;
 use crate::sets::Sets;
 use crate::{App, AppEvent, Error, Files, Reply, Result};
 
-/// Movies and shows before and after the user picked a match. Gone after a restart.
+/// Titles before and after the user picked a match. Gone after a restart.
 #[derive(Default)]
 pub(crate) struct Matches(Mutex<HashMap<ItemRef, Picked>>);
 
@@ -48,7 +48,7 @@ impl Matches {
 }
 
 impl App {
-    /// Takes back the last [`Self::apply_match`] of a movie or show: metadata, ids and the review mark are as before, and
+    /// Takes back the last [`Self::apply_match`] of a movie, show, album or artist: metadata, ids and the review mark are as before, and
     /// NFO files are written again. What was changed after the match stays, and so do images that were downloaded. Gives
     /// what went wrong with files.
     ///
@@ -67,6 +67,19 @@ impl App {
                     save_movie(core, &Scope::load(&core.store, library)?, movie, NfoMode::Auto)?
                 }
                 (Title::Show(before), Title::Show(after)) => restore(core, *before, &after)?,
+                (Title::Album(before), Title::Album(after)) => {
+                    let mut album = core.store.album(before.id)?.ok_or(Error::NotFound)?;
+                    album.metadata.put_back(before.metadata, &after.metadata);
+                    let tracks = core.store.tracks(album.id)?;
+                    core.store.save_albums(&[(album, tracks)])?;
+                    Vec::new()
+                }
+                (Title::Artist(before), Title::Artist(after)) => {
+                    let mut artist = core.store.artist(before.id)?.ok_or(Error::NotFound)?;
+                    artist.metadata.put_back(before.metadata, &after.metadata);
+                    core.store.save_artists(&[artist])?;
+                    Vec::new()
+                }
                 _ => return Err(Error::Internal),
             };
             identify::set_review(core, item, needed_review)?;

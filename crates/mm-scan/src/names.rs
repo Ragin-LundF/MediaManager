@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::files::FileRole;
 use mm_domain::library::LibraryKind;
+use mm_domain::music::is_list;
 use mm_parser::classify;
 use regex::Regex;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
@@ -52,11 +53,19 @@ pub enum Marker {
     Unclear,
 }
 
-fn pattern(source: &str) -> Regex {
+pub fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("the pattern is valid")
 }
 
-/// Whether the scan leaves out a file with this name: hidden ones and those of the system.
+/// Whether the scan of a library leaves out a file with this name.
+#[must_use]
+pub fn is_ignored_in(name: &str, library: LibraryKind) -> bool {
+    // "...And So On" is an album.
+    let is_title = || name.starts_with("..") && name.contains(|character| character != '.');
+    is_ignored(name) && !(library == LibraryKind::Music && is_title())
+}
+
+/// Hidden files and those of the system.
 #[must_use]
 pub fn is_ignored(name: &str) -> bool {
     if TITLES.iter().any(|title| starts_with_title(name, title)) {
@@ -64,6 +73,11 @@ pub fn is_ignored(name: &str) -> bool {
     }
     let lower = name.to_ascii_lowercase();
     name.starts_with('.') || IGNORED.contains(&lower.as_str())
+}
+
+#[must_use]
+pub fn is_ignored_folder_in(name: &str, library: LibraryKind) -> bool {
+    is_ignored_folder(name) && (name.starts_with('@') || is_ignored_in(name, library))
 }
 
 /// Folders of NAS systems (`@eaDir`, `@Recycle`) as well.
@@ -85,8 +99,10 @@ pub fn is_ignore_marker(name: &str) -> bool {
 /// Whether a scan has a use for a file of this type. It also keeps the others in the folder of a title, but only to know
 /// that they are there.
 #[must_use]
-pub fn is_useful(name: &str) -> bool {
-    is_ignore_marker(name) || role_of_type(name, "poster") != FileRole::Other
+pub fn is_useful(name: &str, library: LibraryKind) -> bool {
+    // Lyrics, and lists with the names of the tracks.
+    let is_text = || library == LibraryKind::Music && (name.to_ascii_lowercase().ends_with(".txt") || is_list(name));
+    is_ignore_marker(name) || role_of_type(name, "poster", library) != FileRole::Other || is_text()
 }
 
 /// Accents composed: macOS returns them decomposed on some volumes.
@@ -119,6 +135,7 @@ pub fn before_marker(name: &str) -> Option<&str> {
     Some(LAST_MARKER.captures(name)?.get(1)?.as_str().trim_end_matches([' ', '_', '.', '-', '(']))
 }
 
+#[must_use]
 pub fn marker_kind(name: &str) -> Marker {
     let is_disc = LAST_MARKER.captures(name).is_some_and(|captures| captures.get(2).is_some());
     if is_disc { Marker::Disc } else { Marker::Unclear }
@@ -135,11 +152,13 @@ pub fn with_english_marker(name: &str) -> Cow<'_, str> {
 }
 
 /// Number or word that tells the parts of a film series apart.
+#[must_use]
 pub fn part_word(name: &str) -> Option<String> {
     let captures = PART_WORD.captures(name)?;
     captures.iter().skip(1).flatten().next().map(|word| word.as_str().to_lowercase())
 }
 
+#[must_use]
 pub fn is_grouping_folder(name: &str) -> bool {
     GROUPING.is_match(name)
 }
@@ -149,17 +168,17 @@ pub fn says_nothing(title: &str) -> bool {
     SAYS_NOTHING.is_match(title)
 }
 
-fn role_of_type(name: &str, probe: &str) -> FileRole {
+fn role_of_type(name: &str, probe: &str, library: LibraryKind) -> FileRole {
     let extension = name.rsplit('.').next().unwrap_or_default();
-    classify(&format!("{probe}.{extension}"), LibraryKind::Movies)
+    classify(&format!("{probe}.{extension}"), library)
 }
 
 pub fn is_video(name: &str) -> bool {
-    role_of_type(name, "x") == FileRole::Video
+    role_of_type(name, "x", LibraryKind::Movies) == FileRole::Video
 }
 
 pub fn is_image(name: &str) -> bool {
-    role_of_type(name, "poster") == FileRole::Artwork(ArtworkKind::Poster)
+    role_of_type(name, "poster", LibraryKind::Movies) == FileRole::Artwork(ArtworkKind::Poster)
 }
 
 #[cfg(test)]
@@ -175,6 +194,12 @@ mod tests {
             assert!(!is_ignored(name) && !is_ignored_folder(name), "{name}");
         }
         assert!(is_ignored_folder("@eaDir"));
+
+        assert!(is_ignored("...And So On") && is_ignored_folder_in("..", LibraryKind::Music));
+        assert!(!is_ignored_folder_in("...And So On", LibraryKind::Music));
+        for name in ["._1.mp3", ".DS_Store", "@eaDir", "...", "#recycle"] {
+            assert!(is_ignored_folder_in(name, LibraryKind::Music), "{name}");
+        }
     }
 
     #[test]

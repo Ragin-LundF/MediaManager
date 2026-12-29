@@ -7,7 +7,7 @@ use mm_app::{Error, ProviderError, Result, SearchQuery};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::ids::{ItemRef, ShowId};
 use mm_domain::metadata::{ExternalId, Provider};
-use mm_domain::scraped::{MatchReason, SearchResult};
+use mm_domain::scraped::{AlbumKind, MatchReason, MusicFacts, SearchResult};
 
 use super::art::{self, PALETTES, PosterArt, SCENE_COUNT};
 use super::{movie, tv};
@@ -32,7 +32,7 @@ impl State {
         Err(Error::Provider(problem))
     }
 
-    fn is(state: &str, cx: &App) -> bool {
+    pub fn is(state: &str, cx: &App) -> bool {
         cx.global::<Self>().0.as_deref() == Some(state)
     }
 }
@@ -43,13 +43,20 @@ pub fn suggestions(item: ItemRef, cx: &App) -> Result<Vec<SearchResult>> {
     if State::is("none", cx) {
         return Ok(Vec::new());
     }
+    if title.is_music() {
+        let artist = title.artist().map(|(_, name)| name);
+        return Ok(music_results(id_of(item), title.name(), artist, title.year().unwrap_or(1984)));
+    }
     Ok(results(id_of(item), title.name(), title.year().unwrap_or(1984)))
 }
 
-pub fn search(query: &SearchQuery, cx: &App) -> Result<Vec<SearchResult>> {
+pub fn search(item: ItemRef, query: &SearchQuery, cx: &App) -> Result<Vec<SearchResult>> {
     State::problem(cx)?;
     if query.title.to_lowercase().contains("zzz") {
         return Ok(Vec::new());
+    }
+    if matches!(item, ItemRef::Album(_) | ItemRef::Artist(_)) {
+        return Ok(music_results(id_of(item), &query.title, query.artist.as_deref(), query.year.unwrap_or(1984)));
     }
     let id = i64::from(query.title.bytes().map(u32::from).sum::<u32>()) + super::MOVIES.0 * 100_000;
     Ok(results(id, &query.title, query.year.unwrap_or(1984)))
@@ -78,7 +85,80 @@ fn results(id: i64, title: &str, year: u16) -> Vec<SearchResult> {
             title,
             score,
             reasons,
+            music: None,
         });
+    results.collect()
+}
+
+/// Albums by `artist`, or artists.
+fn music_results(id: i64, name: &str, artist: Option<&str>, year: u16) -> Vec<SearchResult> {
+    use MatchReason::{
+        ArtistDiffers, LengthsFit, SameArtist, SameTitle, SimilarTitle, TracksDiffer, TracksFit, YearFits,
+    };
+    let album = |title: String, year, artist: &str, kinds: &[AlbumKind], tracks, discs, reasons| {
+        let facts = MusicFacts {
+            artist: Some(artist.to_owned()),
+            kinds: kinds.to_vec(),
+            tracks: Some(tracks),
+            discs: Some(discs),
+            ..MusicFacts::default()
+        };
+        (title, Some(year), facts, reasons)
+    };
+    let person = |title: String, note: &str, country: &str, reasons| {
+        let facts =
+            MusicFacts { note: Some(note.to_owned()), country: Some(country.to_owned()), ..MusicFacts::default() };
+        (title, None, facts, reasons)
+    };
+    let all = match artist {
+        Some(artist) => vec![
+            album(
+                name.to_owned(),
+                year,
+                artist,
+                &[AlbumKind::Album],
+                12,
+                1,
+                vec![SameTitle, SameArtist, YearFits, TracksFit, LengthsFit],
+            ),
+            album(
+                format!("{name} (Live)"),
+                year + 3,
+                artist,
+                &[AlbumKind::Album, AlbumKind::Live],
+                21,
+                2,
+                vec![SimilarTitle, SameArtist, TracksDiffer],
+            ),
+            album(
+                name.to_owned(),
+                year,
+                "The Other Band",
+                &[AlbumKind::Ep],
+                5,
+                1,
+                vec![SameTitle, ArtistDiffers, TracksDiffer],
+            ),
+        ],
+        None => vec![
+            person(name.to_owned(), "harbour brass band", "NO", vec![SameTitle]),
+            person(name.to_owned(), "electronic duo", "PT", vec![SameTitle]),
+            person(format!("{name} Trio"), "", "CA", vec![SimilarTitle]),
+        ],
+    };
+    let provider = if artist.is_some() { Provider::MusicBrainzReleaseGroup } else { Provider::MusicBrainzArtist };
+    let results = all.into_iter().enumerate().map(|(variant, (title, year, music, reasons))| SearchResult {
+        id: ExternalId { provider: provider.clone(), value: format!("{id}{variant}") },
+        // Not every one has a picture.
+        poster_url: (variant != 2).then(|| format!("demo:cover/{id}/{variant}/{title}")),
+        title,
+        original_title: None,
+        year,
+        overview: None,
+        score: 0.9,
+        reasons,
+        music: Some(music),
+    });
     results.collect()
 }
 
@@ -117,6 +197,15 @@ pub fn artwork(item: ItemRef, cx: &App) -> Result<Vec<ArtworkCandidate>> {
         language: language.map(str::to_owned),
         votes: 0,
     };
+    if matches!(item, ItemRef::Album(_) | ItemRef::Artist(_)) {
+        let covers =
+            (0..11).map(|at| image(ArtworkKind::Poster, "cover", at, [(1200, 1200), (600, 600)][at % 2], None));
+        let wide = (0..4).map(|at| image(ArtworkKind::Fanart, "backdrop", at, (1920, 1080), None));
+        return Ok(covers
+            .chain(wide)
+            .map(|image| ArtworkCandidate { provider: Provider::TheAudioDb, ..image })
+            .collect());
+    }
     let language = |variant| match variant {
         0..5 => Some("de"),
         5..10 => Some("en"),
@@ -153,7 +242,11 @@ pub fn picture(source: &Source, arts: &HashMap<i64, PosterArt>) -> Option<ImageB
     if !title.is_empty() {
         title.clone_into(&mut art.title);
     }
-    Some(ImageBytes::Svg(if kind == "backdrop" { art.backdrop_svg() } else { art.svg() }))
+    Some(ImageBytes::Svg(match kind {
+        "backdrop" => art.backdrop_svg(),
+        "cover" => art.cover_svg(),
+        _ => art.svg(),
+    }))
 }
 
 fn id_of(item: ItemRef) -> i64 {
@@ -163,5 +256,8 @@ fn id_of(item: ItemRef) -> i64 {
         ItemRef::Show(id) => id.0,
         ItemRef::Season(id) => id.0,
         ItemRef::Episode(id) => id.0,
+        ItemRef::Artist(id) => id.0,
+        ItemRef::Album(id) => id.0,
+        ItemRef::Track(id) => id.0,
     }
 }

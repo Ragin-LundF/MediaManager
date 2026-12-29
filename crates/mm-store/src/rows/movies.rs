@@ -3,7 +3,7 @@ use std::path::Path;
 
 use mm_domain::ids::{LibraryId, MovieId, MovieSetId, RootId, Timestamp};
 use mm_domain::movies::MovieLayout;
-use mm_domain::rows::{AttentionFlag, Home, MovieRow};
+use mm_domain::rows::{AttentionFlag, Home, MissingLanguages, MovieRow};
 use rusqlite::Row;
 
 use super::files::{FileSummary, summarize};
@@ -77,6 +77,7 @@ fn movie_row(row: &Row<'_>, files: FileSummary, gone: &HashSet<MovieId>) -> rusq
         hdr: files.hdr,
         video_codec: files.video_codec,
         audio_languages: files.audio_languages,
+        missing_languages: MissingLanguages::default(),
         file_name: file_name(files.video_path.as_deref(), &home.folder),
         home,
         name_differs: false,

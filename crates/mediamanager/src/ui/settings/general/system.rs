@@ -9,8 +9,9 @@ use gpui_kit::{
 };
 use mm_domain::settings::{ScanInterval, Settings};
 
-use super::backup;
+use super::backup::BackupRows;
 use super::offline::OfflineRows;
+use super::tag_backups::TagBackups;
 use super::word_list::WordList;
 use crate::app::backend::Backend;
 use crate::app::i18n::t;
@@ -22,6 +23,8 @@ pub struct SystemPane {
     skipped: Entity<WordList>,
     bad_words: Entity<WordList>,
     offline: Entity<OfflineRows>,
+    backups: Entity<BackupRows>,
+    tag_backups: Entity<TagBackups>,
 }
 
 impl SystemPane {
@@ -44,7 +47,8 @@ impl SystemPane {
                 cx,
             )
         });
-        Self { skipped, bad_words, offline: cx.new(OfflineRows::new) }
+        let (offline, backups) = (cx.new(OfflineRows::new), cx.new(BackupRows::new));
+        Self { skipped, bad_words, offline, backups, tag_backups: cx.new(TagBackups::new) }
     }
 }
 
@@ -54,6 +58,8 @@ impl Render for SystemPane {
             .child(section(t("settings.media_files"), cx))
             .child(ask_before_writing(cx))
             .child(delete_without_trash(cx))
+            .child(write_mp3_tags(cx))
+            .child(self.tag_backups.clone())
             .child(section(t("settings.scanning"), cx))
             .child(at_start(cx))
             .child(watch_folders(cx))
@@ -66,8 +72,7 @@ impl Render for SystemPane {
             .child(section(t("settings.offline"), cx))
             .child(self.offline.clone())
             .child(section(t("settings.backups"), cx))
-            .child(backup::back_up_row(cx))
-            .child(backup::restore_row(cx))
+            .child(self.backups.clone())
             .child(section(t("settings.about"), cx))
             .child(SettingRow::new("settings.deleted_files").detail(t("settings.deleted_files_detail")))
             .child(log(cx))
@@ -87,6 +92,13 @@ fn delete_without_trash(cx: &App) -> SettingRow {
     let switch = toggle(key, t(key), settings(cx).delete_without_trash, cx)
         .on_change(|on, _, cx| change_settings(cx, |settings| settings.delete_without_trash = *on));
     SettingRow::new(key).detail(t("settings.delete_without_trash_detail")).control(switch)
+}
+
+fn write_mp3_tags(cx: &App) -> SettingRow {
+    let key = "settings.write_mp3_tags";
+    let switch = toggle(key, t(key), settings(cx).write_mp3_tags, cx)
+        .on_change(|on, _, cx| change_settings(cx, |settings| settings.write_mp3_tags = *on));
+    SettingRow::new(key).detail(t("settings.write_mp3_tags_detail")).control(switch)
 }
 
 fn at_start(cx: &App) -> SettingRow {

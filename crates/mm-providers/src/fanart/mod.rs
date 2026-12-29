@@ -1,4 +1,4 @@
-//! fanart.tv: images of movies, sets, shows and seasons. No metadata.
+//! fanart.tv: images of movies, sets, shows, seasons and artists. No metadata.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +48,13 @@ const SHOW_LISTS: [(&str, ArtworkKind); 10] = [
     ("hdclearart", ArtworkKind::Clearart),
     ("clearart", ArtworkKind::Clearart),
     ("characterart", ArtworkKind::Characterart),
+];
+const ARTIST_LISTS: [(&str, ArtworkKind); 5] = [
+    ("artistthumb", ArtworkKind::Poster),
+    ("artistbackground", ArtworkKind::Fanart),
+    ("hdmusiclogo", ArtworkKind::Clearlogo),
+    ("musiclogo", ArtworkKind::Clearlogo),
+    ("musicbanner", ArtworkKind::Banner),
 ];
 const SEASON_LISTS: [(&str, ArtworkKind); 3] = [
     ("seasonposter", ArtworkKind::Poster),
@@ -108,7 +115,7 @@ impl FanartTv {
         let id = known.iter().find_map(|provider| ids.iter().find(|id| id.provider == *provider));
         // The id can come from a file, and it becomes part of the path.
         let id = id.map(|id| id.value.trim()).filter(|id| !id.is_empty());
-        let id = id.filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        let id = id.filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
         self.http.get(&format!("/{path}/{}", id.ok_or(ProviderError::UnsupportedId)?), &[]).await
     }
 }
@@ -155,6 +162,15 @@ impl ArtworkProvider for FanartTv {
         }
         let artwork = sorted(images(&lists, &SHOW_LISTS), locale);
         Ok(ScrapedShow { artwork, seasons, ..ScrapedShow::default() })
+    }
+
+    async fn artist_artwork(
+        &self,
+        ids: &[ExternalId],
+        locale: &ScrapeLocale,
+    ) -> Result<Vec<ArtworkCandidate>, ProviderError> {
+        let lists = self.get("music", &[Provider::MusicBrainzArtist], ids).await?;
+        Ok(sorted(images(&lists, &ARTIST_LISTS), locale))
     }
 }
 

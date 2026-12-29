@@ -8,7 +8,7 @@ use gpui_kit::{
 use mm_domain::ids::{ItemRef, JobId, LibraryId};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobState};
 
-use super::{job_text, percent, state_text};
+use super::{job_text, percent, state_text, time_left};
 use crate::app::actions::{Go, ShowLog};
 use crate::app::backend::{self, Backend, code_text, has_ended};
 use crate::app::commands::{self, Command};
@@ -79,11 +79,14 @@ fn job_row(job: &Job, cx: &App) -> gpui_kit::Div {
     // One trailer takes long enough to show how far it is.
     let current = progress.current.as_ref();
     let current = current.filter(|_| progress.kind == JobKind::Trailers && progress.state == JobState::Running);
-    let state = current.map_or(state.clone(), |current| format!("{state} · {current}"));
+    let detail = current.cloned().or_else(|| time_left(job));
+    let state = detail.map_or(state.clone(), |detail| format!("{state} · {detail}"));
     let problems = (progress.error_count > 0).then(|| {
         tr(if progress.error_count == 1 { "job.error_one" } else { "job.errors" }, &[("n", &progress.error_count)])
     });
-    let errors = if progress.error_count > 0 { errors(job, cx) } else { Vec::new() };
+    // A scan can have hints, which do not count as problems.
+    let has_hints = progress.kind == JobKind::Scan && has_ended(job);
+    let errors = if progress.error_count > 0 || has_hints { errors(job, cx) } else { Vec::new() };
     let action = action(job, &errors, cx);
     let look_again = look_again(job, &errors, cx);
     let output = (progress.kind == JobKind::Command).then(|| user_commands::output_button(progress.id));
@@ -145,6 +148,7 @@ fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
     let label = if error.label.is_empty() { job_text(job, cx) } else { error.label.clone() };
     let link = error.item.filter(|item| !matches!(item, ItemRef::MovieSet(_)) || library.is_some());
     let cause = cause_text(job, error);
+    let color = if error.code.is_hint() { theme.colors.text_muted } else { theme.colors.error };
     let name = match link {
         Some(item) => PushButton::new(
             ("problem", u64::try_from(job.progress.id.0).unwrap_or_default() * 1000 + index as u64),
@@ -161,7 +165,7 @@ fn problem(job: &Job, index: usize, error: &ItemError, cx: &App) -> AnyElement {
         .flex_col()
         .items_start()
         .child(name)
-        .child(div().px(px(9.)).text_color(theme.colors.error).child(cause))
+        .child(div().px(px(9.)).text_color(color).child(cause))
         .into_any_element()
 }
 
@@ -190,6 +194,10 @@ fn action(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
             ("job.retry", scan)
         }
         (JobKind::Artwork | JobKind::Ratings | JobKind::Scrape, _) if !items.is_empty() => {
+            ("job.retry", Command::Retry(id))
+        }
+        // One that broke off has no items with problems.
+        (JobKind::MatchMusic, _) if has_failed && Backend::app(cx).is_some_and(|app| app.retry_of(id).is_some()) => {
             ("job.retry", Command::Retry(id))
         }
         // A trailer picked by hand is picked again.
@@ -227,7 +235,14 @@ fn look_again(job: &Job, errors: &[ItemError], cx: &App) -> Option<PushButton> {
 
 /// What went wrong, in words.
 pub fn cause_text(job: &Job, error: &ItemError) -> &'static str {
-    if is_damaged_nfo(job, error) { t("job.nfo_damaged") } else { code_text(error.code) }
+    match (job.progress.kind, error.code) {
+        _ if is_damaged_nfo(job, error) => t("job.nfo_damaged"),
+        (JobKind::Check, ErrorCode::Changed) => t("job.check_changed"),
+        (JobKind::Trash, ErrorCode::Changed) if job.library.is_none() => t("job.cleanup_changed"),
+        (JobKind::RestoreTags, ErrorCode::Changed) => t("job.restore_tags_changed"),
+        (JobKind::RestoreTags, ErrorCode::NotFound) => t("job.restore_tags_missing"),
+        _ => code_text(error.code),
+    }
 }
 
 /// These jobs read nothing but the old NFO files.
@@ -255,6 +270,10 @@ pub fn open(item: ItemRef, library: Option<LibraryId>, window: &mut Window, cx: 
         ItemRef::Show(id) => Some(Route::Show(id)),
         ItemRef::MovieSet(id) => library.map(|library| Route::Set(library, id)),
         ItemRef::Season(_) | ItemRef::Episode(_) => None,
+        ItemRef::Artist(id) => Some(Route::Artist(id)),
+        ItemRef::Album(id) => Some(Route::Album(id)),
+        // Jobs report the album.
+        ItemRef::Track(_) => return,
     };
     if let Some(route) = route {
         window.dispatch_action(Box::new(Go(route)), cx);

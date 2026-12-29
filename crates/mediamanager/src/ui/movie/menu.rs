@@ -102,6 +102,7 @@ impl MoviePage {
                         Box::new(move |window, cx| extras::pick_subtitle(library, item, &subtitle_of, window, cx)),
                     ))
                     .item(run("bulk.ratings", "star", Command::UpdateRatings(library, vec![item])))
+                    .item(run("bulk.check", "scan-search", Command::CheckVideos(library, Some(vec![item]))))
                     .item(run("bulk.scan", "folder-sync", Command::ScanTitles(library, vec![item])))
                     .item(entry(
                         "bulk.rename",

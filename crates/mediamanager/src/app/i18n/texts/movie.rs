@@ -38,6 +38,12 @@ pub const TEXTS: &[Text] = &[
     ("movie.last_played", "Last played", "Zuletzt gesehen"),
     ("movie.locked", "Locked fields", "Gesperrte Felder"),
     ("movie.trailer", "Trailer {n}", "Trailer {n}"),
+    (
+        "movie.fix_damaged",
+        "<b>The video may be damaged.</b> {reason}",
+        "<b>Das Video könnte beschädigt sein.</b> {reason}",
+    ),
+    ("movie.fix_damaged_do", "Open folder", "Ordner öffnen"),
     ("movie.fix_match", "Nobody knows yet which movie this is.", "Noch ist unbekannt, welcher Film das ist."),
     ("movie.fix_match_do", "Match this title", "Titel zuordnen"),
     ("movie.fix_poster", "This title has no poster.", "Dieser Titel hat kein Poster."),

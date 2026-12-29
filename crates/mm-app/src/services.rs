@@ -3,18 +3,22 @@
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use mm_domain::metadata::Provider;
 use mm_domain::settings::Settings;
 use mm_files::{DownloadedImage, Existing, FileError, ImageDownloader, ImageError, LibraryRoot, SubtitleDownloader};
 use mm_providers::{
-    ArtworkProvider, FanartTv, MovieProvider, MovieSetProvider, Omdb, OpenSubtitles, ProviderError, RatingProvider,
-    ShowProvider, Tmdb, Trakt, TvMaze, Tvdb,
+    ArtworkProvider, Discogs, FanartTv, MovieProvider, MovieSetProvider, MusicBrainz, MusicProvider, Omdb,
+    OpenSubtitles, ProviderError, RatingProvider, ShowProvider, TheAudioDb, Tmdb, Trakt, TvMaze, Tvdb,
 };
 
 use crate::app::Core;
 use crate::settings::secret_name;
+
+/// It answers sooner when fewer ask.
+const BUSY_PAUSE: Duration = Duration::from_mins(3);
 
 /// Everything use cases need from outside, so that tests and the demo mode can replace it.
 ///
@@ -27,6 +31,11 @@ pub trait Services: Send + Sync {
 
     fn shows(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn ShowProvider>>;
 
+    /// Sources of albums and artists. `MusicBrainz` and `TheAudioDB` need no key.
+    fn music(&self, _provider: &Provider, _key: Option<&str>) -> Option<Arc<dyn MusicProvider>> {
+        None
+    }
+
     /// Those that have nothing but images.
     fn artwork(&self, _provider: &Provider, _key: Option<&str>) -> Option<Arc<dyn ArtworkProvider>> {
         None
@@ -35,6 +44,11 @@ pub trait Services: Send + Sync {
     /// Those that have nothing but ratings.
     fn ratings(&self, _provider: &Provider, _key: Option<&str>) -> Option<Arc<dyn RatingProvider>> {
         None
+    }
+
+    /// How long a long job rests when one of them has too much to do.
+    fn busy_pause(&self) -> Duration {
+        BUSY_PAUSE
     }
 
     /// # Errors
@@ -109,6 +123,10 @@ pub(crate) struct Online {
     fanart: Keyed<FanartTv>,
     omdb: Keyed<Omdb>,
     tvmaze: TvMaze,
+    /// One for the whole app, as it counts the requests.
+    musicbrainz: MusicBrainz,
+    theaudiodb: Keyed<TheAudioDb>,
+    discogs: Keyed<Discogs>,
     images: ImageDownloader,
     /// The provider is only a name for its key.
     opensubtitles: Keyed<OpenSubtitles>,
@@ -123,6 +141,9 @@ impl Online {
             fanart: Keyed::new(Provider::FanartTv),
             omdb: Keyed::new(Provider::Omdb),
             tvmaze: TvMaze::default(),
+            musicbrainz: MusicBrainz::default(),
+            theaudiodb: Keyed::new(Provider::TheAudioDb),
+            discogs: Keyed::new(Provider::Discogs),
             images: ImageDownloader::new()?,
             opensubtitles: Keyed::new(Provider::Other(String::new())),
             subtitles: SubtitleDownloader::new()?,
@@ -151,6 +172,18 @@ impl Services for Online {
             return Some(Arc::new(tvdb));
         }
         self.tmdb.get(provider, key, Tmdb::new).map(|tmdb| Arc::new(tmdb) as _)
+    }
+
+    fn music(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn MusicProvider>> {
+        if *provider == Provider::MusicBrainz {
+            return Some(Arc::new(self.musicbrainz.clone()));
+        }
+        if let Some(discogs) = self.discogs.get(provider, key, Discogs::new) {
+            return Some(Arc::new(discogs));
+        }
+        // It works without an own key.
+        let theaudiodb = self.theaudiodb.get(provider, Some(key.unwrap_or_default()), |key| TheAudioDb::new(Some(key)));
+        theaudiodb.map(|source| Arc::new(source) as _)
     }
 
     fn artwork(&self, provider: &Provider, key: Option<&str>) -> Option<Arc<dyn ArtworkProvider>> {
@@ -197,6 +230,10 @@ impl Core {
     /// The cause of a failure is in the log already.
     pub fn key_of(&self, provider: &Provider) -> Option<String> {
         // Asking the keychain can bring up a dialog of the system.
-        if *provider == Provider::Tvmaze { None } else { self.secrets.get(&secret_name(provider)).unwrap_or(None) }
+        if matches!(provider, Provider::Tvmaze | Provider::MusicBrainz) {
+            None
+        } else {
+            self.secrets.get(&secret_name(provider)).unwrap_or(None)
+        }
     }
 }

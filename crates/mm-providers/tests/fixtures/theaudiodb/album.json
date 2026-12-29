@@ -1,0 +1,24 @@
+{
+ "album": [
+  {
+   "idAlbum": "2110839",
+   "idArtist": "111319",
+   "strAlbum": "Nevermind",
+   "strArtist": "Nirvana",
+   "intYearReleased": "1991",
+   "strStyle": "Rock/Pop",
+   "strGenre": "Grunge",
+   "strLabel": "Geffen",
+   "strAlbumThumb": "https://r2.theaudiodb.com/images/media/album/thumb/m6nriu1795963626.jpg",
+   "strAlbumCDart": "https://r2.theaudiodb.com/images/media/album/cdart/34ttin1795963649.png",
+   "strDescription": "Nevermind is the second studio album by the American rock band Nirvana, released on Septem",
+   "strDescriptionDE": null,
+   "strReview": "Before its September 1991 release, Geffen Records were hoping to sell 250,000 copies of Ne",
+   "intScore": "9.3",
+   "intScoreVotes": "8",
+   "strMusicBrainzID": "1b022e01-4da6-387b-8658-8678046e4cef",
+   "strMusicBrainzArtistID": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+   "strDiscogsID": "13814"
+  }
+ ]
+}

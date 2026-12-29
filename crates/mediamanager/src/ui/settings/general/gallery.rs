@@ -163,5 +163,7 @@ fn cover(place: usize, poster: Option<ImageRef>, look: &Theme, window: &Window, 
 fn posters(cx: &App) -> Vec<ImageRef> {
     let data = LibraryData::global(cx);
     let shelves = data.libraries().iter().filter_map(|library| data.shelf(library.id));
-    shelves.flat_map(|shelf| shelf.titles.iter()).filter_map(Title::poster).take(COVERS).collect()
+    // The covers of the gallery are not square.
+    let titles = shelves.flat_map(|shelf| shelf.titles.iter()).filter(|title| !title.is_music());
+    titles.filter_map(Title::poster).take(COVERS).collect()
 }

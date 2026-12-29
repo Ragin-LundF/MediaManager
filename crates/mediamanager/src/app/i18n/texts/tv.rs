@@ -80,6 +80,9 @@ pub const TEXTS: &[Text] = &[
     ),
     ("tv.selected", "<b>{n} episodes</b> selected", "<b>{n} Folgen</b> ausgewählt"),
     ("tv.selected_one", "<b>1 episode</b> selected", "<b>1 Folge</b> ausgewählt"),
+    ("tv.fix_damaged", "<b>{n} videos</b> may be damaged.", "<b>{n} Videos</b> könnten beschädigt sein."),
+    ("tv.fix_damaged_one", "<b>1 video</b> may be damaged.", "<b>1 Video</b> könnte beschädigt sein."),
+    ("tv.fix_damaged_do", "Show episode", "Folge zeigen"),
     ("tv.fix_match", "Nobody knows yet which series this is.", "Noch ist unbekannt, welche Serie das ist."),
     ("tv.fix_poster", "This series has no poster.", "Diese Serie hat kein Poster."),
     (

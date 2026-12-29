@@ -4,8 +4,12 @@ use std::path::PathBuf;
 
 use time::Date;
 
-use crate::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, ShowId, Timestamp};
+use crate::files::MediaFile;
+use crate::ids::{
+    AlbumId, ArtistId, EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, ShowId, Timestamp,
+};
 use crate::metadata::ExternalId;
+use crate::music::TagProblem;
 use crate::release::{Edition, MediaSource, Resolution};
 use crate::streams::HdrFormat;
 use crate::tv::{EpisodeNumber, ShowStatus};
@@ -24,7 +28,11 @@ pub enum AttentionFlag {
     MissingEpisodes,
     /// The episode number could not be read from the file name.
     MissingNumber,
-    /// The video is gone, or its root folder is not mounted.
+    /// The tags of an album lack what a media server needs; see [`TagProblem`](crate::music::TagProblem).
+    IncompleteTags,
+    /// A video may be damaged; see [`FileProblem`](crate::files::FileProblem).
+    DamagedVideo,
+    /// The video or audio file is gone, or its root folder is not mounted.
     MissingVideo,
 }
 
@@ -43,6 +51,14 @@ pub struct Home {
     pub folder: PathBuf,
     /// The scan took it for a folder of several movies.
     pub is_shared: bool,
+}
+
+/// What a title lacks of all [`subtitle_languages`](crate::languages::subtitle_languages). Only what `ffprobe` has read counts; forced subtitles do not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MissingLanguages {
+    pub audio: Vec<&'static str>,
+    /// Neither in the video nor in a file of its own.
+    pub subtitles: Vec<&'static str>,
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "independent facts of a row")]
@@ -69,6 +85,8 @@ pub struct MovieRow {
     pub video_codec: Option<String>,
     /// Of all versions, without duplicates.
     pub audio_languages: Vec<String>,
+    /// In all videos together. Filled by the app.
+    pub missing_languages: MissingLanguages,
     pub home: Home,
     /// Name of the first video; for a disc the name of its folder.
     pub file_name: String,
@@ -110,6 +128,8 @@ pub struct ShowRow {
     pub missing_count: u32,
     /// Of all episodes, each once, smallest first.
     pub resolutions: Vec<Resolution>,
+    /// Of any episode with a video. Filled by the app.
+    pub missing_languages: MissingLanguages,
     pub home: Home,
     pub folder_name: String,
     /// The rename templates would give the show or one of its episodes another name.
@@ -120,6 +140,58 @@ pub struct ShowRow {
     /// All its videos were deleted: the library no longer lists it. It comes back with a video. One whose drive is away
     /// is not gone.
     pub gone: bool,
+    pub attention: Vec<AttentionFlag>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumRow {
+    pub id: AlbumId,
+    pub library_id: LibraryId,
+    pub artist_id: ArtistId,
+    pub artist: String,
+    pub title: String,
+    pub sort_title: Option<String>,
+    pub year: Option<u16>,
+    pub cover: Option<ImageRef>,
+    pub genres: Vec<String>,
+    pub labels: Vec<String>,
+    /// 0 to 10.
+    pub rating: Option<f32>,
+    /// Formats of the tracks, each once ("FLAC").
+    pub formats: Vec<String>,
+    /// Every track is lossless.
+    pub lossless: bool,
+    pub disc_count: u32,
+    pub track_count: u32,
+    pub duration_seconds: u32,
+    /// Size of all tracks in bytes.
+    pub size: u64,
+    pub home: Home,
+    /// The templates would give it, or the folder of its artist, another name.
+    pub name_differs: bool,
+    pub added: Timestamp,
+    /// All its tracks were deleted: the library no longer lists it. It comes back with a track. One whose drive is away
+    /// is not gone.
+    pub gone: bool,
+    pub tag_problems: Vec<TagProblem>,
+    pub attention: Vec<AttentionFlag>,
+}
+
+/// An artist with its albums that are not gone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistRow {
+    pub id: ArtistId,
+    pub library_id: LibraryId,
+    pub name: String,
+    pub sort_name: Option<String>,
+    pub picture: Option<ImageRef>,
+    pub genres: Vec<String>,
+    pub album_count: u32,
+    pub track_count: u32,
+    pub size: u64,
+    /// Without a folder there is no place for its images and `artist.nfo`, so they do not count as missing.
+    pub has_folder: bool,
+    pub added: Timestamp,
     pub attention: Vec<AttentionFlag>,
 }
 
@@ -151,6 +223,20 @@ impl EpisodeRow {
     }
 }
 
+/// A movie or an episode with several videos.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideosRow {
+    pub library_id: LibraryId,
+    /// The movie, or the first of the episodes that share these videos.
+    pub item: ItemRef,
+    /// Whose page shows it: the movie or the show.
+    pub page: ItemRef,
+    /// "Heat (1995)", "Tidewatch S01E03", or "Tidewatch S01E01, S01E02".
+    pub name: String,
+    /// Those that are there, sorted by path.
+    pub videos: Vec<MediaFile>,
+}
+
 /// What the user did with a movie, show or episode, to compare it with other services.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserData {
@@ -162,6 +248,13 @@ pub struct UserData {
     pub ids: Vec<ExternalId>,
     /// Of an episode, in aired order.
     pub number: Option<EpisodeNumber>,
+    /// Of an episode, in the order of its show, as in file names and NFO files.
+    pub shown_number: Option<EpisodeNumber>,
+    /// Those of an episode itself.
+    pub episode_ids: Vec<ExternalId>,
+    pub show: Option<ShowId>,
+    /// Of an episode; episodes that share one are in one file.
+    pub videos: Vec<MediaFileId>,
     pub watched: bool,
     pub last_played: Option<Timestamp>,
     /// 0 to 10.

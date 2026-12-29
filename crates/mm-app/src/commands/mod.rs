@@ -79,7 +79,9 @@ fn run_all(
         return Err(Stop::failed(command.name.clone(), ErrorCode::PermissionDenied));
     }
     let scope = Scope::load(&core.store, library)?;
-    let targets = targets(&core.store, items)?;
+    let mut targets = targets(&core.store, items)?;
+    // The commands are written for movies and series.
+    targets.retain(|target| !target.is_music());
     job.set_progress(0, u32::try_from(targets.len()).ok(), String::new);
     for target in &targets {
         job.check()?;
@@ -136,7 +138,7 @@ fn facts(store: &Store, scope: &Scope, target: &Target) -> mm_store::Result<Opti
             }
             None => return Ok(None),
         },
-        Target::Set(_) => return Ok(None),
+        Target::Set(_) | Target::Album(_) | Target::Artist(_) => return Ok(None),
     };
     let root = scope.library.roots.iter().find(|root| root.id == root_id);
     let Some(root) = root.filter(|_| library == scope.library.id) else { return Ok(None) };

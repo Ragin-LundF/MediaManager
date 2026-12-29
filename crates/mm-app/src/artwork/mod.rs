@@ -16,6 +16,7 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::ExternalId;
 use mm_domain::movies::{Movie, MovieLayout, MovieSet};
+use mm_domain::music::{Album, Artist};
 use mm_domain::profile::{MediaServer, Profile};
 use mm_domain::scraped::ScrapedShow;
 use mm_domain::tv::{Episode, Season};
@@ -116,6 +117,15 @@ impl Order {
                 };
                 (show.metadata.ids, locked, files)
             }
+            ItemRef::Album(id) => {
+                let album = store.album(id)?.ok_or(Error::NotFound)?;
+                (album.metadata.ids, album.locked, album.files)
+            }
+            ItemRef::Artist(id) => {
+                let artist = store.artist(id)?.ok_or(Error::NotFound)?;
+                (artist.metadata.ids, artist.locked, artist.files)
+            }
+            ItemRef::Track(_) => return Err(Error::NotFound),
         };
         let is_same_title =
             ids == self.ids || !is_other_title(&self.ids, &ids) && ids.iter().any(|id| self.ids.contains(id));
@@ -457,6 +467,32 @@ pub(crate) fn for_movie(
         orders.extend(actors::order(scope.profile(), item, ids, &movie.locked, &movie.metadata.cast));
     }
     orders
+}
+
+pub(crate) fn for_album(
+    scope: &Scope,
+    album: &Album,
+    candidates: &[ArtworkCandidate],
+    kinds: Option<&[ArtworkKind]>,
+) -> Vec<Order> {
+    let wanted = Wanted { scope, kinds, replaces: false };
+    let (item, ids) = (ItemRef::Album(album.id), &album.metadata.ids);
+    wanted.orders(item, ids, &album.locked, &album.files, candidates, |kind| {
+        !place::album_names(scope, kind, "jpg").is_empty()
+    })
+}
+
+pub(crate) fn for_artist(
+    scope: &Scope,
+    artist: &Artist,
+    candidates: &[ArtworkCandidate],
+    kinds: Option<&[ArtworkKind]>,
+) -> Vec<Order> {
+    let wanted = Wanted { scope, kinds, replaces: false };
+    let (item, ids) = (ItemRef::Artist(artist.id), &artist.metadata.ids);
+    wanted.orders(item, ids, &artist.locked, &artist.files, candidates, |kind| {
+        !place::artist_names(scope, kind, "jpg").is_empty()
+    })
 }
 
 pub(crate) fn for_set(

@@ -13,6 +13,19 @@ All titles and posters in the pictures are invented (demo mode).
 
 - **Any number of libraries**, each with its own folders: movies here, series there, kids series somewhere else,
   or movies and series together.
+- **Music**: libraries for albums and artists, read from the tags of the audio files and from `album.nfo` and
+  `artist.nfo`. A filter shows what is missing, such as covers, tags and years. Albums and artists
+  are matched with MusicBrainz, TheAudioDB and, with your own token, Discogs. An album is only taken by itself when title,
+  artist, tracks and their lengths fit exactly one, or when an id in its tags or NFO file names it and neither the artist
+  nor title and tracks speak against that; all others wait for you. MusicBrainz answers one request a second, so
+  a large collection takes hours; you see how long, and it goes on after a restart. When the service is overloaded, the
+  job pauses and then goes on. You can edit albums and artists, write `album.nfo` and `artist.nfo`, choose covers and
+  pictures, and rename folders and tracks, each with a preview first. `artist.nfo` and the pictures of an artist only go
+  into a folder with the name of the artist.
+- **MP3 tags**: the page of an album can write what the app shows into its MP3 files: titles, numbers, disc, album, album
+  artist, year and genre. This is off until you allow it (Settings > System); without it the app never changes an audio
+  file. You see each change first and are asked every time, no field is emptied, and the old tags can be restored. Finder
+  tags, the old change date and special access rights of a file get lost, so try it with one copied album first.
 - **Large collections**: 5,000 movies and 400 series with 20,000 episodes open in well under a second
   ([measurements](docs/performance.md)).
 - **Up to date by itself**: changed folders are scanned after a moment, and if you like all libraries once an hour, every
@@ -22,10 +35,15 @@ All titles and posters in the pictures are invented (demo mode).
 - **NFO files and artwork** with the names each of your media servers reads.
 - **Matching** by ID, title and year. What is not certain waits for your decision.
 - **Movie sets** that show which movies you do not have yet.
-- **Duplicates** next to each other with resolution, codec, languages and size (Go > Duplicate Movies). You decide which stays.
+- **Duplicates**: movies, versions and episodes that are there more than once, next to each other with resolution, codec, languages and size (Go > Duplicates). You decide which goes to the Trash; the last video of a title always stays.
+- **Storage** (Go > Storage): how much is free on each drive, and what the videos of each library take, by resolution.
+- **Clean Up** (Go > Clean Up): finds what deleted videos leave behind: empty folders, folders without a video, samples, and unwanted files in the folders of your titles. You can see what is in a folder first, and nothing is picked for you. What you pick goes to the Trash after a question, and only if it is still exactly as it was shown.
 - **Versions**: name them, split a file off as its own movie, or merge movies into one. Rescans keep what you decided.
 - **Renaming** by templates, with a preview and undo. A library can choose its own rename profile, and unwanted files can
   go to the Trash on the way.
+  For music, disc folders keep their names. Tracks keep theirs when the album has a playlist, cue sheet or checksum file,
+  or when it is not clear which disc they are on. A folder that a playlist above it names stays as it is. Folders that
+  hold more than one album are left alone.
 - **Many titles at once**: genres, tags, studios, age rating and set of a whole selection, with the changes in the NFO
   files shown before they are written.
 - **Saved views** keep a filter, search and order under a name. Any list can be exported as a web page, CSV or JSON.
@@ -78,7 +96,20 @@ server looks at the changed folders. If a server sees the files under another pa
 `/Volumes/Media`), enter that path there; "Test connection" says which folders the server does not know. A server that
 cannot be reached is noted once in the activity and disturbs nothing.
 
-Kodi works through its remote control via HTTP and is untested so far. What was watched in Kodi can be taken over.
+Kodi works through its remote control via HTTP and is untested so far.
+
+### Take over what was watched
+
+"Compare" in Settings > Connections asks Jellyfin, Emby, Plex or Kodi what was watched there, shows how much would change
+here, and asks. Nothing is sent to the server but questions, and nothing becomes unwatched here.
+
+- Jellyfin and Emby: choose the user first. The API key belongs to nobody.
+- Plex: it is the account of the token.
+- Titles are found by their ids (IMDb, TMDB, TheTVDB), never by name only. When one of these has another id for the title
+  here, it is not the same title. All copies of a title become watched.
+- An episode without an id both sides know is found by its series and its number, but only if the number means the same
+  episode in the aired order and in the order the series has here.
+- What is not in your library, has no ids, or may be another title, is counted, and the app can list it with the reason.
 
 ## Trakt
 
@@ -89,7 +120,25 @@ Every sync first shows what would change and asks.
 - Watched wins over not watched.
 - The newer rating wins. When it is not known which one is newer, both sides keep theirs, and the app says how many.
 - Nothing is ever removed, neither here nor at Trakt.
-- Changes from Trakt and Kodi go to the library only. An NFO file gets them the next time it is written.
+- Changes from Trakt and the media servers go to the library only. An NFO file gets them the next time it is written.
+
+## Missing languages
+
+The filter of a library has a group "Missing language": no audio or no subtitles in German, English and the languages you
+chose for subtitles (Settings, Metadata sources). Subtitles in the video and subtitle files both count, forced ones do not. A
+series is listed when one episode lacks the language. A track without a known language counts as another one. Videos that
+`ffprobe` has not read yet are never listed.
+
+## Damaged videos
+
+The app marks videos that may be damaged: empty files, files that cannot be read as a video, files without a picture, and
+videos that are less than 60 % as long as their title should be. The length is not compared for other cuts, parts,
+specials, files with several episodes, recordings (TS, M2TS, MPG, VOB), and series whose episodes all have the same
+runtime.
+
+"Check videos" (menu of a title, selection, or ⌘K for the whole library) finds files whose end is missing, such as after a
+broken copy. It works for MKV, WebM, MP4 and MOV; other files are listed as not checked. It only reads, less than 2 KB per
+file as a rule, and never deletes anything.
 
 ## Your files are safe
 
@@ -113,12 +162,17 @@ Data of the app is in `~/Library/Application Support/MediaManager`.
 ## Backup
 
 Settings > System > Backup writes library, settings, looks and saved views into one file. API keys and passwords are not
-in it; they stay in the keychain. Restore checks the file, shows what is in it, replaces everything in the app and starts
-it anew. The state from before is kept in the folder `backups` of the app data, like the one from before an update that
-changes the database; the last three of each stay. Restore opens those too. If the library is damaged, the app offers a
-restore when it starts and keeps the damaged files in `backups`. Your own commands are in a backup with their arguments, so
-put no passwords there; after a restore you allow them again. The addresses of media servers
-and the paths of `ffprobe` and `yt-dlp` stay as they are on this computer.
+in it; they stay in the keychain. Restore checks the file, shows what is in it, replaces everything in the app and
+starts it anew. The state from before is kept in the folder `backups` of the app data, like the one from before an
+update that changes the database; the last three of each stay. Restore opens those too. If the library is damaged, the
+app offers a restore when it starts and keeps the damaged files in `backups`. Your own commands are in a backup with
+their arguments, so put no passwords there; after a restore you allow them again. The addresses of media servers and the
+paths of `ffprobe` and `yt-dlp` stay as they are on this computer.
+
+The app also makes a backup by itself, once a week when it starts, if something has changed. The last three stay in
+`backups/auto` and can be restored right in the settings; your own backups are never removed. There is a switch for it. If
+the drive has less than about 1 GB left, no backup is made and the log says so. If the copy before an update fails, the
+update does not happen and the app says why.
 
 **Portable**: create a folder `MediaManager-Data` next to the app, and all data lies there instead, for example on an
 external drive. API keys stay in the keychain of each Mac. Move the app out of the download folder first, or macOS runs it
@@ -184,7 +238,10 @@ start others (`env`, `xargs`, `watch` …) never do.
 ## Credits
 
 Metadata by [TMDB](https://www.themoviedb.org), [TheTVDB](https://www.thetvdb.com) and
-[TVmaze](https://www.tvmaze.com) (CC BY-SA), images by [fanart.tv](https://fanart.tv), ratings by
+[TVmaze](https://www.tvmaze.com) (CC BY-SA), images by [fanart.tv](https://fanart.tv), music by
+[MusicBrainz](https://musicbrainz.org), the [Cover Art Archive](https://coverartarchive.org),
+[TheAudioDB](https://www.theaudiodb.com) and [Discogs](https://www.discogs.com), ratings by
 [OMDb](https://www.omdbapi.com) (CC BY-NC), subtitles by [OpenSubtitles.com](https://www.opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
+This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
 Fonts and libraries: `Contents/Resources/Licenses` in the app, and
 [NOTICE](NOTICE) for test data.

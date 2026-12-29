@@ -26,6 +26,8 @@ pub fn spine_width(title: &Title) -> f32 {
     let (minutes, seasons) = match &title.row {
         TitleRow::Movie(row) => (row.runtime_minutes.unwrap_or(100), 0),
         TitleRow::Show(row) => (74, row.season_count),
+        // Music has no spines.
+        TitleRow::Album(_) | TitleRow::Artist(_) => (74, 0),
     };
     let body = 20. + (minutes.clamp(50, 260) as f32 - 74.) / 9.;
     (body + seasons.min(12) as f32 * 4.).round()
@@ -73,7 +75,7 @@ pub fn spine(
         length: px(SPINE_HEIGHT - band_height - 7. - below),
     };
     let label = match gap {
-        Some(gap) => format!("{}, {}", title.name(), gap_text(gap)),
+        Some(gap) => format!("{}, {}", title.name(), gap_text(gap, title.listing())),
         None => title.name().to_owned(),
     };
     let back = div()

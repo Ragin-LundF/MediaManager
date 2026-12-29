@@ -135,7 +135,7 @@ async fn download(
 }
 
 /// One entry for each file, and whether several episodes share it.
-fn videos_of(core: &Core, target: &Target) -> mm_store::Result<Vec<(ItemRef, MediaFileId, bool)>> {
+pub(crate) fn videos_of(core: &Core, target: &Target) -> mm_store::Result<Vec<(ItemRef, MediaFileId, bool)>> {
     Ok(match target {
         Target::Movie(id) => {
             let movie = core.store.movie(*id)?;
@@ -160,7 +160,7 @@ fn videos_of(core: &Core, target: &Target) -> mm_store::Result<Vec<(ItemRef, Med
             }
             found
         }
-        Target::Set(_) => Vec::new(),
+        Target::Set(_) | Target::Album(_) | Target::Artist(_) => Vec::new(),
     })
 }
 

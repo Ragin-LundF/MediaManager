@@ -71,6 +71,17 @@ pub fn read_changed<T>(
     (None, notes)
 }
 
+/// What the first usable NFO file says, also when it did not change.
+pub fn read_again<T>(
+    root: &Path,
+    files: &[MediaFile],
+    candidates: &[usize],
+    read: impl Fn(&[u8]) -> Result<ReadNfo<T>, NfoError>,
+) -> Option<T> {
+    let read = |index: &usize| read(&read_bytes(&root.join(&files[*index].path)).ok()?).ok();
+    candidates.iter().find_map(read).map(|read| read.nfo)
+}
+
 pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take(MAX_BYTES).read_to_end(&mut bytes)?;

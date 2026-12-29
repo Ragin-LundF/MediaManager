@@ -138,7 +138,7 @@ impl NewLibrary {
                 });
             })
         };
-        let kinds = [LibraryKind::Movies, LibraryKind::Tv, LibraryKind::Mixed];
+        let kinds = [LibraryKind::Movies, LibraryKind::Tv, LibraryKind::Mixed, LibraryKind::Music];
         let kinds = kinds.map(|of| kind(kind_text(of), of)).into();
         let languages = {
             let view = view.clone();
@@ -162,7 +162,10 @@ impl NewLibrary {
             .disabled(is_nameless || self.is_saving)
             .on_click(cx.listener(|new, _, _, cx| new.save(cx)));
         let folder = tr("settings.folder", &[("path", &draft.folder.display())]);
-        let hint: SharedString = t("settings.kind_hint").into();
+        let hint: SharedString = match draft.kind {
+            LibraryKind::Music => format!("{} {}", t("music.kind_hint"), t("music.read_only")).into(),
+            _ => t("settings.kind_hint").into(),
+        };
         let language = select("language", t("settings.metadata_language"), languages, cx);
         result_box(cx)
             .debug_selector(|| "new library".into())

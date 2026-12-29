@@ -26,6 +26,9 @@ async-channel = "2"
 async-trait = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 keyring = "4.2"
+# Reads the tags and technical data of audio files; never used to write them.
+# Without the default features: they inflate compressed ID3v2 frames with no limit.
+lofty = { version = "0.26", default-features = false }
 # The version GPUI brings along.
 notify = "9.0.1"
 quick-xml = "0.43"

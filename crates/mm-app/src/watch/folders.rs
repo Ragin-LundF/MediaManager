@@ -74,15 +74,15 @@ impl Folders {
     }
 }
 
-fn roots(libraries: &[Library]) -> impl Iterator<Item = (LibraryId, &LibraryRoot)> {
-    libraries.iter().flat_map(|library| library.roots.iter().map(move |root| (library.id, root)))
+fn roots(libraries: &[Library]) -> impl Iterator<Item = (&Library, &LibraryRoot)> {
+    libraries.iter().flat_map(|library| library.roots.iter().map(move |root| (library, root)))
 }
 
 /// The library of each root that has something to do with one of `paths`; all when there are none.
 pub fn around(paths: &[PathBuf], libraries: &[Library]) -> impl Iterator<Item = LibraryId> {
     let is_meant =
         |root: &PathBuf| paths.is_empty() || paths.iter().any(|path| path.starts_with(root) || root.starts_with(path));
-    roots(libraries).filter(move |(_, root)| is_meant(&root.path)).map(|(library, _)| library)
+    roots(libraries).filter(move |(_, root)| is_meant(&root.path)).map(|(library, _)| library.id)
 }
 
 /// The libraries a report is about. Noise is left out.
@@ -98,12 +98,12 @@ pub fn touched(event: &Event, libraries: &[Library]) -> Vec<(LibraryId, Touched)
         for (library, root) in roots(libraries) {
             match path.strip_prefix(&root.path) {
                 Ok(inside) if !inside.as_os_str().is_empty() => {
-                    if !mm_scan::is_noise(inside) {
-                        touched.push((library, Touched::Path(root.id, inside.to_owned())));
+                    if !mm_scan::is_noise(inside, library.kind) {
+                        touched.push((library.id, Touched::Path(root.id, inside.to_owned())));
                     }
                 }
                 Ok(_) if is_harmless_for_root => {}
-                Ok(_) => touched.push((library, Touched::Everything)),
+                Ok(_) => touched.push((library.id, Touched::Everything)),
                 Err(_) => {}
             }
         }

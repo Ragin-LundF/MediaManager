@@ -424,6 +424,11 @@ fn crashes() -> Vec<Crash> {
         // The second takes the name of the first.
         Crash { files: &["x.mkv", "w.mkv"], items: vec![vec![mv("x.mkv", "y.mkv")], vec![mv("w.mkv", "x.mkv")]] },
         Crash { files: &["a.mkv", "b.mkv"], items: vec![swap()] },
+        // An album gets into a folder with its own old name.
+        Crash {
+            files: &["Bears/1.mp3"],
+            items: vec![vec![mv("Bears", ".mm-rename-1"), create("Bears"), mv(".mm-rename-1", "Bears/Bears (2001)")]],
+        },
     ]
 }
 

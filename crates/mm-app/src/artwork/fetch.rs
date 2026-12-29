@@ -7,11 +7,11 @@ use mm_domain::movies::MovieSet;
 use mm_domain::scraped::ScrapedMovieSet;
 use mm_providers::{ArtworkTarget, ProviderError};
 
-use super::{Order, for_movie, for_series, for_set};
+use super::{Order, for_album, for_artist, for_movie, for_series, for_set};
 use crate::app::Core;
 use crate::items::{Scope, Target};
 use crate::jobs::{Connection, Stop};
-use crate::scrape::{Fetched, JobSources, Sources, Wanted};
+use crate::scrape::{Fetched, JobSources, MusicSources, Sources, Title, Wanted};
 use crate::series::Series;
 use crate::{Error, Result, sets};
 
@@ -38,6 +38,12 @@ pub fn candidates(core: &Core, item: ItemRef) -> Result<Vec<ArtworkCandidate>> {
             let target = target(&series, item)?;
             runtime.block_on(Sources::new(core, &scope, item).images(&series.show.metadata.ids, target))
         }
+        ItemRef::Artist(_) | ItemRef::Album(_) => {
+            let title = Title::load(store, item)?.ok_or(Error::NotFound)?;
+            let sources = MusicSources::new(core, &Scope::load(store, title.library())?);
+            runtime.block_on(sources.images(core, &title, false))
+        }
+        ItemRef::Track(_) => Err(Error::NotFound),
     }
 }
 
@@ -78,8 +84,12 @@ pub fn orders(
     kinds: Option<&[ArtworkKind]>,
     connection: &Connection,
 ) -> std::result::Result<std::result::Result<Vec<Order>, ErrorCode>, Stop> {
+    if target.is_music() {
+        return of_music(core, scope, all_sources, target.item(), kinds, connection);
+    }
     let sources = all_sources.of(target.item());
     let answer = match target {
+        Target::Album(_) | Target::Artist(_) => Err(Error::NoMatch),
         Target::Movie(id) => {
             let Some(movie) = core.store.movie(*id)?.filter(|movie| movie.library_id == scope.library.id) else {
                 return Ok(Err(ErrorCode::NotFound));
@@ -124,6 +134,37 @@ pub fn orders(
         Err(Error::Provider(error)) => Ok(Err(error.code())),
         Err(_) => Ok(Err(ErrorCode::Internal)),
     }
+}
+
+fn of_music(
+    core: &Core,
+    scope: &Scope,
+    all_sources: &JobSources,
+    item: ItemRef,
+    kinds: Option<&[ArtworkKind]>,
+    connection: &Connection,
+) -> std::result::Result<std::result::Result<Vec<Order>, ErrorCode>, Stop> {
+    let title = Title::load(&core.store, item)?.filter(|title| title.library() == scope.library.id);
+    let has_place = match &title {
+        Some(Title::Album(album)) => core.store.album_has_own_folder(album)?,
+        Some(Title::Artist(artist)) => core.store.artist_has_own_folder(artist)?,
+        _ => return Ok(Err(ErrorCode::NotFound)),
+    };
+    if !has_place {
+        return Ok(Err(ErrorCode::NoOwnFolder));
+    }
+    let Some(title) = title else { return Ok(Err(ErrorCode::NotFound)) };
+    let sources = all_sources.music();
+    Ok(match connection.ask(|| sources.images(core, &title, true), is_offline)? {
+        Ok(found) => Ok(match &title {
+            Title::Album(album) => for_album(scope, album, &found, kinds),
+            Title::Artist(artist) => for_artist(scope, artist, &found, kinds),
+            _ => Vec::new(),
+        }),
+        Err(Error::NoMatch) => Err(ErrorCode::NoMatch),
+        Err(Error::Provider(error)) => Err(error.code()),
+        Err(_) => Err(ErrorCode::Internal),
+    })
 }
 
 fn is_offline(error: &Error) -> bool {

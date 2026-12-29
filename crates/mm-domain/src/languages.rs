@@ -220,6 +220,18 @@ pub fn to_three_letters(language: &str) -> String {
     known.map_or(language, |(long, _)| long).to_owned()
 }
 
+/// The languages offered for texts and subtitles, by code.
+pub const LANGUAGES: [&str; 22] = [
+    "de", "en", "fr", "es", "it", "nl", "pt", "pl", "cs", "da", "sv", "no", "fi", "hu", "tr", "ru", "uk", "ar", "hi",
+    "ja", "ko", "zh",
+];
+
+/// [`LANGUAGES`], each with its regions of [`REGIONAL`].
+pub fn subtitle_languages() -> impl Iterator<Item = &'static str> {
+    let regions = |code| REGIONAL.into_iter().filter(move |region| is_wanted_language(code, region));
+    LANGUAGES.into_iter().flat_map(move |code| std::iter::once(code).chain(regions(code)))
+}
+
 /// Languages whose subtitles differ so much between regions that the region belongs to the code.
 pub const REGIONAL: [&str; 4] = ["pt-BR", "pt-PT", "zh-CN", "zh-TW"];
 
@@ -246,9 +258,52 @@ pub fn is_wanted_language(wanted: &str, language: &str) -> bool {
     language == wanted || language.split_once('-').is_some_and(|(primary, _)| primary == wanted)
 }
 
+/// Whether a track or file in `found` may be what somebody misses who asks for `wanted`. Of one that does not name its
+/// region, nobody knows whether it is the wrong one.
+#[must_use]
+pub fn is_covered(wanted: &str, found: &str) -> bool {
+    // Tags and settings know single languages by the name of all of them: Bokmål as Norwegian, Mandarin as Chinese.
+    let general = |code: String| match code.as_str() {
+        "nb" | "nn" => "no".to_owned(),
+        "cmn" | "yue" => "zh".to_owned(),
+        _ => code,
+    };
+    let (wanted, found) = (general(wanted.to_owned()), general(to_subtitle_language(found)));
+    is_wanted_language(&wanted, &found) || (found.len() == 2 && is_wanted_language(&found, &wanted))
+}
+
 /// "deu" and "ger" become "de". Unknown languages stay as they are.
 #[must_use]
 pub fn to_two_letters(language: &str) -> String {
     let known = TERMINOLOGY.iter().chain(BIBLIOGRAPHIC).find(|(long, _)| long.eq_ignore_ascii_case(language));
     known.map_or(language, |(_, short)| short).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_language_is_covered_by_its_other_names_and_kinds() {
+        let covers = [
+            ("no", "nob"),
+            ("no", "nb"),
+            ("no", "nno"),
+            ("no", "nb-NO"),
+            ("nb", "nb"),
+            ("zh", "cmn"),
+            ("zh", "yue"),
+            ("zh-CN", "cmn"),
+            ("de", "ger"),
+            ("de", "de-AT"),
+            ("pt-BR", "por"),
+            ("pt", "pt-BR"),
+        ];
+        for (wanted, found) in covers {
+            assert!(is_covered(wanted, found), "{wanted} by {found}");
+        }
+        for (wanted, found) in [("no", "sv"), ("zh-CN", "zh-TW"), ("pt-BR", "pt-PT"), ("de", "und")] {
+            assert!(!is_covered(wanted, found), "{wanted} by {found}");
+        }
+    }
 }

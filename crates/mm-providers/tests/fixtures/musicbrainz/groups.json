@@ -1,0 +1,116 @@
+{
+ "count": 11,
+ "offset": 0,
+ "release-groups": [
+  {
+   "id": "1b022e01-4da6-387b-8658-8678046e4cef",
+   "score": 100,
+   "title": "Nevermind",
+   "first-release-date": "1991-09-24",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "Nirvana",
+     "artist": {
+      "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+      "name": "Nirvana",
+      "sort-name": "Nirvana",
+      "disambiguation": "1980s–1990s US grunge band",
+      "aliases": [
+       {
+        "name": "ニルヴァーナ",
+        "locale": "ja",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana",
+        "locale": "en",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana US",
+        "locale": null,
+        "type": null
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "21590daa-5b86-327d-b090-05f2546d2d4a",
+   "score": 94,
+   "title": "Nevermind Sessions",
+   "primary-type": "Album",
+   "secondary-types": [
+    "Compilation"
+   ],
+   "artist-credit": [
+    {
+     "name": "Nirvana",
+     "artist": {
+      "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+      "name": "Nirvana",
+      "sort-name": "Nirvana",
+      "disambiguation": "1980s–1990s US grunge band",
+      "aliases": [
+       {
+        "name": "ニルヴァーナ",
+        "locale": "ja",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana",
+        "locale": "en",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana US",
+        "locale": null,
+        "type": null
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "f12e9382-7d56-4a07-8893-b0a44b288312",
+   "score": 86,
+   "title": "Nevermind: The Singles",
+   "first-release-date": "2011-11-25",
+   "primary-type": "Single",
+   "secondary-types": [
+    "Compilation"
+   ],
+   "artist-credit": [
+    {
+     "name": "Nirvana",
+     "artist": {
+      "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+      "name": "Nirvana",
+      "sort-name": "Nirvana",
+      "disambiguation": "1980s–1990s US grunge band",
+      "aliases": [
+       {
+        "name": "ニルヴァーナ",
+        "locale": "ja",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana",
+        "locale": "en",
+        "type": "Artist name"
+       },
+       {
+        "name": "Nirvana US",
+        "locale": null,
+        "type": null
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

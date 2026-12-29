@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Size,
     Styled as _, StyledImage as _, Window, div, img, px, size,
 };
-use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
+use mm_domain::artwork::ArtworkCandidate;
 
 use super::aside;
 use super::bar::small_picture;
@@ -28,8 +28,8 @@ const HEADING: f32 = 46.;
 const CAPTION: f32 = 46.;
 
 /// Columns and their width.
-fn columns(room: f32, kind: ArtworkKind) -> (usize, f32) {
-    let least = if proportion(kind) >= 1. { 138. } else { 230. };
+fn columns(room: f32, proportion: f32) -> (usize, f32) {
+    let least = if proportion >= 1. { 138. } else { 230. };
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few columns")]
     let count = ((room + GAP) / (least + GAP)).floor().max(1.) as u8;
     (usize::from(count), (room + GAP) / f32::from(count) - GAP)
@@ -42,8 +42,11 @@ pub(super) fn size_text(candidate: &ArtworkCandidate) -> Option<String> {
 impl ArtworkPage {
     pub(super) fn grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = window.viewport_size().width;
-        let (columns, width) = columns(f32::from(view) - RAIL_WIDTH - aside::width(window) - 2. * PADDING, self.kind);
-        let height = width * proportion(self.kind);
+        let (columns, width) = columns(
+            f32::from(view) - RAIL_WIDTH - aside::width(window) - 2. * PADDING,
+            proportion(self.item, self.kind),
+        );
+        let height = width * proportion(self.item, self.kind);
         let rows = self.rows(columns);
         let sizes: Vec<Size<_>> = rows
             .rows
@@ -174,11 +177,11 @@ mod tests {
 
     #[test]
     fn the_columns_fill_the_room() {
-        for (room, kind) in [(984., ArtworkKind::Poster), (604., ArtworkKind::Poster), (604., ArtworkKind::Fanart)] {
-            let (count, width) = columns(room, kind);
+        for (room, shape) in [(984., 1.5), (604., 1.5), (604., 0.5625)] {
+            let (count, width) = columns(room, shape);
             let filled = f32::from(u8::try_from(count).unwrap()) * (width + GAP) - GAP;
             assert!((filled - room).abs() < 0.1, "{count} of {width}");
         }
-        assert_eq!(columns(50., ArtworkKind::Poster).0, 1);
+        assert_eq!(columns(50., 1.5).0, 1);
     }
 }

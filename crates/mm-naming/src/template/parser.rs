@@ -89,7 +89,7 @@ impl Parser<'_> {
     }
 
     fn literal(&self, text: &str) -> Result<String, TemplateError> {
-        if matches!(self.kind, TemplateKind::MovieFile | TemplateKind::EpisodeFile) && text.contains('/') {
+        if self.kind.is_name() && text.contains('/') {
             return Err(TemplateError::FolderInFileName);
         }
         Ok(text.to_owned())

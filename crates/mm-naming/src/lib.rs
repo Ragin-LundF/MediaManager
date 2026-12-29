@@ -12,5 +12,6 @@ pub mod names;
 pub mod plan;
 pub mod template;
 
+pub use discs::piece_of;
 pub use paths::path_key;
 pub use sanitize::sanitize;

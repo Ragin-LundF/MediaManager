@@ -20,6 +20,7 @@ pub const TEXTS: &[Text] = &[
     ("settings.one_series", "{n} series", "{n} Serie"),
     ("settings.count_series", "{n} series", "{n} Serien"),
     ("settings.mixed", "Movies and series", "Filme und Serien"),
+    ("settings.music", "Music", "Musik"),
     ("settings.one_title", "{n} title", "{n} Titel"),
     ("settings.count_titles", "{n} titles", "{n} Titel"),
     ("settings.mix", "Add the other kind", "Andere Art dazunehmen"),
@@ -286,6 +287,9 @@ pub const TEXTS: &[Text] = &[
     ("settings.show_folder", "Series folder", "Serienordner"),
     ("settings.season_folder", "Season folder", "Staffelordner"),
     ("settings.episode_file", "Episode file", "Folgendatei"),
+    ("settings.artist_folder", "Artist folder", "Interpretenordner"),
+    ("settings.album_folder", "Album folder", "Albumordner"),
+    ("settings.track_file", "Track file", "Titeldatei"),
     ("settings.insert_token", "Insert field", "Feld einfügen"),
     ("settings.result", "Example", "Beispiel"),
     ("settings.old_name", "(name stays as it is)", "(Name bleibt, wie er ist)"),
@@ -321,8 +325,8 @@ pub const TEXTS: &[Text] = &[
     ),
     (
         "settings.folder_in_file",
-        "Not saved. A file name cannot contain a slash.",
-        "Nicht gespeichert. Ein Dateiname darf keinen Schrägstrich enthalten.",
+        "Not saved. This name cannot contain a slash.",
+        "Nicht gespeichert. Dieser Name darf keinen Schrägstrich enthalten.",
     ),
     // Appearance
     ("settings.language", "Language", "Sprache"),
@@ -375,6 +379,23 @@ pub const TEXTS: &[Text] = &[
         "Nur für Netzlaufwerke. Ersetzte und entfernte Dateien kommen in den Papierkorb des NAS. Hat es keinen, bleiben sie, oder mit diesem Schalter werden sie endgültig gelöscht.",
     ),
     ("settings.words_delete", "nas recycle bin replace remove", "nas papierkorb ersetzen entfernen"),
+    ("settings.write_mp3_tags", "Allow writing tags into MP3 files", "Schreiben von Tags in MP3-Dateien erlauben"),
+    (
+        "settings.write_mp3_tags_detail",
+        "Adds “Write tags…” to the page of an album. It always shows a preview and asks. The sound and the covers stay, but \
+         Finder tags, the old change date and special access rights of a file get lost. Copy one album on your network \
+         drive first and try it there.",
+        "Ergänzt „Tags schreiben…“ auf der Seite eines Albums. Es zeigt immer eine Vorschau und fragt. Ton und Cover \
+         bleiben, aber Finder-Tags, das alte Änderungsdatum und besondere Zugriffsrechte einer Datei gehen verloren. \
+         Kopiere zuerst ein Album auf deinem Netzlaufwerk und probiere es dort aus.",
+    ),
+    ("settings.words_tags", "id3 music album disc", "id3 musik album cd"),
+    ("settings.tag_backups", "Saved old tags of MP3 files", "Gesicherte alte Tags von MP3-Dateien"),
+    (
+        "settings.tag_backups_detail",
+        "With them, written tags can be undone. They stay until you remove them: {size}",
+        "Mit ihnen lassen sich geschriebene Tags zurücknehmen. Sie bleiben, bis du sie entfernst: {size}",
+    ),
     ("settings.scan_at_start", "Scan when the app starts", "Beim Start einlesen"),
     (
         "settings.scan_at_start_detail",

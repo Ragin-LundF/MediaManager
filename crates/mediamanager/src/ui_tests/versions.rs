@@ -4,20 +4,29 @@ use std::fs;
 
 use gpui_kit::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 use mm_domain::ids::ItemRef;
-use mm_domain::library::LibraryKind;
 use mm_domain::movies::Movie;
 
+use super::confirm::{is_there, settle};
 use super::harness::{start, start_real, wait};
+use super::movie::{go, movie_named, stored, wait_for};
+use super::providers::matching_library;
 use crate::app::backend::{self, Backend};
 use crate::app::columns::Columns;
 use crate::app::demo::{MOVIES, SERIES};
 use crate::app::field::Field;
 use crate::app::library_data::LibraryData;
 use crate::app::library_look::Looks;
+use crate::app::listing::Listing;
+use crate::app::route::Route;
+use crate::app::settings_model::SettingsModel;
 use crate::app::title::Title;
 
+fn listing(library: mm_domain::ids::LibraryId, cx: &gpui_kit::App) -> Listing {
+    Listing::of(LibraryData::global(cx).library(library).unwrap().kind, false)
+}
+
 fn columns(library: mm_domain::ids::LibraryId, cx: &mut VisualTestContext) -> Columns {
-    cx.update(|_, cx| Looks::columns(LibraryData::global(cx).library(library).unwrap(), cx))
+    cx.update(|_, cx| Looks::columns(library, listing(library, cx), cx))
 }
 
 fn at(selector: &'static str, cx: &mut VisualTestContext) -> Point<gpui_kit::Pixels> {
@@ -46,7 +55,7 @@ fn drag(from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>, cx: &mut Vis
 fn columns_are_pulled_and_moved_for_all_libraries_of_a_kind(cx: &mut TestAppContext) {
     let (_, cx) = start("lib/movies?layout=table", cx);
     let first = columns(MOVIES, cx);
-    assert_eq!(first, Columns::first(LibraryKind::Movies));
+    assert_eq!(first, Columns::first(Listing::Movies));
 
     let edge = at("edge-Year", cx);
     drag(edge, edge + point(px(60.), px(0.)), cx);
@@ -67,11 +76,11 @@ fn columns_are_pulled_and_moved_for_all_libraries_of_a_kind(cx: &mut TestAppCont
     assert_eq!(columns(MOVIES, cx).shown[2..4], [Field::Year, Field::Rating]);
     cx.simulate_keystrokes("alt-shift-right");
     assert_eq!(columns(MOVIES, cx).width(Field::Year), Some(width + 24.));
-    assert_eq!(columns(SERIES, cx), Columns::first(LibraryKind::Tv));
+    assert_eq!(columns(SERIES, cx), Columns::first(Listing::Tv));
 
     let documentaries = cx.update(|_, cx| LibraryData::global(cx).libraries()[3].id);
     assert_eq!(columns(documentaries, cx), columns(MOVIES, cx));
-    cx.update(|_, cx| Looks::reset_columns(LibraryKind::Movies, cx));
+    cx.update(|_, cx| Looks::reset_columns(Listing::Movies, cx));
     assert_eq!(columns(MOVIES, cx), first);
 }
 
@@ -93,7 +102,7 @@ fn a_header_has_its_own_menu(cx: &mut TestAppContext) {
 fn copies_stand_next_to_each_other_and_nothing_is_picked(cx: &mut TestAppContext) {
     let (workspace, cx) = start("duplicates", cx);
     cx.run_until_parked();
-    let groups = cx.update(|_, cx| crate::app::demo::movie::duplicates(cx));
+    let groups = cx.update(|_, cx| crate::app::demo::movie::duplicates(cx).movies);
     let bounds = groups[0].iter().map(|movie| {
         cx.debug_bounds(format!("copy-{}", movie.id.0).leak()).unwrap_or_else(|| panic!("no card for {:?}", movie.id))
     });
@@ -105,10 +114,7 @@ fn copies_stand_next_to_each_other_and_nothing_is_picked(cx: &mut TestAppContext
     assert!(many[3].top() > many[0].top(), "the fourth starts a new row: {many:?}");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(matches!(
-        workspace.read_with(cx, |workspace, _| workspace.route().clone()),
-        crate::app::route::Route::Library { .. }
-    ));
+    assert!(matches!(workspace.read_with(cx, |workspace, _| workspace.route().clone()), Route::Library { .. }));
 }
 
 #[gpui_kit::test]
@@ -123,7 +129,7 @@ fn a_version_is_split_off_and_merged_again(cx: &mut TestAppContext) {
     let library = mm_domain::library::Library {
         id: mm_domain::ids::LibraryId::NEW,
         name: "Films".to_owned(),
-        kind: LibraryKind::Movies,
+        kind: mm_domain::library::LibraryKind::Movies,
         color: "red".to_owned(),
         icon: "film".to_owned(),
         roots: vec![mm_domain::library::LibraryRoot {
@@ -158,8 +164,53 @@ fn a_version_is_split_off_and_merged_again(cx: &mut TestAppContext) {
 
     let both = cx.update(|_, cx| items(cx));
     cx.update(|window, cx| crate::ui::versions::merge_items(library, &both, window, cx));
-    super::movie::wait_for("merge-list", cx);
+    wait_for("merge-list", cx);
     cx.simulate_keystrokes("enter");
     wait(cx, "one movie again", move |_, cx| titles(cx) == 1);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "no file was touched");
+}
+
+#[gpui_kit::test]
+fn one_version_goes_to_the_trash_after_a_question(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("Films/Salt Road (1998)");
+    fs::create_dir_all(&folder).unwrap();
+    let small = ["Salt Road (1998).720p.mkv", "Salt Road (1998).720p.srt"].map(|name| folder.join(name));
+    for file in &small {
+        fs::write(file, "small").unwrap();
+    }
+    let (workspace, library, _, cx) = matching_library(temp.path(), &["Salt Road (1998)", "Tin Moon (2003)"], cx);
+    let id = movie_named(library, "Salt Road", cx);
+    let is_small = |file: &&mm_domain::files::MediaFile| file.path.ends_with("Salt Road (1998).720p.mkv");
+    let video = stored(id, cx).files.iter().find(is_small).unwrap().id;
+    let button: &'static str = format!("PushButton trash-version-{}", video.0).leak();
+
+    go(&workspace, Route::Duplicates, cx);
+    wait_for(button, cx);
+    assert!(is_there("section-Versions", cx) && !is_there("section-Movies", cx) && !is_there("section-Episodes", cx));
+    // Not even those who want no questions lose a file without one.
+    click(button, cx);
+    wait_for("PushButton confirm-write", cx);
+    assert!(!is_there("confirm-may-delete", cx), "there is a trash, or the file stays");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(small.iter().all(|file| file.exists()));
+
+    cx.update(|_, cx| cx.global_mut::<SettingsModel>().0.delete_without_trash = true);
+    click(button, cx);
+    wait_for("confirm-may-delete", cx);
+    cx.simulate_keystrokes("enter");
+    let gone = small.clone();
+    wait(cx, "both are gone", move |_, _| gone.iter().all(|file| !file.exists()));
+    settle(cx);
+    wait_for("empty", cx);
+    assert!(small.iter().all(|file| !file.exists()));
+    assert!(folder.join("Salt Road (1998).mkv").exists());
+    settle(cx);
+
+    // The last video has no such button.
+    go(&workspace, Route::Movie(id), cx);
+    wait_for("PushButton copy-title", cx);
+    assert_eq!(stored(id, cx).files.len(), 1);
+    assert!(!is_there("PushButton trash-version-0", cx));
 }

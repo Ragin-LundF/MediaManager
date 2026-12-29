@@ -26,7 +26,7 @@ pub const COLORS: [(&str, &str); 8] = [
     ("graphite", "color.graphite"),
 ];
 
-pub const ICONS: [&str; 16] = [
+pub const ICONS: [&str; 17] = [
     "film",
     "tv",
     "clapperboard",
@@ -40,6 +40,7 @@ pub const ICONS: [&str; 16] = [
     "drama",
     "popcorn",
     "music",
+    "disc-3",
     "trophy",
     "cat",
     "house",

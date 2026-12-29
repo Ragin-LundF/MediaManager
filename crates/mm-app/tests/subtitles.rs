@@ -310,3 +310,12 @@ fn no_download_is_spent_on_what_is_there() {
     assert_eq!(downloads(&server), 1, "only the Portuguese one, and only once");
     assert!(!fixture.path("Movies/Heat (1995)/Heat.de.srt").exists());
 }
+
+#[test]
+fn a_list_knows_the_missing_languages_whatever_the_settings_say() {
+    let (fixture, library, _, _) = heat(&[("Heat (1995)/Heat.mkv", "video"), ("Heat (1995)/Heat.ger.srt", "mine")]);
+    let missing = fixture.movies(library).remove(0).missing_languages;
+    // A saved view may ask for a language that left the settings.
+    assert!(missing.audio.contains(&"de") && missing.audio.contains(&"fr"));
+    assert!(!missing.subtitles.contains(&"de") && missing.subtitles.contains(&"fr"));
+}

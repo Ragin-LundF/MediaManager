@@ -54,7 +54,7 @@ pub fn page(item: ItemRef, window: &mut Window, cx: &mut App) -> Page {
                 })
             })
         }
-        ItemRef::Movie(_) | ItemRef::MovieSet(_) => Task::ready(Err(gone())),
+        _ => Task::ready(Err(gone())),
     };
     edit_page(label(item, cx), load, window, cx)
 }

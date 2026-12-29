@@ -217,6 +217,7 @@ fn detail(detail: &Detail, cx: &App) -> gpui_kit::Div {
     let colors = &theme(cx).colors;
     let (kind, color, text) = match detail {
         Detail::Problem(problem) => (t("logbook.problem"), colors.error, problem.clone()),
+        Detail::Hint(hint) => (t("logbook.hint"), colors.text_muted, hint.clone()),
         Detail::File(file) => (kind_name(&file.kind).1, kind_color(&file.kind, cx), file_text(file)),
         Detail::MoreProblems(count) => ("", colors.text_muted, more_problems_text(*count)),
         Detail::More(count) => ("", colors.text_muted, more_text(*count)),

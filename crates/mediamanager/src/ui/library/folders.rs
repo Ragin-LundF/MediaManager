@@ -10,6 +10,7 @@ use mm_app::ScanFolder;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::library::Library;
 
+use super::facts::albums_text;
 use super::rows::{Rows, WALL_TOP};
 use super::{LibraryView, side};
 use crate::app::commands::Command;
@@ -120,6 +121,7 @@ impl LibraryView {
 
     pub(super) fn folder_row(&self, rows: &Rows, row: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
+        let is_music = self.listing(cx).is_music();
         let folders = rows.ranges[row].clone().filter_map(|position| Some((position, self.folders().get(position)?)));
         let folders = folders.map(|(position, folder)| {
             let selected = if self.selection.is_empty() {
@@ -130,6 +132,7 @@ impl LibraryView {
             };
             let count = match folder.titles.len() {
                 all if selected > 0 => tr("folders.selected", &[("a", &number(selected)), ("b", &number(all))]),
+                all if is_music => albums_text(u32::try_from(all).unwrap_or(u32::MAX)),
                 1 => t("folders.count_one").to_owned(),
                 all => tr("folders.count", &[("n", &number(all))]),
             };

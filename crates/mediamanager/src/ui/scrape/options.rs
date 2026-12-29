@@ -9,12 +9,14 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Window, div, px, relative,
 };
-use mm_app::ScrapeOptions;
+use mm_app::{ScrapeOptions, music_match_seconds};
+use mm_domain::ids::ItemRef;
 use mm_domain::locks::LockableField;
 
 use super::page::MatchPage;
 use crate::app::commands::{self, WithFiles};
 use crate::app::i18n::{number, t, tr};
+use crate::ui::jobs::time_text;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, toggle};
 
@@ -22,6 +24,8 @@ struct Group {
     name: &'static str,
     text: &'static str,
     fields: &'static [LockableField],
+    /// The text for music, which has not all of them.
+    of_music: Option<&'static str>,
 }
 
 const GROUPS: [Group; 6] = [
@@ -35,6 +39,7 @@ const GROUPS: [Group; 6] = [
             LockableField::Tagline,
             LockableField::Plot,
         ],
+        of_music: Some("match.get_music_texts_text"),
     },
     Group {
         name: "match.get_facts",
@@ -50,15 +55,27 @@ const GROUPS: [Group; 6] = [
             LockableField::Countries,
             LockableField::Languages,
         ],
+        of_music: Some("match.get_music_facts_text"),
     },
-    Group { name: "match.get_ratings", text: "match.get_ratings_text", fields: &[LockableField::Ratings] },
+    Group {
+        name: "match.get_ratings",
+        text: "match.get_ratings_text",
+        fields: &[LockableField::Ratings],
+        of_music: Some("match.get_music_ratings_text"),
+    },
     Group {
         name: "match.get_people",
         text: "match.get_people_text",
         fields: &[LockableField::Cast, LockableField::Crew],
+        of_music: None,
     },
-    Group { name: "match.get_trailers", text: "match.get_trailers_text", fields: &[LockableField::Trailers] },
-    Group { name: "match.get_set", text: "match.get_set_text", fields: &[LockableField::MovieSet] },
+    Group {
+        name: "match.get_trailers",
+        text: "match.get_trailers_text",
+        fields: &[LockableField::Trailers],
+        of_music: None,
+    },
+    Group { name: "match.get_set", text: "match.get_set_text", fields: &[LockableField::MovieSet], of_music: None },
 ];
 
 struct Options {
@@ -74,7 +91,8 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
         return;
     }
     let shown = page.read(cx);
-    let (library, count) = (shown.library, number(shown.queue.open().count()));
+    let library = shown.library;
+    let start_text = shown.start_text(cx);
     let options =
         cx.new(|cx| Options { page: page.clone(), chosen: page.read(cx).options.clone(), focus: cx.focus_handle() });
     let first = Cell::new(true);
@@ -109,15 +127,12 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
                 PushButton::new("one-by-one", t("match.one_by_one")).on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .children(app_only)
-            .child(
-                PushButton::new("start-matching", tr("match.start", &[("n", &count)]))
-                    .primary()
-                    .hint(blocked)
-                    .on_click(move |_, window, cx| {
-                        window.close_dialog(cx);
-                        start(WithFiles::Yes, window, cx);
-                    }),
-            );
+            .child(PushButton::new("start-matching", start_text.clone()).primary().hint(blocked).on_click(
+                move |_, window, cx| {
+                    window.close_dialog(cx);
+                    start(WithFiles::Yes, window, cx);
+                },
+            ));
         let options = options.clone();
         dialog
             .w(px(520.))
@@ -134,10 +149,26 @@ pub(super) fn open(page: &Entity<MatchPage>, window: &mut Window, cx: &mut App) 
     });
 }
 
+impl MatchPage {
+    /// "Match 12 files".
+    fn start_text(&self, cx: &App) -> String {
+        let has =
+            |is_artist| self.queue.open().any(|entry| matches!(entry.title.item(), ItemRef::Artist(_)) == is_artist);
+        let key = match (self.is_music(cx), has(false), has(true)) {
+            (false, ..) => "match.start",
+            (true, _, false) => "music.fix_match_do",
+            (true, false, true) => "music.fix_match_artists_do",
+            (true, true, true) => "match.start_music",
+        };
+        tr(key, &[("n", &number(self.queue.open().count()))])
+    }
+}
+
 impl Options {
     /// What comes into the media folders, in words.
     fn writes(&self, cx: &App) -> Option<String> {
-        commands::match_writes(self.page.read(cx).library, &self.chosen, cx)
+        let page = self.page.read(cx);
+        if page.is_music(cx) { None } else { commands::match_writes(page.library, &self.chosen, cx) }
     }
 
     fn row(
@@ -172,7 +203,12 @@ impl Options {
 
 impl Render for Options {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_movies = self.page.read(cx).has_movies();
+        let page = self.page.read(cx);
+        let (has_movies, is_music) = (page.has_movies(), page.is_music(cx));
+        let time = is_music.then(|| {
+            let seconds = music_match_seconds(page.queue.open().count());
+            tr("match.music_time", &[("time", &time_text(seconds))])
+        });
         let artwork = Self::row(
             "match.get_artwork",
             "match.get_artwork_text",
@@ -189,7 +225,9 @@ impl Render for Options {
         );
         let groups: Vec<_> = GROUPS
             .iter()
-            .filter(|group| has_movies || group.name != "match.get_set")
+            .filter(
+                |group| if is_music { group.of_music.is_some() } else { has_movies || group.name != "match.get_set" },
+            )
             .map(|group| {
                 let on = !group.fields.iter().all(|field| self.chosen.skipped.contains(field));
                 let set = |options: &mut Self, on: bool| {
@@ -197,7 +235,7 @@ impl Render for Options {
                     let skipped = &options.chosen.skipped;
                     options.chosen.skipped = if on { skipped - &fields } else { skipped | &fields };
                 };
-                Self::row(group.name, group.text, on, set, cx)
+                Self::row(group.name, group.of_music.filter(|_| is_music).unwrap_or(group.text), on, set, cx)
             })
             .collect();
         let writes = self.writes(cx).filter(|_| commands::asks_before_writing(cx));
@@ -211,11 +249,14 @@ impl Render for Options {
                     .mb(px(14.))
                     .text_color(theme.colors.text_muted)
                     .line_height(relative(1.5))
-                    .child(t("match.automatic_text")),
+                    .child(t(if is_music { "match.automatic_music_text" } else { "match.automatic_text" })),
             )
             .children(groups)
-            .child(artwork)
+            .children((!is_music).then_some(artwork))
             .child(only_empty)
+            .children(time.map(|text| {
+                div().debug_selector(|| "match-time".into()).mt(px(14.)).line_height(relative(1.5)).child(text)
+            }))
             .children(writes.map(|text| {
                 div().debug_selector(|| "match-writes".into()).mt(px(14.)).line_height(relative(1.5)).child(text)
             }))

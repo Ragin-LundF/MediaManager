@@ -1,15 +1,16 @@
 //! Rates search results against what was searched.
 
+pub mod albums;
 mod titles;
 
 use mm_domain::scraped::{MatchReason, SearchResult};
 
 use crate::provider::SearchQuery;
-pub use titles::similarity;
+pub use titles::{SAME, similarity};
 
 /// Below the same title in the search language, so that one wins.
 const ALTERNATIVE_TITLE_PENALTY: f32 = 0.02;
-const SIMILAR_TITLE: f32 = 0.7;
+pub const SIMILAR_TITLE: f32 = 0.7;
 const YEAR_CLOSE_PENALTY: f32 = 0.05;
 const YEAR_UNKNOWN_PENALTY: f32 = 0.1;
 const YEAR_DIFFERS_PENALTY: f32 = 0.3;

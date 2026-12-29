@@ -29,6 +29,9 @@ pub enum Error {
     NewerDatabase,
     #[error("the folder for the data of the app cannot be used: {0}")]
     DataFolder(#[source] std::io::Error),
+    /// The copy before an update of the database. Nothing was changed.
+    #[error("the library cannot be copied before its update: {0}")]
+    BeforeUpdate(#[source] std::io::Error),
     #[error("the keychain of the system refused the request")]
     Keychain,
     #[error("database error: {0}")]
@@ -44,6 +47,9 @@ pub enum Error {
     Template(#[from] TemplateError),
     #[error("a title is needed")]
     NoTitle,
+    /// The tags of its tracks say who an artist is; only the spelling of the name can change.
+    #[error("the tags name another artist")]
+    OtherArtist,
     /// The user locked the item as a whole.
     #[error("the item is locked")]
     Locked,
@@ -62,6 +68,12 @@ pub enum Error {
     /// Another sync changed what was compared, or is still at it.
     #[error("another sync came first")]
     OtherSync,
+    /// Jellyfin and Emby know who watched what, so the user has to choose one of theirs.
+    #[error("no user of the media server is chosen, or it is gone")]
+    NoServerUser,
+    /// The user did not want to wait.
+    #[error("stopped")]
+    Stopped,
     /// An item or a file is not as the shown [`crate::WritePreview`] saw it. Nothing was changed.
     #[error("the files are not as the preview saw them")]
     FilesChanged,
@@ -100,10 +112,12 @@ impl From<mm_store::Error> for Error {
             E::PathNotUnicode(path) => Self::RootUnreachable { path, code: ErrorCode::InvalidPath },
             E::ItemNotFound(_) | E::LibraryNotFound(_) => Self::NotFound,
             E::NewerSchema { .. } => Self::NewerDatabase,
+            E::BeforeUpdate(cause) => Self::BeforeUpdate(cause),
             E::Copy(cause) => Self::DataFolder(cause),
             E::UnusableBackup => Self::UnusableBackup,
             E::InUse => Self::InUse,
             E::ReadOnly => Self::ReadOnly,
+            E::Sqlite(_) if error.is_of_drive() => Self::DataFolder(std::io::Error::other(error)),
             E::Sqlite(_) => Self::Database(error),
         }
     }

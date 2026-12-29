@@ -42,7 +42,7 @@ pub fn sort(files: &mut [MediaFile]) {
     files.sort_by(|a, b| a.path.cmp(&b.path));
 }
 
-fn media_file(file: &ScannedFile, old: &[MediaFile], root: RootId) -> MediaFile {
+pub fn media_file(file: &ScannedFile, old: &[MediaFile], root: RootId) -> MediaFile {
     let id = match file.change {
         FileChange::New => MediaFileId::NEW,
         FileChange::Changed(id) | FileChange::Unchanged(id) => id,

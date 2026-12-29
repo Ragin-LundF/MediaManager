@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use mm_domain::ids::Timestamp;
-use mm_domain::metadata::{ExternalId, Provider};
+use mm_domain::metadata::ExternalId;
 use mm_domain::tv::EpisodeNumber;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
-use super::{MediaServerClient, ServerInfo};
+use super::{MediaServerClient, ServerInfo, known_ids};
 use crate::entry::{Entry, EntryKind, Watched};
 use crate::error::ProviderError;
 use crate::http::Method;
@@ -97,10 +97,10 @@ pub async fn watched(client: &MediaServerClient) -> Result<Vec<Entry<Watched>>, 
     let episodes: Episodes = call(client, "VideoLibrary.GetEpisodes", properties).await?;
 
     let shows: HashMap<i64, Vec<ExternalId>> =
-        shows.tvshows.into_iter().map(|show| (show.tvshowid, ids(show.uniqueid))).collect();
+        shows.tvshows.into_iter().map(|show| (show.tvshowid, known_ids(show.uniqueid))).collect();
     let movies = movies.movies.into_iter().filter(|movie| movie.playcount > 0).map(|movie| {
         let value = watched_of(&movie);
-        Entry { ids: ids(movie.uniqueid), kind: EntryKind::Movie, value }
+        Entry { ids: known_ids(movie.uniqueid), kind: EntryKind::Movie, value }
     });
     let episodes = episodes.episodes.into_iter().filter(|episode| episode.playcount > 0).filter_map(|episode| {
         let (season, number) = (u32::try_from(episode.season).ok()?, u32::try_from(episode.episode).ok()?);
@@ -122,11 +122,6 @@ fn watched_of(video: &Video) -> Watched {
 fn in_zone(time: PrimitiveDateTime, offset_at: impl Fn(OffsetDateTime) -> UtcOffset) -> Timestamp {
     let guess = time.assume_offset(offset_at(time.assume_utc()));
     Timestamp(time.assume_offset(offset_at(guess)).unix_timestamp())
-}
-
-fn ids(ids: HashMap<String, String>) -> Vec<ExternalId> {
-    let known = ids.into_iter().map(|(provider, value)| ExternalId { provider: Provider::from(provider), value });
-    known.filter(|id| !matches!(id.provider, Provider::Other(_)) && !id.value.is_empty()).collect()
 }
 
 async fn call<T: DeserializeOwned>(

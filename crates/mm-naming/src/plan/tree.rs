@@ -11,7 +11,7 @@ use crate::paths::{is_same_spelling, path_key};
 
 /// The files of each root while the plan is made, as folded paths with their real ones. A folder exists as long as a file
 /// is in it.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Tree {
     files: HashMap<RootId, BTreeMap<String, PathBuf>>,
     /// Paths that no file spells like this, so that the files of a big folder are searched once and not for each move.

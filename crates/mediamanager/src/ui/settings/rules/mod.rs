@@ -14,6 +14,7 @@ pub use servers::ServersPane;
 use gpui_kit::{App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, px};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::LibraryId;
+use mm_domain::library::LibraryKind;
 use mm_domain::profile::Profile;
 
 use super::edits::{self, change_library, change_settings};
@@ -69,7 +70,8 @@ pub fn set_kind(profile: &mut Profile, kind: ArtworkKind, on: bool) {
 /// Chooses the library, and says where its rules come from.
 fn scope_bar(scope: &Entity<Scope>, cx: &App) -> impl IntoElement + use<> {
     let current = *scope.read(cx);
-    let libraries = LibraryData::global(cx).libraries();
+    // No rule is about music.
+    let libraries = LibraryData::global(cx).libraries().iter().filter(|library| library.kind != LibraryKind::Music);
     let choice = |name: String, id: Option<LibraryId>| {
         let scope = scope.clone();
         Segment::new(name, current.0 == id, move |_, cx| {
@@ -79,7 +81,7 @@ fn scope_bar(scope: &Entity<Scope>, cx: &App) -> impl IntoElement + use<> {
             });
         })
     };
-    let names = libraries.iter().map(|library| {
+    let names = libraries.map(|library| {
         let has_own = library.profile.is_some();
         let name =
             if has_own { tr("settings.own_rules_mark", &[("name", &library.name)]) } else { library.name.clone() };

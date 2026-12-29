@@ -15,6 +15,7 @@ pub mod folders;
 pub mod i18n;
 pub mod library_data;
 pub mod library_look;
+pub mod listing;
 pub mod log;
 pub mod logbook;
 pub mod route;

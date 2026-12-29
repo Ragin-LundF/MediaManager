@@ -24,7 +24,7 @@ impl From<Error> for Trouble {
     fn from(error: Error) -> Self {
         match error {
             Error::Provider(ProviderError::MissingKey | ProviderError::RejectedKey) => Self::Key,
-            Error::Provider(ProviderError::Offline | ProviderError::Unavailable) => Self::Offline,
+            Error::Provider(ProviderError::Offline | ProviderError::Unavailable | ProviderError::Busy) => Self::Offline,
             Error::Provider(ProviderError::RateLimited) => Self::Busy,
             Error::NoMatch => Self::NoMatch,
             error => Self::Other(error_text(&error).into()),
@@ -35,7 +35,15 @@ impl From<Error> for Trouble {
 impl Trouble {
     /// What is wrong, and what to do.
     pub fn texts(&self) -> (&'static str, SharedString) {
+        self.texts_for(false)
+    }
+
+    /// Music has other sources.
+    pub fn texts_for(&self, is_music: bool) -> (&'static str, SharedString) {
         let (title, text) = match self {
+            Self::Key if is_music => ("match.no_music_source", "match.no_music_source_text"),
+            Self::Offline if is_music => ("match.music_offline", "match.offline_text"),
+            Self::Busy if is_music => ("match.music_busy", "match.busy_text"),
             Self::Key => ("match.no_key", "match.no_key_text"),
             Self::Offline => ("match.offline", "match.offline_text"),
             Self::Busy => ("match.busy", "match.busy_text"),

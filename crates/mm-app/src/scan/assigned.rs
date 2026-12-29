@@ -214,7 +214,7 @@ mod tests {
         let by_hand = ByHand::from([(MOVIE, "Heat".into())]);
         for (first, second) in [(("Heat", 1), ("heat", 2)), (("heat", 2), ("Heat", 1))] {
             let groups = vec![group(first.0, first.1), group(second.0, second.1)];
-            let index = FileIndex::new(&known, &[], &groups, &[]);
+            let index = FileIndex::new(&known, &[], groups.iter().flat_map(|group| &group.files));
             let found = regroup(groups, &by_hand, &index);
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].group.folder.as_path(), found[0].group.files.len()), (Path::new("Heat"), 2));

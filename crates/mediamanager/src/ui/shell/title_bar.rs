@@ -5,7 +5,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, div, px, relative,
 };
-use mm_domain::library::Library;
+use mm_domain::library::{Library, LibraryKind};
 
 use super::{WIDE, Workspace};
 use crate::app::actions::{Go, OpenPalette, OpenSettings};
@@ -80,6 +80,8 @@ fn heading(library: &Library, route: &Route, cx: &gpui_kit::App) -> Div {
     let id = library.id;
     let on_sets = matches!(route, Route::Sets(_));
     let has_sets = library.kind.has_movies() && matches!(route, Route::Sets(_) | Route::Library { .. });
+    let on_artists = matches!(route, Route::Artists(_));
+    let is_music = library.kind == LibraryKind::Music && (on_artists || matches!(route, Route::Library { .. }));
     let go = |route: Route| {
         move |window: &mut Window, cx: &mut gpui_kit::App| window.dispatch_action(Box::new(Go(route.clone())), cx)
     };
@@ -106,6 +108,17 @@ fn heading(library: &Library, route: &Route, cx: &gpui_kit::App) -> Div {
                 vec![
                     Segment::new(t("shell.titles"), !on_sets, go(Route::library(id))),
                     Segment::new(t("shell.sets"), on_sets, go(Route::Sets(id))),
+                ],
+                cx,
+            )))
+        })
+        .when(is_music, |heading| {
+            heading.child(still("albums-or-artists").child(segments(
+                "albums-artists",
+                t("library.view"),
+                vec![
+                    Segment::new(t("music.albums"), !on_artists, go(Route::library(id))),
+                    Segment::new(t("music.artists"), on_artists, go(Route::Artists(id))),
                 ],
                 cx,
             )))

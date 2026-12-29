@@ -3,12 +3,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId};
+use mm_domain::ids::{AlbumId, ArtistId, EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, ShowId};
 use mm_domain::movies::{ListedMovie, Movie, MovieSet};
-use mm_domain::rows::{AttentionFlag, EpisodeRow, MovieRow, ShowRow};
+use mm_domain::music::{Album, Artist, Track};
+use mm_domain::rows::{AlbumRow, ArtistRow, AttentionFlag, EpisodeRow, MovieRow, ShowRow};
 use mm_domain::tv::{Episode, Season, Show};
 
 use crate::app::Core;
+use crate::damage::{damaged_episodes, damaged_movies};
 use crate::rename::refresh;
 use crate::{App, Reply, Result};
 
@@ -29,8 +31,16 @@ impl App {
         self.run(move |core| {
             let wrong_names = core.wrong_names.items();
             let mut rows = core.store.movie_rows(library)?;
+            let damaged = damaged_movies(core, library)?;
             for row in &mut rows {
                 row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Movie(row.id)));
+                if damaged.contains(&ItemRef::Movie(row.id)) && !row.hidden {
+                    row.attention.push(AttentionFlag::DamagedVideo);
+                }
+            }
+            let mut missing = core.store.movies_without_languages(library)?;
+            for row in &mut rows {
+                row.missing_languages = missing.remove(&row.id).unwrap_or_default();
             }
             let without_nfo = libraries_without_nfo(core)?;
             for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
@@ -48,8 +58,17 @@ impl App {
         self.run(move |core| {
             let wrong_names = core.wrong_names.items();
             let mut rows = core.store.show_rows(library)?;
+            let damaged: HashSet<ShowId> =
+                damaged_episodes(core, library, None)?.into_iter().map(|(show, _)| show).collect();
             for row in &mut rows {
                 row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Show(row.id)));
+                if damaged.contains(&row.id) && !row.hidden {
+                    row.attention.push(AttentionFlag::DamagedVideo);
+                }
+            }
+            let mut missing = core.store.shows_without_languages(library)?;
+            for row in &mut rows {
+                row.missing_languages = missing.remove(&row.id).unwrap_or_default();
             }
             let without_nfo = libraries_without_nfo(core)?;
             for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
@@ -67,9 +86,14 @@ impl App {
             let mut rows = core.store.episode_rows(show)?;
             let Some(library) = core.store.show(show)?.map(|show| show.library_id) else { return Ok(rows) };
             let wrong_names = core.wrong_names.items();
+            let damaged: HashSet<ItemRef> =
+                damaged_episodes(core, None, Some(show))?.into_iter().map(|(_, episode)| episode).collect();
             let is_without_nfo = libraries_without_nfo(core)?.contains(&library);
             for row in &mut rows {
                 row.name_differs = wrong_names.contains(&(library, ItemRef::Episode(row.id)));
+                if damaged.contains(&ItemRef::Episode(row.id)) {
+                    row.attention.push(AttentionFlag::DamagedVideo);
+                }
                 if is_without_nfo {
                     forget_missing_nfo(&mut row.attention);
                 }
@@ -86,6 +110,46 @@ impl App {
         self.run(move |core| {
             let Some(show) = core.store.show(id)? else { return Ok(None) };
             Ok(Some(ShowDetail { show, seasons: core.store.seasons(id)? }))
+        })
+    }
+
+    /// The albums of one library, or of all, in no particular order.
+    pub fn albums(&self, library: Option<LibraryId>) -> Reply<Vec<AlbumRow>> {
+        self.run(move |core| {
+            let mut rows = core.store.album_rows(library)?;
+            let wrong_names = core.wrong_names.items();
+            for row in &mut rows {
+                row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Album(row.id)));
+            }
+            let without_nfo = libraries_without_nfo(core)?;
+            for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
+                forget_missing_nfo(&mut row.attention);
+            }
+            Ok(rows)
+        })
+    }
+
+    /// The artists with an album in one library, or in all, in no particular order.
+    pub fn artists(&self, library: Option<LibraryId>) -> Reply<Vec<ArtistRow>> {
+        self.run(move |core| {
+            let mut rows = core.store.artist_rows(library)?;
+            let without_nfo = libraries_without_nfo(core)?;
+            for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
+                forget_missing_nfo(&mut row.attention);
+            }
+            Ok(rows)
+        })
+    }
+
+    pub fn artist(&self, id: ArtistId) -> Reply<Option<Artist>> {
+        self.run(move |core| Ok(core.store.artist(id)?))
+    }
+
+    /// An album with its tracks by disc and number.
+    pub fn album(&self, id: AlbumId) -> Reply<Option<(Album, Vec<Track>)>> {
+        self.run(move |core| {
+            let Some(album) = core.store.album(id)? else { return Ok(None) };
+            Ok(Some((album, core.store.tracks(id)?)))
         })
     }
 

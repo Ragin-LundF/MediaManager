@@ -11,9 +11,12 @@ use super::candidates;
 use super::page::MatchPage;
 use super::trouble::Trouble;
 use crate::app::backend::{self, FileFacts, online};
+use crate::app::title::Title;
 
 /// Files whose suggestions are fetched ahead, so that they are there when the file comes.
 const AHEAD: usize = 3;
+/// `MusicBrainz` answers once a second, and the album on screen needs its answers first.
+const MUSIC_AHEAD: usize = 1;
 /// Before asking again after too many requests.
 const PAUSE: Duration = Duration::from_secs(10);
 
@@ -52,7 +55,8 @@ impl MatchPage {
 
     /// Asks for the current file and the next ones.
     pub(super) fn prefetch(&mut self, cx: &mut Context<Self>) {
-        let next: Vec<usize> = self.queue.current().into_iter().chain(self.queue.upcoming()).take(1 + AHEAD).collect();
+        let ahead = if self.is_music(cx) { MUSIC_AHEAD } else { AHEAD };
+        let next: Vec<usize> = self.queue.current().into_iter().chain(self.queue.upcoming()).take(1 + ahead).collect();
         for index in next {
             let item = self.queue.entry(index).title.item();
             if !self.found.contains_key(&index) {
@@ -126,7 +130,11 @@ impl MatchPage {
             return;
         }
         let title = &self.queue.entry(index).title;
-        let query = query(&text, title.year(), title.runtime_minutes());
+        let query = if title.is_music() {
+            music_query(&text, title)
+        } else {
+            query(&text, title.year(), title.runtime_minutes())
+        };
         let asking = backend::search(title.item(), query, cx);
         self.wait_for(index, true, asking, cx);
         self.chosen = 0;
@@ -141,14 +149,39 @@ fn query(text: &str, year: Option<u16>, runtime_minutes: Option<u32>) -> SearchQ
     let typed = words.filter(|(_, last)| last.len() == 4).and_then(|(title, last)| Some((title, last.parse().ok()?)));
     let next_year = time::OffsetDateTime::now_utc().year() + 1;
     match typed.filter(|(_, year)| (1880..=next_year).contains(&i32::from(*year))) {
-        Some((title, year)) => SearchQuery { title: title.to_owned(), year: Some(year), runtime_minutes },
-        None => SearchQuery { title: text.to_owned(), year, runtime_minutes },
+        Some((title, year)) => {
+            SearchQuery { title: title.to_owned(), year: Some(year), runtime_minutes, ..SearchQuery::default() }
+        }
+        None => SearchQuery { title: text.to_owned(), year, runtime_minutes, ..SearchQuery::default() },
     }
+}
+
+/// "Artist - Album" for an album, or only its name, which is then by the same artist.
+fn music_query(text: &str, title: &Title) -> SearchQuery {
+    let own = title.artist().map(|(_, name)| name.to_owned());
+    let split = own.is_some().then(|| text.split_once(" - ").or_else(|| text.split_once(" – "))).flatten();
+    let (artist, name) = split.map_or((own, text), |(artist, name)| (Some(artist.trim().to_owned()), name.trim()));
+    SearchQuery { title: name.to_owned(), artist, year: title.year(), ..SearchQuery::default() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::demo;
+
+    #[test]
+    fn an_album_can_be_searched_with_its_artist() {
+        let titles = demo::music::music().albums;
+        let title = titles.into_iter().next().unwrap();
+        let own = title.artist().unwrap().1.to_owned();
+        let of = |text| {
+            let query = music_query(text, &title);
+            (query.artist.unwrap(), query.title)
+        };
+        assert_eq!(of("Blue Night"), (own, "Blue Night".to_owned()));
+        assert_eq!(of("The Foxes - Den 1999"), ("The Foxes".to_owned(), "Den 1999".to_owned()));
+        assert_eq!(of("The Foxes – Den"), ("The Foxes".to_owned(), "Den".to_owned()));
+    }
 
     #[test]
     fn a_year_at_the_end_belongs_to_the_search() {

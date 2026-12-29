@@ -94,9 +94,11 @@ fn show(opened: Opened, cx: &mut App) {
             }
             backend::tell_restored(cx);
             app::commands::scan_at_start(cx);
+            app::commands::resume_matches(cx);
             app::commands::scan_by_itself(cx);
             app::commands::refresh_servers(cx);
             app::commands::keep_offline_library(cx);
+            app::commands::back_up_weekly(cx);
         });
     })
     .detach();
@@ -104,12 +106,16 @@ fn show(opened: Opened, cx: &mut App) {
 
 /// Everything but the window, also for tests.
 fn prepare_demo(link: &Link, cx: &mut App) {
-    let settings = Settings { appearance: link.appearance.clone(), ..Settings::default() };
+    // Their page is there only for those who allow it.
+    let write_mp3_tags =
+        matches!(link.route, app::route::Route::WriteTags(..)) || link.state.as_deref() == Some("tags");
+    let settings = Settings { appearance: link.appearance.clone(), write_mp3_tags, ..Settings::default() };
     let mut looks = Looks::default();
-    looks.first = LibraryLook { layout: link.layout, order: Order { by: link.sort, reversed: false }, columns: None };
+    looks.first =
+        LibraryLook { layout: link.layout, order: Order { by: link.sort, reversed: false }, ..LibraryLook::default() };
     looks.cover_width = link.cover_width.unwrap_or(looks.cover_width);
     prepare(settings, looks, cx);
-    app::demo::install(link.appearance.language == UiLanguage::German, link.state.as_deref(), cx);
+    app::demo::install(link.appearance.language == UiLanguage::German, link.shows_music(), link.state.as_deref(), cx);
     app::actions::init(cx);
 }
 

@@ -116,6 +116,8 @@ impl Default for ScanSettings {
 pub struct ScrapeSettings {
     pub movie_providers: Vec<Provider>,
     pub tv_providers: Vec<Provider>,
+    /// `MusicBrainz` alone tells which album or artist it is, wherever it stands; the order says who fills the fields.
+    pub music_providers: Vec<Provider>,
     /// The metadata sources help out after these.
     pub artwork_providers: Vec<Provider>,
     /// Titles and plots come from here where it has them; `None` for the main source.
@@ -133,6 +135,7 @@ impl Default for ScrapeSettings {
             movie_providers: vec![Provider::Tmdb],
             // TMDB is used once it has a key; TVmaze needs none.
             tv_providers: vec![Provider::Tmdb, Provider::Tvmaze],
+            music_providers: vec![Provider::MusicBrainz, Provider::TheAudioDb, Provider::Discogs],
             artwork_providers: vec![Provider::Tmdb, Provider::FanartTv],
             text_provider: None,
             main_rating: None,
@@ -178,6 +181,7 @@ pub struct OfflineSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "switches of the user that have nothing to do with each other")]
 pub struct Settings {
     /// Editing a field by hand protects it from later scrapes.
     pub lock_edited_fields: bool,
@@ -186,6 +190,10 @@ pub struct Settings {
     /// Replaced and removed files are deleted for good on a network drive that has neither a trash nor a recycle bin.
     /// Otherwise they stay, and the change fails.
     pub delete_without_trash: bool,
+    /// Without it nothing in the app writes into audio files.
+    pub write_mp3_tags: bool,
+    /// The app copies its own data once a week.
+    pub weekly_backup: bool,
     pub appearance: AppearanceSettings,
     pub default_profile: Profile,
     /// Libraries can choose one of them for the names of their files.
@@ -208,6 +216,8 @@ impl Default for Settings {
             lock_edited_fields: true,
             ask_before_writing: true,
             delete_without_trash: false,
+            write_mp3_tags: false,
+            weekly_backup: true,
             appearance: AppearanceSettings::default(),
             default_profile: Profile::default(),
             rename_profiles: Vec::new(),

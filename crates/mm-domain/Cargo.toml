@@ -9,6 +9,7 @@ description = "Entities, ids, settings and exchange types of MediaManager. Pure,
 [dependencies]
 serde.workspace = true
 time.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -17,6 +17,7 @@ use crate::{App, Files, ItemWork, scan, subtitles, trailers};
 pub(crate) enum Task {
     Scan(LibraryId),
     Scrape(LibraryId, Vec<ItemRef>, ScrapeOptions, Files),
+    Music(LibraryId, Vec<ItemRef>, ScrapeOptions),
     Artwork(LibraryId, Vec<ItemRef>, Option<Vec<ArtworkKind>>),
     Ratings(LibraryId, Vec<ItemRef>, Files),
     Trailers(LibraryId, Vec<ItemRef>),
@@ -56,9 +57,10 @@ impl App {
         let (task, errors) = self.core.jobs.task(job)?;
         let count = errors.iter().filter_map(|error| error.item).collect::<HashSet<_>>().len();
         Some(match task {
-            Task::Scan(_) | Task::Scrape(_, _, _, Files::AppOnly) | Task::Ratings(_, _, Files::AppOnly) => {
-                Retry::Harmless
-            }
+            Task::Scan(_)
+            | Task::Music(..)
+            | Task::Scrape(_, _, _, Files::AppOnly)
+            | Task::Ratings(_, _, Files::AppOnly) => Retry::Harmless,
             Task::Scrape(library, ..) => Retry::Match(library, count),
             Task::Ratings(library, ..) => Retry::Ratings(library, count),
             Task::Artwork(..) => Retry::Artwork { count, replaces: false },
@@ -90,6 +92,11 @@ impl App {
             Task::Scrape(library, items, options, before) => {
                 let files = if matches!(before, Files::AppOnly) { before } else { files };
                 scrape::start(core, library, items, options, files, Some(failed))
+            }
+            Task::Music(library, items, options) => {
+                let waiting = scrape::waiting_music(core, &items);
+                let is_wanted = |item: &ItemRef| failed.contains(item) || waiting.contains(item);
+                scrape::start_music(core, library, items.into_iter().filter(is_wanted).collect(), options)
             }
             Task::Artwork(library, items, kinds) => artwork::start(core, library, items, kinds, Some(failed)),
             Task::Trailers(library, items) => trailers::start(core, library, items, Some(failed)),

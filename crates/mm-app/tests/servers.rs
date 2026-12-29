@@ -20,7 +20,10 @@ const QUIET: Duration = Duration::from_millis(100);
 fn connect(fixture: &Fixture, server: MediaServer, address: &str) {
     let mapping = PathMapping { here: fixture.path("Movies"), there: "/data/media".to_owned() };
     let mut settings = wait(fixture.app.settings()).unwrap();
-    settings.servers.insert(server, ServerConnection { address: address.to_owned(), paths: vec![mapping] });
+    settings.servers.insert(
+        server,
+        ServerConnection { address: address.to_owned(), paths: vec![mapping], ..ServerConnection::default() },
+    );
     wait(fixture.app.save_settings(settings)).unwrap();
     wait(fixture.app.set_api_key(server, "server-secret".to_owned())).unwrap();
 }
@@ -141,7 +144,7 @@ fn a_test_names_the_server_and_the_folders_it_does_not_know() {
     ]);
     let test = |there: &str| {
         let paths = vec![PathMapping { here: fixture.path("Movies"), there: there.to_owned() }];
-        let connection = ServerConnection { address: server.url.clone(), paths };
+        let connection = ServerConnection { address: server.url.clone(), paths, ..ServerConnection::default() };
         wait(fixture.app.test_server(MediaServer::Jellyfin, connection))
     };
     assert!(matches!(test("/x"), Err(mm_app::Error::Provider(ProviderError::MissingKey))));

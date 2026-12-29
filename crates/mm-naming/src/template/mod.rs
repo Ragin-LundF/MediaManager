@@ -21,7 +21,7 @@ pub use token::tokens;
 use crate::sanitize;
 use parser::Node;
 pub(crate) use token::Token;
-pub(crate) use values::{EpisodeValues, MovieValues, SeasonValues};
+pub(crate) use values::{AlbumValues, ArtistValues, EpisodeValues, MovieValues, SeasonValues, TrackValues};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TemplateKind {
@@ -30,6 +30,16 @@ pub enum TemplateKind {
     ShowFolder,
     SeasonFolder,
     EpisodeFile,
+    ArtistFolder,
+    AlbumFolder,
+    TrackFile,
+}
+
+impl TemplateKind {
+    /// Whether it gives one name and no path.
+    fn is_name(self) -> bool {
+        matches!(self, Self::MovieFile | Self::EpisodeFile | Self::AlbumFolder | Self::TrackFile)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -46,7 +56,7 @@ pub enum TemplateError {
     MissingEnd,
     #[error("\"${{{0}}}\" without \"${{if ...}}\"")]
     MissingIf(String),
-    #[error("a file name cannot contain \"/\"")]
+    #[error("the name of a file or an album cannot contain \"/\"")]
     FolderInFileName,
 }
 
@@ -89,18 +99,15 @@ impl Template {
     pub(crate) fn render(&self, values: &dyn Values) -> String {
         let mut text = String::new();
         render(&self.nodes, values, &mut text);
-        match self.kind {
-            TemplateKind::MovieFile | TemplateKind::EpisodeFile => sanitize(&text),
-            TemplateKind::MovieFolder | TemplateKind::ShowFolder | TemplateKind::SeasonFolder => {
-                // Folders that exist keep their names, even those this crate would not choose.
-                let parent = text_of(values, Token::Parent, false, "");
-                let name = |name: &str| {
-                    if parent.split('/').any(|known| known == name) { name.to_owned() } else { sanitize(name) }
-                };
-                let folders: Vec<String> = text.split('/').map(name).filter(|name| !name.is_empty()).collect();
-                folders.join("/")
-            }
+        if self.kind.is_name() {
+            return sanitize(&text);
         }
+        // Folders that exist keep their names, even those this crate would not choose.
+        let parent = text_of(values, Token::Parent, false, "");
+        let name =
+            |name: &str| if parent.split('/').any(|known| known == name) { name.to_owned() } else { sanitize(name) };
+        let folders: Vec<String> = text.split('/').map(name).filter(|name| !name.is_empty()).collect();
+        folders.join("/")
     }
 }
 
@@ -155,6 +162,9 @@ pub(crate) struct Templates {
     pub show_folder: Template,
     pub season_folder: Template,
     pub episode_file: Template,
+    pub artist_folder: Template,
+    pub album_folder: Template,
+    pub track_file: Template,
 }
 
 impl Templates {
@@ -165,6 +175,9 @@ impl Templates {
             show_folder: Template::parse(TemplateKind::ShowFolder, &templates.show_folder)?,
             season_folder: Template::parse(TemplateKind::SeasonFolder, &templates.season_folder)?,
             episode_file: Template::parse(TemplateKind::EpisodeFile, &templates.episode_file)?,
+            artist_folder: Template::parse(TemplateKind::ArtistFolder, &templates.artist_folder)?,
+            album_folder: Template::parse(TemplateKind::AlbumFolder, &templates.album_folder)?,
+            track_file: Template::parse(TemplateKind::TrackFile, &templates.track_file)?,
         })
     }
 }

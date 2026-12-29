@@ -59,12 +59,7 @@ impl Library {
 }
 
 pub fn all_files(scan: &RootScan) -> Vec<&ScannedFile> {
-    let movies = scan.movies.iter().flat_map(|movie| &movie.files);
-    let shows = scan.shows.iter().flat_map(|show| {
-        let seasons = show.seasons.iter().flat_map(|season| &season.files);
-        show.files.iter().chain(seasons).chain(show.episodes.iter().flat_map(|episode| &episode.files))
-    });
-    movies.chain(shows).collect()
+    mm_scan::all_files(scan).collect()
 }
 
 /// What the library remembers after it stored a scan.

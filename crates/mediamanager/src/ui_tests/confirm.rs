@@ -23,6 +23,7 @@ use crate::app::commands::{Command, match_writes, run};
 use crate::app::i18n::t;
 use crate::app::library_data::{Job, LibraryData};
 use crate::app::route::Route;
+use crate::app::settings_model::SettingsModel;
 use crate::app::title::{Gap, Title};
 use crate::ui::shell::Workspace;
 
@@ -44,13 +45,13 @@ fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 /// Lets a dialog slide away.
-fn settle(cx: &mut VisualTestContext) {
+pub fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
 }
 
-fn is_there(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+pub fn is_there(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
@@ -277,6 +278,50 @@ fn a_match_says_when_it_replaces_images(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn whoever_allowed_to_delete_for_good_is_told_wherever_files_go(cx: &mut TestAppContext) {
+    const WARNING: &str = "confirm-may-delete";
+    let temp = tempfile::tempdir().unwrap();
+    let (workspace, library, cx) = asking_library(temp.path(), &["Salt Road (1998)"], cx);
+    let folder = temp.path().join("Films/Salt Road (1998)");
+    let id = movie_named(library, "Salt Road", cx);
+    let items = vec![ItemRef::Movie(id)];
+    let warns = |act: &dyn Fn(&mut VisualTestContext), cx: &mut VisualTestContext| {
+        act(cx);
+        wait_for(WRITE, cx);
+        let is_warned = is_there(WARNING, cx);
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        is_warned
+    };
+    let nfo = |cx: &mut VisualTestContext| command(Command::WriteNfo(library, items.clone()))(cx);
+    let trash = |cx: &mut VisualTestContext| command(Command::Trash(library, items.clone()))(cx);
+    let image = |cx: &mut VisualTestContext| cx.simulate_keystrokes("right enter");
+    let match_text = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| match_writes(library, &mm_app::ScrapeOptions::default(), cx)).unwrap()
+    };
+    assert!(!warns(&trash, cx) && !match_text(cx).contains(t("confirm.may_delete")));
+
+    cx.update(|_, cx| cx.global_mut::<SettingsModel>().0.delete_without_trash = true);
+    assert!(match_text(cx).contains(t("confirm.may_delete")));
+    assert!(warns(&trash, cx));
+    assert!(!warns(&nfo, cx), "a new file replaces nothing");
+    fs::write(folder.join("Salt Road (1998).nfo"), "<movie><title>From elsewhere</title></movie>").unwrap();
+    assert!(warns(&nfo, cx));
+
+    let app = cx.update(|_, cx| Backend::app(cx)).unwrap();
+    let found = cx.foreground_executor.block_test(app.suggestions(ItemRef::Movie(id))).unwrap();
+    let options = mm_app::ScrapeOptions::default();
+    let applied = app.apply_match(ItemRef::Movie(id), found[0].id.clone(), options, mm_app::Files::AppOnly);
+    cx.foreground_executor.block_test(applied).unwrap();
+    for name in ["poster.jpg", "Salt Road (1998)-poster.jpg"] {
+        fs::write(folder.join(name), "old").unwrap();
+    }
+    go(&workspace, Route::Artwork(ItemRef::Movie(id), ArtworkKind::Poster), cx);
+    wait_for("image-1", cx);
+    assert!(warns(&image, cx));
+}
+
+#[gpui_kit::test]
 fn a_retry_asks_before_it_matches_again(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let (workspace, library, _, cx) = matching_library(temp.path(), &["Salt Road (1998)"], cx);
@@ -293,7 +338,8 @@ fn a_retry_asks_before_it_matches_again(cx: &mut TestAppContext) {
             |job: &&Job| job.progress.kind == JobKind::Scrape && has_ended(job) && job.progress.error_count > 0;
         jobs.iter().find(is_failed_match).map(|job| job.progress.id)
     };
-    wait(cx, "the damaged file is left alone", move |_, cx| failed(cx).is_some());
+    let poster = films.join("Salt Road (1998)/poster.jpg");
+    wait(cx, "the damaged file is left alone", move |_, cx| failed(cx).is_some() && poster.exists());
     ask_before_writing(true, cx);
     let id = cx.update(|_, cx| failed(cx)).unwrap();
     go(&workspace, Route::library(library), cx);

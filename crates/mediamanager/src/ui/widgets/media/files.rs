@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::base::Button;
@@ -7,14 +8,16 @@ use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
-use mm_domain::files::{FileRole, MediaFile};
+use mm_app::{names, piece_of};
+use mm_domain::files::{FileProblem, FileRole, MediaFile};
+use mm_domain::ids::{ItemRef, LibraryId, MediaFileId};
 
 use super::words::resolution_text;
-use crate::app::commands;
+use crate::app::commands::{self, Command};
 use crate::app::i18n::{self, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::icon;
+use crate::ui::widgets::controls::{PushButton, icon};
 use crate::ui::widgets::toast_problem;
 
 /// Where a file is, as long as its library knows the folder.
@@ -42,6 +45,17 @@ pub fn open_file(file: &MediaFile, plays: bool, window: &mut Window, cx: &mut Ap
     }
 }
 
+/// Shows a file or folder in the Finder.
+pub fn reveal(path: &Path, window: &mut Window, cx: &mut App) {
+    if let Some(reason) = commands::locked(cx) {
+        toast_problem(reason, window, cx);
+    } else if path.exists() {
+        cx.reveal_path(path);
+    } else {
+        toast_problem(t("error.not_found"), window, cx);
+    }
+}
+
 /// The real file behind a video's path. A link named like a video could lead to a program, which the system would start,
 /// so the target must be a file of the same type, or a folder for a disc.
 fn playable(path: &Path) -> Option<PathBuf> {
@@ -56,21 +70,7 @@ fn playable(path: &Path) -> Option<PathBuf> {
 
 /// The videos, one list per version; the parts of a split video stand together, in order.
 pub fn versions(files: &[MediaFile]) -> Vec<Vec<&MediaFile>> {
-    let mut versions: Vec<Vec<&MediaFile>> = Vec::new();
-    for file in files.iter().filter(|file| file.role == FileRole::Video) {
-        let fits = |version: &&mut Vec<&MediaFile>| {
-            let first = version[0];
-            file.part.is_some() && first.part.is_some() && first.part != file.part && first.version == file.version
-        };
-        match versions.iter_mut().find(fits) {
-            Some(version) => version.push(file),
-            None => versions.push(vec![file]),
-        }
-    }
-    for version in &mut versions {
-        version.sort_by_key(|file| file.part);
-    }
-    versions
+    names::versions(&files.iter().filter(|file| file.role == FileRole::Video).collect::<Vec<_>>())
 }
 
 /// What tells the versions apart: their label, else their resolution, else their number. No two are the same.
@@ -89,28 +89,65 @@ pub fn version_names(versions: &[Vec<&MediaFile>]) -> Vec<String> {
     names.iter().enumerate().map(numbered).collect()
 }
 
-/// All files with their size. A click shows one in the Finder.
-pub fn file_list(files: &[MediaFile], cx: &App) -> impl IntoElement + use<> {
+/// Moves the version of `video`, one of several of `item`, to the trash.
+pub fn trash_version(button: PushButton, library: LibraryId, item: ItemRef, video: &MediaFile, cx: &App) -> PushButton {
+    let command = Command::TrashVersion(library, item, video.id);
+    let is_disc = piece_of(&video.path).is_some().then(|| t("versions.is_disc"));
+    button
+        .hint(commands::obstacle(&command, library, cx).or(is_disc))
+        .on_click(move |_, window, cx| commands::run(command.clone(), window, cx))
+}
+
+/// What seems wrong with a video.
+pub fn problem_text(problem: FileProblem) -> &'static str {
+    match problem {
+        FileProblem::Empty => t("media.problem_empty"),
+        FileProblem::Unreadable => t("media.problem_unreadable"),
+        FileProblem::NoVideo => t("media.problem_no_video"),
+        FileProblem::Short => t("media.problem_short"),
+        FileProblem::EndsEarly => t("media.problem_ends_early"),
+    }
+}
+
+/// All files with their size. A click shows one in the Finder. With the `owner` of the files, one of several versions
+/// can go to the trash. `problems`: the videos that may be damaged.
+pub fn file_list(
+    files: &[MediaFile],
+    owner: Option<(LibraryId, ItemRef)>,
+    problems: &HashMap<MediaFileId, FileProblem>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = theme(cx);
+    let videos: Vec<_> = files.iter().filter(|file| file.role == FileRole::Video && !file.missing).collect();
+    let owner = owner.filter(|_| names::versions(&videos).len() > 1);
     let mut files: Vec<&MediaFile> = files.iter().collect();
     files.sort_by_key(|file| (order(&file.role), file.part, &file.path));
     div().flex().flex_col().children(files.into_iter().enumerate().map(|(index, file)| {
         let name = file.path.file_name().unwrap_or(file.path.as_os_str()).to_string_lossy().into_owned();
-        let tip = tr("media.reveal", &[("name", &name)]);
+        let mut tip = tr("media.reveal", &[("name", &name)]);
+        let problem = problems.get(&file.id).filter(|_| !file.missing);
+        if let Some(problem) = problem {
+            tip = format!("{tip}. {} {}", t("media.damaged"), problem_text(*problem));
+        }
         let file = file.clone();
-        Button::new(("file", index))
+        let trash = owner.filter(|_| file.role == FileRole::Video && !file.missing).map(|(library, item)| {
+            let label = tr("versions.trash_named", &[("name", &name)]);
+            trash_version(PushButton::icon(("trash-version", index), "trash", label), library, item, &file, cx)
+        });
+        let row = Button::new(("file", index))
             .accessibility_label(tip.clone())
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .min_h(px(32.))
             .px(px(4.))
             .gap(px(10.))
             .text_size(theme.text.body)
-            .when(index > 0, |row| row.border_t_1().border_color(theme.colors.line))
             .hover(|style| style.bg(theme.colors.hover))
             .focus_visible(|style| style.bg(theme.colors.selected))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .child(icon(role_icon(&file.role), px(16.)).text_color(theme.colors.text_muted))
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            // Versions differ at the end of their names.
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(name))
             .child(if file.missing {
                 div()
                     .flex()
@@ -119,10 +156,26 @@ pub fn file_list(files: &[MediaFile], cx: &App) -> impl IntoElement + use<> {
                     .text_color(theme.colors.error)
                     .child(icon("circle-alert", px(14.)))
                     .child(t("media.missing"))
+            } else if problem.is_some() {
+                div()
+                    .debug_selector(|| "damaged-file".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(theme.colors.warn)
+                    .child(icon("triangle-alert", px(14.)))
+                    .child(i18n::size(file.size))
             } else {
                 div().text_color(theme.colors.text_muted).child(i18n::size(file.size))
             })
-            .on_click(move |_, window, cx| open_file(&file, false, window, cx))
+            .on_click(move |_, window, cx| open_file(&file, false, window, cx));
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .when(index > 0, |row| row.border_t_1().border_color(theme.colors.line))
+            .child(row)
+            .children(trash)
     }))
 }
 
@@ -130,7 +183,7 @@ fn order(role: &FileRole) -> u8 {
     match role {
         FileRole::Video => 0,
         FileRole::Audio => 1,
-        FileRole::Subtitle(_) => 2,
+        FileRole::Subtitle(_) | FileRole::Lyrics => 2,
         FileRole::Nfo => 3,
         FileRole::Artwork(_) => 4,
         FileRole::Trailer => 5,
@@ -144,7 +197,7 @@ fn role_icon(role: &FileRole) -> &'static str {
         FileRole::Video => "clapperboard",
         FileRole::Trailer | FileRole::Extra | FileRole::Sample => "film",
         FileRole::Audio | FileRole::Theme => "music",
-        FileRole::Subtitle(_) => "captions",
+        FileRole::Subtitle(_) | FileRole::Lyrics => "captions",
         FileRole::Nfo => "file-text",
         FileRole::Artwork(_) => "image",
         FileRole::Other => "file",

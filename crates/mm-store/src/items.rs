@@ -17,7 +17,7 @@ impl Store {
                 let (sql, id) = match *item {
                     ItemRef::Movie(id) => ("UPDATE movies SET hidden = ?1 WHERE id = ?2", id.0),
                     ItemRef::Show(id) => ("UPDATE shows SET hidden = ?1 WHERE id = ?2", id.0),
-                    ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => continue,
+                    _ => continue,
                 };
                 tx.prepare_cached(sql)?.execute(params![hidden, id])?;
             }
@@ -25,12 +25,14 @@ impl Store {
         })
     }
 
-    /// Whether a movie or show has the mark of an automatic match that was not certain.
+    /// Whether a movie, show, album or artist has the mark of an automatic match that was not certain.
     pub fn needs_review(&self, item: ItemRef) -> Result<bool> {
         let (sql, id) = match item {
             ItemRef::Movie(id) => ("SELECT needs_review FROM movies WHERE id = ?1", id.0),
             ItemRef::Show(id) => ("SELECT needs_review FROM shows WHERE id = ?1", id.0),
-            ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => return Ok(false),
+            ItemRef::Album(id) => ("SELECT needs_review FROM albums WHERE id = ?1", id.0),
+            ItemRef::Artist(id) => ("SELECT needs_review FROM artists WHERE id = ?1", id.0),
+            _ => return Ok(false),
         };
         self.read(|tx| Ok(tx.prepare_cached(sql)?.query_row([id], |row| row.get(0)).optional()?.unwrap_or(false)))
     }
@@ -44,6 +46,9 @@ pub fn remove(tx: &rusqlite::Connection, items: &[ItemRef]) -> Result<()> {
             ItemRef::Show(id) => ("DELETE FROM shows WHERE id = ?1", id.0),
             ItemRef::Season(id) => ("DELETE FROM seasons WHERE id = ?1", id.0),
             ItemRef::Episode(id) => ("DELETE FROM episodes WHERE id = ?1", id.0),
+            ItemRef::Artist(id) => ("DELETE FROM artists WHERE id = ?1", id.0),
+            ItemRef::Album(id) => ("DELETE FROM albums WHERE id = ?1", id.0),
+            ItemRef::Track(id) => ("DELETE FROM tracks WHERE id = ?1", id.0),
         };
         tx.prepare_cached(sql)?.execute([id])?;
     }

@@ -8,6 +8,18 @@ use super::rules::{KINDS, kind_text};
 use crate::app::commands::read_only;
 use crate::app::i18n::t;
 
+const TEMPLATES: [&str; 9] = [
+    "settings.rename_profile",
+    "settings.movie_folder",
+    "settings.movie_file",
+    "settings.show_folder",
+    "settings.season_folder",
+    "settings.episode_file",
+    "settings.artist_folder",
+    "settings.album_folder",
+    "settings.track_file",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
     Libraries,
@@ -95,8 +107,12 @@ impl Group {
                 ("settings.fanart_key", "settings.words_key"),
                 ("settings.omdb_key", "settings.words_key"),
                 plain("settings.tvmaze"),
+                ("settings.musicbrainz", "settings.words_music"),
+                ("settings.audiodb_key", "settings.words_key"),
+                ("settings.discogs_key", "settings.words_key"),
                 ("settings.movie_source", "settings.words_order"),
                 ("settings.series_source", "settings.words_order"),
+                ("settings.music_source", "settings.words_order"),
                 ("settings.text_source", "settings.words_order"),
                 ("settings.artwork_source", "settings.words_order"),
                 ("settings.main_rating", "settings.words_order"),
@@ -124,18 +140,11 @@ impl Group {
             Self::Artwork => {
                 vec![("settings.max_side", "settings.words_size"), ("settings.to_jpeg", "settings.words_format")]
             }
-            Self::Renaming => [
-                "settings.rename_profile",
-                "settings.movie_folder",
-                "settings.movie_file",
-                "settings.show_folder",
-                "settings.season_folder",
-                "settings.episode_file",
-            ]
-            .map(|key| (key, "settings.words_template"))
-            .into_iter()
-            .chain([("settings.unwanted_files", "settings.words_unwanted")])
-            .collect(),
+            Self::Renaming => TEMPLATES
+                .map(|key| (key, "settings.words_template"))
+                .into_iter()
+                .chain([("settings.unwanted_files", "settings.words_unwanted")])
+                .collect(),
             Self::Commands => vec![("settings.user_command", "settings.words_command")],
             Self::Appearance => vec![
                 plain("settings.language"),
@@ -149,6 +158,8 @@ impl Group {
             Self::System => vec![
                 ("settings.ask_before_writing", "settings.words_ask"),
                 ("settings.delete_without_trash", "settings.words_delete"),
+                ("settings.write_mp3_tags", "settings.words_tags"),
+                ("settings.tag_backups", "settings.words_tags"),
                 plain("settings.scan_at_start"),
                 plain("settings.watch_folders"),
                 plain("settings.scan_interval"),
@@ -159,6 +170,7 @@ impl Group {
                 ("settings.offline_folder", "settings.words_offline"),
                 ("settings.offline_open", "settings.words_offline"),
                 ("settings.backup", "settings.words_backup"),
+                ("settings.weekly_backup", "settings.words_backup"),
                 ("settings.restore", "settings.words_backup"),
                 plain("settings.deleted_files"),
                 ("settings.log", "settings.words_log"),

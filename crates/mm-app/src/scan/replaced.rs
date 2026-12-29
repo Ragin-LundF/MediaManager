@@ -88,7 +88,9 @@ fn is_deleted(movie: &Movie, library: &Library) -> bool {
     let place_of =
         |path: &Path| root.path.join(path).ancestors().skip(1).find(|folder| folder.exists()).map(Path::to_owned);
     let mut videos = movie.files.iter().filter(|file| file.role == FileRole::Video);
-    videos.all(|video| place_of(&video.path).is_some_and(|folder| looks_empty(&folder).is_ok_and(|is_empty| !is_empty)))
+    videos.all(|video| {
+        place_of(&video.path).is_some_and(|folder| looks_empty(&folder, library.kind).is_ok_and(|is_empty| !is_empty))
+    })
 }
 
 /// A common id of the sources that number movies, and none that differs. Others, like a website, can stand for several.

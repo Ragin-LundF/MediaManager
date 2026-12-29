@@ -61,8 +61,10 @@ pub const TEXTS: &[Text] = &[
     ),
     (
         "form.bad_id",
-        "IMDb ids look like tt0083658, those of TMDB and TVDB are numbers",
-        "IMDb-IDs sehen aus wie tt0083658, die von TMDB und TVDB sind Zahlen",
+        "IMDb ids look like tt0083658, those of MusicBrainz have 36 characters, those of TMDB, TVDB, TheAudioDB and \
+         Discogs are numbers",
+        "IMDb-IDs sehen aus wie tt0083658, die von MusicBrainz haben 36 Zeichen, die von TMDB, TVDB, TheAudioDB und \
+         Discogs sind Zahlen",
     ),
     ("form.bad_link", "A link starts with https://", "Ein Link beginnt mit https://"),
     ("field.title", "Title", "Titel"),

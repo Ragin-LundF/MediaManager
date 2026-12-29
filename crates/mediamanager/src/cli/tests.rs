@@ -15,6 +15,10 @@ use super::arguments::{Request, Work};
 use super::run::{Console, End, plain, run};
 use crate::ui_tests::providers::World;
 
+#[path = "../../../mm-probe/tests/common/audio.rs"]
+#[allow(dead_code, reason = "FLAC files are not needed here")]
+pub mod audio;
+
 #[derive(Clone, Default)]
 struct Paper(Arc<Mutex<Vec<u8>>>);
 
@@ -41,11 +45,15 @@ fn open(folder: &Path) -> App {
 }
 
 fn add_library(app: &App, name: &str, folder: &Path) {
+    add_library_of(app, LibraryKind::Movies, name, folder);
+}
+
+fn add_library_of(app: &App, kind: LibraryKind, name: &str, folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
     let library = Library {
         id: LibraryId::NEW,
         name: name.to_owned(),
-        kind: LibraryKind::Movies,
+        kind,
         color: "teal".to_owned(),
         icon: "film".to_owned(),
         roots: vec![LibraryRoot { id: RootId::NEW, path: folder.to_owned() }],
@@ -170,6 +178,25 @@ fn the_end_says_what_went_wrong() {
     drop(app);
     let empty = tempfile::tempdir().unwrap();
     assert_eq!(call(&open(empty.path()), Work::Scan, &[], false).0, End::Failed);
+}
+
+#[test]
+fn a_hint_is_no_problem() {
+    let folder = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let (app, music) = (open(folder.path()), folder.path().join("Music"));
+    for artist in ["Foxes", "Bears"] {
+        std::fs::create_dir_all(music.join("Pack").join(artist)).unwrap();
+        let track = audio::mp3(&[("ARTIST", artist), ("ALBUM", artist), ("TRACKNUMBER", "1")], 5);
+        std::fs::write(music.join("Pack").join(artist).join("1.mp3"), track).unwrap();
+    }
+    std::fs::write(music.join("Pack/artist.nfo"), "<artist><title>Pack</title></artist>").unwrap();
+    add_library_of(&app, LibraryKind::Music, "Music", &music);
+    let (output, problems) = (Paper::default(), Paper::default());
+    let mut console = Console { output: Box::new(output), problems: Box::new(problems.clone()) };
+    let request = Request { work: Work::Scan, libraries: Vec::new(), write: false, trash: false };
+    assert_eq!(run(&app, &request, &mut console), End::Fine);
+    let said = String::from_utf8(problems.0.lock().unwrap().clone()).unwrap();
+    assert!(said.contains("Pack/artist.nfo"), "{said}");
 }
 
 #[test]

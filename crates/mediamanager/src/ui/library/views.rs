@@ -18,6 +18,7 @@ use super::facts::criterion_text;
 use super::strip::sort_text;
 use crate::app::actions::Go;
 use crate::app::i18n::{t, tr};
+use crate::app::listing::Listing;
 use crate::app::saved_views::{SavedView, SavedViews, is_same};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, field, icon, input};
@@ -107,7 +108,7 @@ fn forget(library: LibraryId, view: SavedView, window: &mut Window, cx: &mut App
 /// What a view keeps, in words.
 fn describe(view: &SavedView) -> String {
     let filter = &view.filter;
-    let mut parts: Vec<String> = filter.gap.iter().map(|gap| gap_text(*gap).to_owned()).collect();
+    let mut parts: Vec<String> = filter.gap.iter().map(|gap| gap_text(*gap, Listing::Movies).to_owned()).collect();
     parts.extend((!filter.text.is_empty()).then(|| format!("“{}”", filter.text)));
     parts.extend(filter.criteria.iter().map(criterion_text));
     if parts.is_empty() {
@@ -115,7 +116,7 @@ fn describe(view: &SavedView) -> String {
     }
     let is_high_first = view.order.by.starts_high() != view.order.reversed;
     let direction = if is_high_first { t("sort.descending") } else { t("sort.ascending") };
-    parts.push(format!("{} ({direction})", sort_text(view.order.by)));
+    parts.push(format!("{} ({direction})", sort_text(view.order.by, Listing::Movies)));
     parts.join(" · ")
 }
 

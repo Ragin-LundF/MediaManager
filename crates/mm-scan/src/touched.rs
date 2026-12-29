@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io};
 
+use mm_domain::library::LibraryKind;
+
 use crate::folders::Disc;
 use crate::result::FileChange;
 use crate::snapshot::{ByPath, Snapshot, at_or_below, collect_ids, key};
@@ -15,9 +17,10 @@ use crate::{ScanRequest, modified_of, names};
 /// Whether something at `path`, relative to a root, can never matter to a scan: hidden files and those of the system,
 /// also what this app writes to for a moment.
 #[must_use]
-pub fn is_noise(path: &Path) -> bool {
-    let is_hidden = |path: &Path| path.file_name().and_then(|name| name.to_str()).is_some_and(names::is_ignored);
-    is_hidden(path) || folders_above(path).any(names::is_ignored_folder)
+pub fn is_noise(path: &Path, library: LibraryKind) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| names::is_ignored_in(name, library))
+        || folders_above(path).any(|name| names::is_ignored_folder_in(name, library))
 }
 
 /// Whether the library does not know yet what is at one of `paths`, relative to the root, which must be there.
@@ -33,7 +36,8 @@ pub fn has_changes<'a>(
     let snapshot = Snapshot::new(request.root, request.known);
     let walker = Walker::new(request, None, &snapshot, cancel, &|_| {});
     let unassigned = unassigned.iter().filter_map(|video| Some((key(video)?, video.as_path()))).collect();
-    let library = Library { root: &request.root.path, walker: &walker, snapshot: &snapshot, unassigned };
+    let library =
+        Library { root: &request.root.path, kind: request.kind, walker: &walker, snapshot: &snapshot, unassigned };
     paths.into_iter().take_while(|_| !cancel.load(Ordering::Relaxed)).any(|path| {
         // What cannot be read is for the scan to report.
         library.is_changed(path).unwrap_or(true)
@@ -42,6 +46,7 @@ pub fn has_changes<'a>(
 
 struct Library<'a> {
     root: &'a Path,
+    kind: LibraryKind,
     walker: &'a Walker<'a, 'a>,
     snapshot: &'a Snapshot<'a>,
     unassigned: ByPath<'a, &'a Path>,
@@ -66,7 +71,11 @@ impl Library<'_> {
         };
         if !metadata.is_dir() {
             let change = self.snapshot.change_of(path, metadata.len(), modified_of(&metadata));
-            return Ok(self.is_news(path, is_in_disc || name.is_none_or(names::is_useful), change));
+            return Ok(self.is_news(
+                path,
+                is_in_disc || name.is_none_or(|name| names::is_useful(name, self.kind)),
+                change,
+            ));
         }
         let Some(name) = name.filter(|_| !is_in_disc) else { return Ok(true) };
         let mut seen = HashSet::new();
@@ -86,7 +95,7 @@ impl Library<'_> {
     }
 
     fn is_new_file(&self, file: &File) -> bool {
-        self.is_news(&file.path, file.disc != Disc::No || names::is_useful(&file.name), file.change)
+        self.is_news(&file.path, file.disc != Disc::No || names::is_useful(&file.name, self.kind), file.change)
     }
 
     fn is_news(&self, path: &Path, is_useful: bool, change: FileChange) -> bool {

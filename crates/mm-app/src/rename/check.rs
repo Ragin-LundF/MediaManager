@@ -56,7 +56,10 @@ pub fn refusal(item: &ItemRename, fresh: Option<&ItemRename>) -> Option<ErrorCod
             ConflictReason::EmptyName
             | ConflictReason::PathTooLong
             | ConflictReason::OutsideRoot
-            | ConflictReason::CannotMove => ErrorCode::InvalidPath,
+            | ConflictReason::CannotMove
+            | ConflictReason::NotOneAlbum
+            | ConflictReason::MisleadingName
+            | ConflictReason::Listed => ErrorCode::InvalidPath,
         });
     }
     (fresh != Some(item)).then_some(ErrorCode::Changed)
@@ -93,6 +96,15 @@ fn load(store: &Store, item: ItemRef) -> mm_store::Result<Option<(Vec<MediaFile>
             }
             None => None,
         },
-        ItemRef::MovieSet(_) | ItemRef::Season(_) => None,
+        ItemRef::Album(id) => {
+            let Some(mut album) = store.album(id)? else { return Ok(None) };
+            let mut tracks = store.tracks(id)?;
+            let artist = store.artist(album.artist_id)?.map(|artist| artist.metadata.name);
+            album.files.extend(tracks.iter_mut().flat_map(|track| std::mem::take(&mut track.files)));
+            let about = format!("{:?}", (&album.metadata, &album.tag_problems, artist, tracks));
+            Some((album.files, about))
+        }
+        ItemRef::Artist(id) => store.artist(id)?.map(|artist| (artist.files, artist.metadata.name)),
+        ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Track(_) => None,
     })
 }

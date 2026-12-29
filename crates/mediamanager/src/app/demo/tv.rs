@@ -10,7 +10,7 @@ use mm_domain::ids::{EpisodeId, ItemRef, LibraryId, MediaFileId, RootId, SeasonI
 use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::{Certification, ExternalId, Person, PersonRole, Provider, Rating, UserState};
 use mm_domain::release::{MediaSource, Resolution};
-use mm_domain::rows::{AttentionFlag, EpisodeRow, ImageRef, ShowRow};
+use mm_domain::rows::{AttentionFlag, EpisodeRow, ImageRef, ShowRow, VideosRow};
 use mm_domain::streams::{AudioStream, MediaInfo, SubtitleStream, VideoStream};
 use mm_domain::tv::{
     AlternativeOrder, Episode, EpisodeMetadata, EpisodeNumber, EpisodeNumbers, EpisodeOrder, OrderKind, Season,
@@ -19,7 +19,7 @@ use mm_domain::tv::{
 use time::{Duration, OffsetDateTime};
 
 use super::art::{PosterArt, Random, SCENE_COUNT};
-use super::titles;
+use super::{SERIES, titles};
 use crate::app::i18n;
 use crate::app::library_data::LibraryData;
 use crate::app::title::{Gap, Title, TitleRow};
@@ -136,7 +136,7 @@ fn with_row<T>(show: ShowId, cx: &App, make: impl FnOnce(LibraryId, &Title, &Sho
     let (library, title) = LibraryData::global(cx).find(ItemRef::Show(show))?;
     match &title.row {
         TitleRow::Show(row) => Some(make(library, title, row)),
-        TitleRow::Movie(_) => None,
+        _ => None,
     }
 }
 
@@ -145,7 +145,7 @@ pub fn show_of(item: ItemRef) -> Option<ShowId> {
         ItemRef::Show(id) => Some(id),
         ItemRef::Season(id) => Some(ShowId(id.0 / SEASONS)),
         ItemRef::Episode(id) => Some(ShowId(id.0 / EPISODES)),
-        ItemRef::Movie(_) | ItemRef::MovieSet(_) => None,
+        _ => None,
     }
 }
 
@@ -162,6 +162,7 @@ fn episode_row(plan: &Plan, title: &Title, show: &ShowRow) -> EpisodeRow {
     let id = show.id.0 * EPISODES + plan.index;
     let image = STILLS + id - i64::from(plan.is_joined);
     let lacks_image = plan.index % 13 == 9 || title.poster().is_none();
+    let is_damaged = title.has(Gap::Damaged) && (plan.season, plan.episode) == (1, Some(4));
     let has_nfo = !title.has(Gap::Match) && !title.has(Gap::Nfo) && plan.index % 11 != 6;
     EpisodeRow {
         id: EpisodeId(id),
@@ -175,7 +176,10 @@ fn episode_row(plan: &Plan, title: &Title, show: &ShowRow) -> EpisodeRow {
         hdr: Vec::new(),
         video: plan.has_video.then_some(MediaFileId(2 * STILLS + id - i64::from(plan.is_joined))),
         watched: plan.has_video && (show.watched_count > 0 || plan.season == 1 && plan.index % 2 == 0),
-        attention: (plan.has_video && !has_nfo).then_some(AttentionFlag::MissingNfo).into_iter().collect(),
+        attention: [(is_damaged, AttentionFlag::DamagedVideo), (plan.has_video && !has_nfo, AttentionFlag::MissingNfo)]
+            .into_iter()
+            .filter_map(|(is_so, flag)| is_so.then_some(flag))
+            .collect(),
         // One of the holes is there on purpose.
         not_collecting: !plan.has_video && plan.season == 0,
         name_differs: plan.has_video && title.has(Gap::Name) && plan.index % 5 == 1,
@@ -227,6 +231,19 @@ pub fn show(id: ShowId, cx: &App) -> Option<ShowDetail> {
             seasons: numbers.into_iter().map(|number| season(number, library, title)).collect(),
         }
     })
+}
+
+/// Episodes of the first show that are there in two versions.
+pub fn versions(cx: &App) -> Vec<VideosRow> {
+    let show = ShowId(titles::item_id(SERIES, 0));
+    let of_show = |row: EpisodeRow| {
+        let (_, title) = LibraryData::global(cx).find(ItemRef::Show(show))?;
+        let number = row.number?;
+        let name = format!("{} S{:02}E{:02}", title.name(), number.season, number.episode);
+        let files = episode(row.id, cx)?.files;
+        super::with_versions(ItemRef::Episode(row.id), ItemRef::Show(show), SERIES, name, files)
+    };
+    episodes(show, cx).into_iter().filter_map(of_show).collect()
 }
 
 fn text(texts: [&str; 2]) -> String {
@@ -385,7 +402,15 @@ fn episode_files(row: &EpisodeRow, plan: &Plan, library: LibraryId, show: &ShowR
     video.info = Some(info());
     let german = SubtitleTags { language: Some("de".to_owned()), ..Default::default() };
     let mut files = vec![video, add(3 * STILLS, format!("{stem}.de.srt"), FileRole::Subtitle(german), 41_000)];
-    if row.attention.is_empty() {
+    if id % 17 == 3 {
+        let mut small = add(5 * STILLS, format!("{stem}.720p.mkv"), FileRole::Video, 610_000_000);
+        small.info = Some(info());
+        if let Some(video) = small.info.as_mut().and_then(|info| info.video.as_mut()) {
+            (video.width, video.height) = (1280, 720);
+        }
+        files.push(small);
+    }
+    if !row.attention.contains(&AttentionFlag::MissingNfo) {
         files.push(add(4 * STILLS, format!("{stem}.nfo"), FileRole::Nfo, 3_400));
     }
     if row.thumb.is_some() {

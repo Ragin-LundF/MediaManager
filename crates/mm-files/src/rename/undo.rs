@@ -110,6 +110,11 @@ impl TakeBack<'_> {
     /// Returns whether the operation is back now; `false` when it never ran or left something behind on purpose.
     fn step(&mut self, step: &Step) -> Result<bool, PathFailure> {
         match &step.operation.operation {
+            RenameOperation::CreateFolder { path }
+                if !step.is_certain && self.is_made_by_run(step.operation, path)? =>
+            {
+                step::remove_empty(self.root, path).map_err(|error| PathFailure::new(path, error))
+            }
             // Without a mark the folder may have been there before.
             RenameOperation::CreateFolder { .. } | RenameOperation::RemoveEmptyFolder { .. } if !step.is_certain => {
                 Ok(false)
@@ -185,6 +190,16 @@ impl TakeBack<'_> {
         }
     }
 
+    /// Whether an earlier move of the run took away what was at `path`: the folder that is there now is a new one.
+    fn is_made_by_run(&self, operation: &JournaledOperation, path: &Path) -> Result<bool, PathFailure> {
+        let key = path_key(path);
+        let mut moves = self.moves_before(operation).filter(|(_, from, _)| path_key(from) == key);
+        moves.try_fold(false, |is_made, (_, _, to)| {
+            let there = step::look_up(self.root, to).map_err(|error| PathFailure::new(to, error))?;
+            Ok(is_made || there.is_some())
+        })
+    }
+
     /// The moves of the same root before an operation.
     fn moves_before(
         &self,
@@ -206,7 +221,8 @@ impl TakeBack<'_> {
         let mut is_target_vacated = false;
         for (_, earlier_from, earlier_to) in self.moves_before(operation).filter(|(earlier, ..)| !earlier.done) {
             is_source_made |= is_at_or_below(&from, earlier_to);
-            is_target_vacated |= is_at_or_below(&to, earlier_from);
+            // A folder can get into a new one with its own old name.
+            is_target_vacated |= is_at_or_below(&to, earlier_from) && path_key(earlier_to) != from;
         }
         is_source_made && is_target_vacated
     }
@@ -262,7 +278,7 @@ fn is_hidden(path: &Path) -> bool {
 }
 
 /// Whether what is at `to` is no file of this move, but one that an earlier move without a mark had to take away first:
-/// it is not at its next name.
+/// it is not at its next name. The file of the move itself does not count.
 pub(super) fn is_still_taken(
     root: &LibraryRoot,
     run: &[JournaledOperation],
@@ -270,10 +286,13 @@ pub(super) fn is_still_taken(
     to: &Path,
 ) -> Result<bool, FileError> {
     let key = path_key(to);
+    let own = if let RenameOperation::Move { from, .. } = &operation.operation { Some(path_key(from)) } else { None };
+    let is_own = |next: &Path| own.as_deref() == Some(&*path_key(next));
     let earlier = run.iter().take_while(|earlier| earlier.id != operation.id);
     for earlier in earlier.filter(|earlier| !earlier.done && earlier.root_id == operation.root_id) {
         if let RenameOperation::Move { from, to: next } = &earlier.operation
             && is_at_or_below(&key, from)
+            && !is_own(next)
             && step::look_up(root, next)?.is_none()
         {
             return Ok(true);

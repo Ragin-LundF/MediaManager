@@ -1,12 +1,13 @@
-//! Copies of the database: for the user, and by itself before a new version of the app changes it for good.
+//! Copies of the database: for the user, once a week, and before a new version of the app changes it for good.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
 use crate::{Error, Result, Store, migrations};
 
@@ -28,41 +29,56 @@ impl Store {
 
     /// Changes with everything in the database but the settings and the history of renames.
     pub fn fingerprint(&self) -> Result<u64> {
-        self.read(|tx| {
-            let mut names = tx.prepare(
-                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> 'settings'
-                 AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'rename_*' ORDER BY name",
-            )?;
-            let names: Vec<String> = names.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            let mut hasher = DefaultHasher::new();
-            for name in names {
-                name.hash(&mut hasher);
-                let mut statement = tx.prepare(&format!("SELECT * FROM {name}"))?;
-                let columns = statement.column_count();
-                let mut rows = statement.query([])?;
-                while let Some(row) = rows.next()? {
-                    for column in 0..columns {
-                        match row.get_ref(column)? {
-                            ValueRef::Null => 0_u8.hash(&mut hasher),
-                            ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                            ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                            ValueRef::Text(value) | ValueRef::Blob(value) => (3_u8, value).hash(&mut hasher),
-                        }
-                    }
+        self.read(|tx| content(tx, "name <> 'settings' AND name NOT GLOB 'rename_*'"))
+    }
+
+    /// Whether the backup at `path` holds all of this already, with the same `looks`.
+    pub fn is_backed_up_in(&self, path: &Path, looks: &str) -> Result<bool> {
+        let backup =
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let its_looks: String = backup.query_row("SELECT looks FROM backup", [], |row| row.get(0))?;
+        let all = "name <> 'backup'";
+        Ok(its_looks == looks && content(&backup, all)? == self.read(|tx| content(tx, all))?)
+    }
+}
+
+/// Changes with everything in the tables that fit `condition`.
+fn content(connection: &Connection, condition: &str) -> Result<u64> {
+    let mut names = connection.prepare(&format!(
+        "SELECT name FROM sqlite_schema
+         WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND {condition} ORDER BY name"
+    ))?;
+    let names: Vec<String> = names.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut hasher = DefaultHasher::new();
+    for name in names {
+        name.hash(&mut hasher);
+        let mut statement = connection.prepare(&format!("SELECT * FROM {name}"))?;
+        let columns = statement.column_count();
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            for column in 0..columns {
+                match row.get_ref(column)? {
+                    ValueRef::Null => 0_u8.hash(&mut hasher),
+                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
+                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
+                    ValueRef::Text(value) | ValueRef::Blob(value) => (3_u8, value).hash(&mut hasher),
                 }
             }
-            Ok(hasher.finish())
-        })
+        }
     }
+    Ok(hasher.finish())
 }
 
 /// Makes a database fit for use that somebody could have changed: nothing of it is trusted before it is checked. Gives
 /// its content, and the looks if it is a backup of the user. The file is changed, so it must be a copy.
 ///
 /// # Errors
-/// [`Error::UnusableBackup`], or [`Error::NewerSchema`].
+/// [`Error::UnusableBackup`], [`Error::NewerSchema`], or [`Error::Copy`] when the drive is full or locked.
 pub fn open_backup(path: &Path) -> Result<(Store, Option<String>)> {
-    let unusable = |error| match error {
+    let unusable = |error: Error| match error {
+        error if error.is_of_drive() => Error::Copy(io::Error::other(error)),
+        // Nobody asked for an update; the backup is only made ready.
+        Error::BeforeUpdate(cause) => Error::Copy(cause),
         Error::Sqlite(error) => {
             tracing::warn!(%error, "a backup cannot be used");
             Error::UnusableBackup
@@ -107,9 +123,18 @@ pub fn keep_latest(made: &Path) {
 /// Migrations cannot be taken back, so without this copy there is none.
 pub(crate) fn before_update(database: &Path, version: usize) -> Result<()> {
     let folder = database.parent().unwrap_or(Path::new("")).join(FOLDER);
-    fs::create_dir_all(&folder).map_err(Error::Copy)?;
+    fs::create_dir_all(&folder).map_err(Error::BeforeUpdate)?;
     let made = folder.join(format!("{BEFORE_UPDATE}{version:03}.db"));
-    copy(database, &made, None)?;
+    copy(database, &made, None).map_err(|error| match error {
+        Error::Sqlite(rusqlite::Error::SqliteFailure(cause, _))
+            if matches!(cause.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) =>
+        {
+            error
+        }
+        Error::Copy(cause) => Error::BeforeUpdate(cause),
+        // Not the fault of the database.
+        error => Error::BeforeUpdate(io::Error::other(error)),
+    })?;
     keep_latest(&made);
     Ok(())
 }
@@ -237,8 +262,43 @@ mod tests {
         let path = folder.path().join("library.db");
         migrations::fill(&path, 5);
         fs::write(folder.path().join(FOLDER), "in the way").unwrap();
-        assert!(matches!(Store::open(&path), Err(Error::Copy(_))));
+        assert!(matches!(Store::open(&path), Err(Error::BeforeUpdate(_))));
         assert_eq!(migrations::version(&Connection::open(&path).unwrap()).unwrap(), 5);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_folder_is_not_the_fault_of_the_library_or_the_backup() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("library.db");
+        migrations::fill(&path, 5);
+        let copies = folder.path().join(FOLDER);
+        fs::create_dir(&copies).unwrap();
+        let allow = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        allow(&copies, 0o500);
+        let (opened, restored) = (Store::open(&path), open_backup(&path));
+        allow(&copies, 0o700);
+        assert!(matches!(opened, Err(Error::BeforeUpdate(_))), "{opened:?}");
+        assert!(matches!(restored, Err(Error::Copy(_))), "{restored:?}");
+
+        allow(&path, 0o000);
+        let (opened, restored) = (Store::open(&path), open_backup(&path));
+        allow(&path, 0o600);
+        assert!(opened.unwrap_err().is_of_drive());
+        assert!(matches!(restored, Err(Error::Copy(_))), "{restored:?}");
+
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let waiting = Connection::open(&path).unwrap();
+        waiting.busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert!(matches!(migrations::version(&waiting), Err(Error::InUse)));
+        drop((other, waiting));
+
+        fs::write(&path, "no database at all").unwrap();
+        assert!(!Store::open(&path).unwrap_err().is_of_drive());
+        assert!(matches!(open_backup(&path), Err(Error::UnusableBackup)));
     }
 
     #[test]

@@ -4,20 +4,22 @@ use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use mm_app::{Secret, server_address};
 use mm_domain::profile::MediaServer;
-use mm_domain::servers::{PathMapping, ServerConnection};
+use mm_domain::servers::{PathMapping, ServerConnection, ServerUser};
 
-use super::sync::SyncRow;
+use super::sync::{SyncRow, UserWanted};
+use super::user::UserRow;
 use crate::app::backend::{Backend, error_text};
 use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
+use crate::app::settings_model::SettingsModel;
 use crate::ui::settings::edits::{change_settings, settings};
 use crate::ui::settings::row::{SettingRow, explanation};
-use crate::ui::settings::sources::{KeyField, Service};
+use crate::ui::settings::sources::{KeyChanged, KeyField, Service};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, input};
 
@@ -26,6 +28,10 @@ pub struct Server {
     /// Row of the address.
     row: &'static str,
     detail: &'static str,
+    /// Row that takes over what was watched there, with its explanation.
+    import: (&'static str, &'static str),
+    /// Row of the user, for servers whose key belongs to none.
+    user: Option<&'static str>,
     example: &'static str,
     key: Service,
 }
@@ -34,6 +40,8 @@ pub static SERVERS: [Server; 4] = [
     Server {
         kind: MediaServer::Jellyfin,
         row: "connect.jellyfin",
+        import: ("connect.jellyfin_import", "connect.server_import_detail"),
+        user: Some("connect.jellyfin_user"),
         detail: "connect.address_detail",
         example: "http://192.168.1.10:8096",
         key: Service {
@@ -48,6 +56,8 @@ pub static SERVERS: [Server; 4] = [
     Server {
         kind: MediaServer::Emby,
         row: "connect.emby",
+        import: ("connect.emby_import", "connect.server_import_detail"),
+        user: Some("connect.emby_user"),
         detail: "connect.address_detail",
         example: "http://192.168.1.10:8096",
         key: Service {
@@ -62,6 +72,8 @@ pub static SERVERS: [Server; 4] = [
     Server {
         kind: MediaServer::Plex,
         row: "connect.plex",
+        import: ("connect.plex_import", "connect.plex_import_detail"),
+        user: None,
         detail: "connect.address_detail",
         example: "http://192.168.1.10:32400",
         key: Service {
@@ -76,6 +88,8 @@ pub static SERVERS: [Server; 4] = [
     Server {
         kind: MediaServer::Kodi,
         row: "connect.kodi",
+        import: ("connect.kodi_import", "connect.kodi_import_detail"),
+        user: None,
         detail: "connect.kodi_detail",
         example: "http://192.168.1.10:8080",
         key: Service {
@@ -88,6 +102,13 @@ pub static SERVERS: [Server; 4] = [
         },
     },
 ];
+
+/// An address and the user there.
+type Account = (String, Option<ServerUser>);
+
+fn account(server: MediaServer, cx: &App) -> Account {
+    settings(cx).servers.get(&server).map_or_default(|known| (known.address.clone(), known.user.clone()))
+}
 
 /// A folder of a library, and the field for its path on the server.
 struct PathField {
@@ -102,19 +123,25 @@ pub struct ServerRows {
     /// What is in the field.
     typed: SharedString,
     /// Asks the keychain, so it is only there when there is an address.
-    key: Option<Entity<KeyField>>,
+    key: Option<(Entity<KeyField>, Subscription)>,
     paths: Vec<PathField>,
-    watched: Option<Entity<SyncRow>>,
+    user: Option<Entity<UserRow>>,
+    watched: Entity<SyncRow>,
+    /// Whose watched titles they are.
+    account: Account,
     is_testing: bool,
     found: Option<String>,
     problem: Option<String>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 impl ServerRows {
     pub fn new(server: &'static Server, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let address = settings(cx).servers.get(&server.kind).map_or_else(String::new, |known| known.address.clone());
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(server.example).default_value(address));
+        let (import, import_detail) = server.import;
+        let watched = cx.new(|_| SyncRow::from_server(server.kind, import, import_detail));
+        let user = server.user.map(|row| cx.new(|_| UserRow::new(server.kind, row)));
         let subscriptions = [
             cx.subscribe_in(&address, window, |rows, _, event, _, cx| match event {
                 // Half an address could be the one of somebody else, who would get the key.
@@ -124,21 +151,22 @@ impl ServerRows {
                 InputEvent::Focus => {}
             }),
             cx.observe_global_in::<LibraryData>(window, Self::follow_libraries),
+            cx.observe_global::<SettingsModel>(Self::follow_account),
+            cx.subscribe(&watched, |rows, _, _: &UserWanted, cx| {
+                if let Some(user) = &rows.user {
+                    user.update(cx, UserRow::want);
+                }
+            }),
         ];
-        let watched = (server.kind == MediaServer::Kodi).then(|| {
-            cx.new(|_| {
-                SyncRow::new("connect.kodi_import", "connect.kodi_import_detail", "error.unauthorized", |app| {
-                    app.plan_kodi_import()
-                })
-            })
-        });
         let mut rows = Self {
             server,
             typed: address.read(cx).value(),
             address,
             key: None,
             paths: Vec::new(),
+            user,
             watched,
+            account: account(server.kind, cx),
             is_testing: false,
             found: None,
             problem: None,
@@ -150,6 +178,14 @@ impl ServerRows {
 
     fn connection(&self, cx: &Context<Self>) -> ServerConnection {
         settings(cx).servers.get(&self.server.kind).cloned().unwrap_or_default()
+    }
+
+    fn follow_account(&mut self, cx: &mut Context<Self>) {
+        let account = account(self.server.kind, cx);
+        if self.account != account {
+            self.account = account;
+            self.watched.update(cx, SyncRow::forget);
+        }
     }
 
     /// One field for each folder of the libraries. Those there are keep what is typed.
@@ -193,7 +229,12 @@ impl ServerRows {
             cx.notify();
             return false;
         }
-        self.store(cx, |connection| connection.address = address);
+        self.store(cx, |connection| {
+            if connection.address != address {
+                // Another server, with other users.
+                (connection.address, connection.user) = (address, None);
+            }
+        });
         !is_none
     }
 
@@ -281,7 +322,13 @@ impl Render for ServerRows {
         let is_empty = self.address.read(cx).value().trim().is_empty();
         let is_on = !self.connection(cx).address.is_empty();
         if is_on && self.key.is_none() {
-            self.key = Some(cx.new(|cx| KeyField::new(&server.key, window, cx)));
+            let key = cx.new(|cx| KeyField::new(&server.key, window, cx));
+            let subscription = cx.subscribe(&key, |rows, _, event: &KeyChanged, cx| {
+                if event.is_another {
+                    rows.watched.update(cx, SyncRow::forget);
+                }
+            });
+            self.key = Some((key, subscription));
         }
         let test = PushButton::new("test-server", t("connect.test"))
             .disabled(is_empty || self.is_testing)
@@ -300,7 +347,12 @@ impl Render for ServerRows {
         let rest = is_on.then(|| {
             let paths = (!self.paths.is_empty()).then(|| self.path_rows(cx));
             // Belongs to the address above.
-            div().pl(px(24.)).children(self.key.clone()).children(paths).children(self.watched.clone())
+            div()
+                .pl(px(24.))
+                .children(self.key.as_ref().map(|(key, _)| key.clone()))
+                .children(paths)
+                .children(self.user.clone())
+                .child(self.watched.clone())
         });
         div().id(row).child(address).children(rest)
     }

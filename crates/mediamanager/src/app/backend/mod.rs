@@ -5,6 +5,7 @@
 
 mod artwork;
 mod backup;
+mod cleanup;
 mod details;
 mod errors;
 mod export;
@@ -16,6 +17,7 @@ pub mod online;
 mod quitting;
 pub mod rename;
 mod saving;
+mod tags;
 mod tv;
 
 use std::collections::{HashMap, HashSet};
@@ -33,8 +35,12 @@ use super::library_data::{ImageBytes, LibraryData, LoadImage};
 use super::library_look::Looks;
 use super::log;
 pub use artwork::{Owner, artwork_candidates, artwork_owner, remove_artwork, set_artwork};
-pub use backup::{accept_backup, back_up, read_backup, tell_restored};
-pub use details::{duplicates, movie, movie_sets, remove_movie_set, save_movie, save_movie_set, set_lists, studios};
+pub use backup::{accept_backup, back_up, read_backup, tell_restored, weekly_backups};
+pub use cleanup::{find_leftovers, remaining_leftovers};
+pub use details::{
+    album, artist, duplicates, folder_space, movie, movie_sets, remove_movie_set, save_album, save_artist, save_movie,
+    save_movie_set, set_lists, stored_files, studios, video_problems,
+};
 pub use errors::{code_text, error_text};
 pub use export::export;
 pub use folder::{Refused, config_folder, confirm_folder, data_folder};
@@ -44,6 +50,7 @@ pub use matching::{Decision, FileFacts, Stored, decide, file_facts, preview_matc
 pub use offline::{accept_offline_folder, open_offline, start_offline, stop_updates};
 use online::Source;
 pub use quitting::{quit, restart, start_again};
+pub use tags::{preview_tags, remove_tag_backups, tag_backup_size, tag_runs};
 pub use tv::{
     assign_episode, episode, episode_orders, episodes, renumber_episodes, save_episode, save_season, save_show,
     set_episode_order, show, show_of, show_of_season,

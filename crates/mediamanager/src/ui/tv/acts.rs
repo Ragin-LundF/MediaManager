@@ -40,6 +40,8 @@ pub enum Act {
     /// Of the first item, an episode: one of those that there are.
     Subtitle,
     Ratings,
+    /// Whether the end of a video is missing.
+    Check,
     /// Shows only.
     Scan,
     Watched,
@@ -88,6 +90,7 @@ impl Act {
             Self::Subtitles => "bulk.subtitles",
             Self::Subtitle => "subtitle.pick",
             Self::Ratings => "bulk.ratings",
+            Self::Check => "bulk.check",
             Self::Scan => "bulk.scan",
             Self::Watched => "bulk.watched",
             Self::NotWatched => "bulk.not_watched",
@@ -113,6 +116,7 @@ impl Act {
             Self::Trailer => "film",
             Self::Subtitles | Self::Subtitle => "captions",
             Self::Ratings => "star",
+            Self::Check => "scan-search",
             Self::Scan => "folder-sync",
             Self::Watched => "eye",
             Self::NotWatched => "eye-off",
@@ -162,6 +166,7 @@ impl Act {
             Self::Subtitles => Step::Run(Command::GetSubtitles(library, items)),
             Self::Subtitle => Step::PickSubtitle(first),
             Self::Ratings => Step::Run(Command::UpdateRatings(library, items)),
+            Self::Check => Step::Run(Command::CheckVideos(library, Some(items))),
             Self::Scan => Step::Run(Command::ScanTitles(library, items)),
             Self::Watched => change(BulkChange::Watched(true)),
             Self::NotWatched => change(BulkChange::Watched(false)),

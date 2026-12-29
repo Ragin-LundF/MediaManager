@@ -8,6 +8,7 @@ mod identify;
 mod lists;
 mod meanwhile;
 mod movies;
+mod music;
 mod outages;
 mod ratings;
 mod sets;
@@ -25,9 +26,12 @@ use mm_domain::locks::{LockableField, LockedFields};
 use mm_domain::metadata::{ExternalId, Provider, Rating};
 use mm_domain::movies::{Movie, MovieSet};
 use mm_domain::scraped::{ScrapedMovie, ScrapedMovieSet, ScrapedShow, SearchResult};
-use mm_providers::{ProviderError, ScrapeLocale};
+use mm_providers::{ProviderError, ScrapeLocale, SearchQuery};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
+pub use music::music_match_seconds;
+pub(crate) use music::{MusicSources, start as start_music, still_waiting as waiting_music};
 pub(crate) use ratings::start as start_ratings;
 pub(crate) use shows::{add_missing, add_seasons, find_episode};
 pub(crate) use sources::{JobSources, Sources, Wanted};
@@ -46,12 +50,13 @@ use crate::retry::{self, Task};
 use crate::series::Series;
 use crate::{App, AppEvent, Error, Files, Reply, trailers};
 use identify::Match;
-use meanwhile::Title;
+pub(crate) use meanwhile::Title;
 
 /// The providers have a rate limit anyway; this only bridges the time an answer takes.
 const THREADS: usize = 6;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScrapeOptions {
     /// Fields to leave as they are, besides the locked ones.
     pub skipped: BTreeSet<LockableField>,
@@ -94,12 +99,18 @@ impl App {
     /// [`ErrorCode::NoMatch`] and marked with `AttentionFlag::NeedsReview`. A show is scraped with its seasons and
     /// episodes; for a season or episode alone only this part changes. An artwork job follows, if files may change.
     ///
+    /// Albums and artists get a job that changes no files and goes on after a restart of the app; for an artist its albums
+    /// without a match come first.
+    ///
     /// With [`Files::Preview`] the sources are asked, but nothing changes; the preview is complete when the job is done.
     pub fn start_scrape(&self, library: LibraryId, items: Vec<ItemRef>, options: ScrapeOptions, files: Files) -> JobId {
+        if music::is_music(&items) && !files.is_preview() {
+            return music::start(&self.core, library, items, options);
+        }
         start(&self.core, library, items, options, files, None)
     }
 
-    /// Makes the movie, show or set the title with this id, whatever it was before, and gets its metadata at once.
+    /// Makes the movie, show, set, album or artist the title with this id, whatever it was before, and gets its metadata at once.
     /// Fails with [`Error::Locked`] when the whole item is locked. Gives what went wrong with files.
     pub fn apply_match(
         &self,
@@ -113,6 +124,10 @@ impl App {
             let (library, is_locked) = identify::place(core, item)?;
             if is_locked {
                 return Err(Error::Locked);
+            }
+            if music::is_music(&[item]) {
+                return if files.is_preview() { Ok(()) } else { music::pick(core, item, &id, &options) }
+                    .map(|()| Vec::new());
             }
             let scope = Scope::load(&core.store, library)?;
             let sources = Sources::new(core, &scope, item);
@@ -158,6 +173,9 @@ impl App {
                     artwork.movie_artwork(&[id], &locale).await.map(drop)
                 } else if let Some(ratings) = services.ratings(&provider, key) {
                     ratings.ratings(&id.value).await.map(drop)
+                } else if let Some(music) = services.music(&provider, key) {
+                    let query = SearchQuery { title: "Nirvana".to_owned(), ..SearchQuery::default() };
+                    music.search_artists(&query).await.map(drop)
                 } else {
                     Err(ProviderError::MissingKey)
                 }
@@ -209,7 +227,7 @@ impl Answer {
                 }
                 Self::Show(Box::new((asked, *scraped)))
             }
-            ItemRef::Season(_) | ItemRef::Episode(_) => return Err(Error::NoMatch),
+            _ => return Err(Error::NoMatch),
         })
     }
 
@@ -393,6 +411,8 @@ impl Scrape<'_> {
         let (ids, query) = match asked {
             Title::Movie(movie) => (&movie.metadata.ids, identify::movie_query(movie)),
             Title::Show(series) => (&series.show.metadata.ids, identify::show_query(&series.show)),
+            // They have a job of their own.
+            Title::Album(_) | Title::Artist(_) => return Ok(None),
         };
         let sources = self.sources.of(item);
         let source = match sources.main() {

@@ -1,16 +1,19 @@
 //! Rows of covers and of spines.
 
 use gpui_kit::base::Button;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    relative,
 };
 
+use super::facts::albums_text;
 use super::rows::{Rows, SHELF_TOP, WALL_TOP};
 use super::{LibraryView, side};
 use crate::app::i18n::t;
-use crate::app::title::{Gap, Title};
+use crate::app::title::{Gap, Title, TitleRow};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::shelf::{SPINE_TOP, Standing, board, cover, gap_icon, spine};
@@ -41,8 +44,11 @@ impl LibraryView {
             let Some(title) = self.title(position) else { continue };
             let standing = self.standing(position, title);
             let home = self.arranged.level.as_ref().and_then(|level| level.homes.get(position - folders));
-            let caption =
-                div().flex_none().w(width).child(caption(title, cx)).children(home.map(|home| home_line(home, cx)));
+            let caption = div()
+                .flex_none()
+                .w(width)
+                .child(caption(position, title, cx))
+                .children(home.map(|home| home_line(home, cx)));
             let cover = cover(cover_id(position), title, color, width, standing, window, cx).on_click(cx.listener(
                 move |view, event: &ClickEvent, window, cx| view.click(position, event.modifiers(), window, cx),
             ));
@@ -141,9 +147,54 @@ fn home_line(home: &str, cx: &gpui_kit::App) -> gpui_kit::Div {
         .child(home.to_owned())
 }
 
-fn caption(title: &Title, cx: &gpui_kit::App) -> gpui_kit::Div {
+/// Up to two lines for the name, then what an album or artist has besides it.
+pub fn music_caption(position: usize, title: &Title, with_artist: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
     let theme = theme(cx);
-    let unknown = title.has(Gap::Match);
+    let detail = match &title.row {
+        TitleRow::Album(row) if with_artist => row.artist.clone(),
+        TitleRow::Artist(row) => albums_text(row.album_count),
+        _ => String::new(),
+    };
+    // Sleeves say the first two themselves.
+    let is_blank = title.poster().is_none();
+    let gap = title.first_gap().filter(|gap| !is_blank || !matches!(gap, Gap::Match | Gap::Poster));
+    let name = SharedString::from(title.name().to_owned());
+    div()
+        .flex_none()
+        .pt(px(6.))
+        .px(px(1.))
+        .text_size(theme.text.small)
+        .line_height(relative(1.35))
+        .child(
+            div()
+                .id(("name", position))
+                .line_clamp(2)
+                .text_ellipsis()
+                .font_weight(FontWeight::SEMIBOLD)
+                .tooltip({
+                    let name = name.clone();
+                    move |window, cx| Tooltip::new(name.clone()).build(window, cx)
+                })
+                .child(name),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_color(theme.colors.text_muted)
+                .children(gap.map(|gap| icon(gap_icon(gap), px(14.)).text_color(theme.colors.warn)))
+                .when(!detail.is_empty(), |line| line.child(div().flex_1().min_w_0().truncate().child(detail)))
+                .children(title.year().map(|year| div().flex_none().child(year.to_string()))),
+        )
+}
+
+fn caption(position: usize, title: &Title, cx: &gpui_kit::App) -> gpui_kit::Div {
+    if title.is_music() {
+        return music_caption(position, title, true, cx);
+    }
+    let theme = theme(cx);
+    let unknown = title.is_unknown();
     let name = if unknown { t("library.unknown").to_owned() } else { title.name().to_owned() };
     // Blank sleeves say it themselves.
     let gap = title.first_gap().filter(|gap| !matches!(gap, Gap::Match | Gap::Poster));

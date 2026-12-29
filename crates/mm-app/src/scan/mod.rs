@@ -7,6 +7,7 @@ mod assigned;
 mod files;
 mod index;
 mod movies;
+mod music;
 mod nfo;
 mod replaced;
 mod shows;
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mm_domain::files::KnownFile;
-use mm_domain::ids::{ItemRef, JobId, LibraryId, MediaFileId, Timestamp};
+use mm_domain::ids::{AlbumId, ItemRef, JobId, LibraryId, MediaFileId, RootId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 use mm_domain::profile::Profile;
@@ -26,10 +27,11 @@ use mm_scan::{FileChange, Only, RootScan, ScanError, ScanRequest, scan_root};
 use crate::app::{Core, now};
 use crate::jobs::{JobContext, Stop};
 use crate::retry::Task;
-use crate::{App, AppEvent, Reply, ScanFolder, probe};
+use crate::{App, AppEvent, Reply, ScanFolder, probe, tags};
 pub(crate) use assigned::add_bases;
 use index::FileIndex;
 pub(crate) use movies::read_new;
+pub(crate) use music::{has_unknown_files, place_again, place_lyrics};
 pub(crate) use nfo::{merge_user, offset_at, read_bytes};
 
 impl App {
@@ -63,6 +65,11 @@ pub(crate) fn start_quietly(core: &Arc<Core>, library: LibraryId) -> JobId {
     add(core, library, Vec::new(), true)
 }
 
+/// The same for some folders.
+pub(crate) fn start_folders_quietly(core: &Arc<Core>, library: LibraryId, folders: Vec<ScanFolder>) -> JobId {
+    add(core, library, folders, true)
+}
+
 fn add(core: &Arc<Core>, library: LibraryId, folders: Vec<ScanFolder>, is_quiet: bool) -> JobId {
     let shared = Arc::clone(core);
     let work = move |job: &JobContext| run(&shared, library, job);
@@ -85,10 +92,15 @@ struct Import<'a> {
 fn run(core: &Arc<Core>, library: LibraryId, job: &JobContext) -> Result<(), Stop> {
     let library = core.store.libraries()?.into_iter().find(|stored| stored.id == library);
     let library = library.ok_or_else(|| Stop::failed("", ErrorCode::NotFound))?;
+    if library.kind == LibraryKind::Music {
+        // A song without its name would count as missing. What is back may be in another folder than those asked for.
+        tags::start_scans(core, tags::recover(core, Some(library.id), job)?);
+    }
     let settings = core.store.settings()?;
     // Somebody may have asked for it while it waited.
     let is_quiet = job.is_quiet();
     let folders = job.folders();
+    let is_asked_again = library.kind == LibraryKind::Music && !folders.is_empty();
     let is_known = |folder: &&ScanFolder| library.roots.iter().any(|root| folder.path.starts_with(&root.path));
     for folder in folders.iter().filter(|folder| !is_known(folder)) {
         let label = folder.path.display().to_string();
@@ -98,6 +110,10 @@ fn run(core: &Arc<Core>, library: LibraryId, job: &JobContext) -> Result<(), Sto
         let wanted = folders_in(root, &folders);
         if wanted.as_ref().is_some_and(Vec::is_empty) {
             continue;
+        }
+        if is_asked_again {
+            let _changes = core.change_items();
+            core.store.forget_damaged_tracks(root.id, wanted.as_deref())?;
         }
         let offline = scan(core, &library, root, wanted, &settings, job)?;
         if let Some(code) = offline.filter(|_| !is_quiet) {
@@ -143,8 +159,14 @@ fn scan(
         }
         None => Vec::new(),
     };
-    let needs_folders = library.kind == LibraryKind::Mixed || wanted.is_some();
-    let folders = if needs_folders { core.store.known_folders(library.id)? } else { Vec::new() };
+    let needs_folders = matches!(library.kind, LibraryKind::Mixed | LibraryKind::Music) || wanted.is_some();
+    let mut folders = if needs_folders { core.store.known_folders(library.id)? } else { Vec::new() };
+    if library.kind == LibraryKind::Music && wanted.is_none() {
+        // The files beside loose tracks became those of an album when the undo of a rename took the other one away.
+        let of_nobody = core.store.files_above_albums(library.id)?;
+        let of_nobody: HashSet<_> = of_nobody.iter().map(|file| (file.root_id, file.path.parent())).collect();
+        folders.retain(|known| !of_nobody.contains(&(known.root_id, Some(&known.folder))));
+    }
     let request = ScanRequest {
         kind: library.kind,
         root,
@@ -157,7 +179,7 @@ fn scan(
     let on_progress = |progress: mm_scan::ScanProgress<'_>| {
         job.set_progress(progress.files, None, || progress.current.display().to_string());
     };
-    let found = match scan_root(&request, job.cancel_flag(), &on_progress) {
+    let mut found = match scan_root(&request, job.cancel_flag(), &on_progress) {
         Ok(found) => found,
         Err(ScanError::Cancelled) => return Err(Stop::Cancelled),
         Err(ScanError::Offline(reason)) => {
@@ -166,9 +188,17 @@ fn scan(
         }
     };
     set_offline(core, root, false, job)?;
-    let gone: Vec<_> = found.missing.iter().copied().chain(moved_here(library, root, &known, &found)).collect();
-    for error in found.errors {
+    let gone: Vec<_> = found.missing.iter().copied().chain(moved_here(core, library, root, &known, &found)?).collect();
+    for error in std::mem::take(&mut found.errors) {
         job.report(error);
+    }
+
+    let index = FileIndex::new(&known, &gone, mm_scan::all_files(&found));
+    let profile = library.effective_profile(&settings.default_profile);
+    let import = Import { core, job, library, root, profile, index, now: now() };
+    if library.kind == LibraryKind::Music {
+        music::import(&import, &found)?;
+        return Ok(None);
     }
 
     // What the library knows has a place already.
@@ -178,9 +208,6 @@ fn scan(
         job.note_news();
         job.items_changed(library.id);
     }
-    let index = FileIndex::new(&known, &gone, &found.movies, &found.shows);
-    let profile = library.effective_profile(&settings.default_profile);
-    let import = Import { core, job, library, root, profile, index, now: now() };
     let total = found.movies.len() + found.shows.len();
     if total > 0 {
         job.set_progress(0, u32::try_from(total).ok(), String::new);
@@ -193,33 +220,49 @@ fn scan(
     // Last, so that a scan that was cut off finds the same differences again.
     let _changes = core.change_items();
     job.check()?;
-    if !found.missing.is_empty() {
-        core.store.set_files_missing(&found.missing, true)?;
-        job.note_news();
-        job.items_changed(library.id);
-    }
+    import.set_missing(&found.missing)?;
     Ok(None)
 }
 
 /// Files of the other folders of the library that are in this one now, so their titles come along whichever folder is
 /// scanned first.
-fn moved_here(library: &Library, root: &LibraryRoot, known: &[KnownFile], found: &RootScan) -> Vec<MediaFileId> {
+fn moved_here(
+    core: &Core,
+    library: &Library,
+    root: &LibraryRoot,
+    known: &[KnownFile],
+    found: &RootScan,
+) -> mm_store::Result<Vec<MediaFileId>> {
     let new = mm_scan::all_files(found).filter(|file| file.change == FileChange::New && file.size > 0);
     let new: HashSet<_> = new.map(|file| (file.size, file.modified)).collect();
     if new.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let others = library.roots.iter().filter(|other| other.id != root.id);
     // Of a drive that is away, everything looks gone.
     let others: HashMap<_, _> = others
-        .filter(|other| mm_scan::looks_empty(&other.path).is_ok_and(|is_empty| !is_empty))
+        .filter(|other| mm_scan::looks_empty(&other.path, library.kind).is_ok_and(|is_empty| !is_empty))
         .map(|other| (other.id, &other.path))
         .collect();
     let is_gone = |file: &&KnownFile| {
-        let place = others.get(&file.root_id).filter(|_| !file.missing && new.contains(&(file.size, file.modified)));
+        let place = others.get(&file.root_id).filter(|_| !file.missing);
         place.is_some_and(|other| other.join(&file.path).try_exists().is_ok_and(|exists| !exists))
     };
-    known.iter().filter(is_gone).map(|file| file.id).collect()
+    let is_here = |file: &&KnownFile| new.contains(&(file.size, file.modified));
+    let mut gone: HashSet<_> = known.iter().filter(is_here).filter(is_gone).map(|file| file.id).collect();
+    if library.kind == LibraryKind::Music && !gone.is_empty() {
+        // Tracks that changed on the way look like none here, but their album has moved as well.
+        let by_track = core.store.albums_of_tracks(library.id)?;
+        let albums_of = |file: &KnownFile| -> Vec<AlbumId> {
+            let track =
+                |owner: &ItemRef| if let ItemRef::Track(id) = owner { by_track.get(id).copied()? } else { None };
+            file.owners.iter().filter_map(track).collect()
+        };
+        let moved: HashSet<_> = known.iter().filter(|file| gone.contains(&file.id)).flat_map(albums_of).collect();
+        let is_beside = |file: &&KnownFile| albums_of(file).iter().any(|album| moved.contains(album));
+        gone.extend(known.iter().filter(is_beside).filter(is_gone).map(|file| file.id));
+    }
+    Ok(gone.into_iter().collect())
 }
 
 fn set_offline(core: &Core, root: &LibraryRoot, offline: bool, job: &JobContext) -> Result<(), Stop> {
@@ -234,8 +277,29 @@ fn set_offline(core: &Core, root: &LibraryRoot, offline: bool, job: &JobContext)
 }
 
 impl Import<'_> {
+    fn set_missing(&self, files: &[MediaFileId]) -> mm_store::Result<()> {
+        if files.is_empty() {
+            Ok(())
+        } else {
+            self.core.store.set_files_missing(files, true).map(|()| self.note_change())
+        }
+    }
+
+    fn note_change(&self) {
+        self.job.note_news();
+        self.job.items_changed(self.library.id);
+    }
+
     /// Remembers what was wrong with NFO files. Their items are stored already.
     fn note<'n>(&self, items: impl Iterator<Item = (ItemRef, &'n [nfo::Note])>) -> mm_store::Result<()> {
+        self.note_in(self.root.id, items)
+    }
+
+    fn note_in<'n>(
+        &self,
+        root: RootId,
+        items: impl Iterator<Item = (ItemRef, &'n [nfo::Note])>,
+    ) -> mm_store::Result<()> {
         let mut damaged = Vec::new();
         for (item, note) in items.flat_map(|(item, notes)| notes.iter().map(move |note| (item, note))) {
             if let Some(code) = note.error {
@@ -244,7 +308,7 @@ impl Import<'_> {
             }
             damaged.push((note.path.clone(), note.damaged));
         }
-        if damaged.is_empty() { Ok(()) } else { self.core.store.set_files_damaged(self.root.id, &damaged) }
+        if damaged.is_empty() { Ok(()) } else { self.core.store.set_files_damaged(root, &damaged) }
     }
 
     fn report(&self, label: &str, error: &mm_store::Error) {

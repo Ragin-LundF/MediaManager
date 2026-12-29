@@ -1,4 +1,4 @@
-//! Libraries: named collections of movies or TV shows with their root folders.
+//! Libraries: named collections of movies, TV shows or music with their root folders.
 
 use std::path::PathBuf;
 
@@ -15,17 +15,19 @@ pub enum LibraryKind {
     Tv,
     /// Movies and series. Each title knows by itself which it is.
     Mixed,
+    /// Never mixed with movies or series.
+    Music,
 }
 
 impl LibraryKind {
     #[must_use]
     pub fn has_movies(self) -> bool {
-        self != Self::Tv
+        matches!(self, Self::Movies | Self::Mixed)
     }
 
     #[must_use]
     pub fn has_shows(self) -> bool {
-        self != Self::Movies
+        matches!(self, Self::Tv | Self::Mixed)
     }
 }
 

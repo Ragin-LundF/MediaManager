@@ -44,7 +44,7 @@ const MOST_GENRES: usize = 2;
 /// Heights of the band on the episodes, so that each season looks like a box of its own.
 const BANDS: [f32; 3] = [6., 12., 9.];
 
-const MENU: [Act; 11] = [
+const MENU: [Act; 12] = [
     Act::Edit,
     Act::Watched,
     Act::NotWatched,
@@ -53,6 +53,7 @@ const MENU: [Act; 11] = [
     Act::Rename,
     Act::Artwork,
     Act::Subtitles,
+    Act::Check,
     Act::Lock,
     Act::Unlock,
     Act::Trash,
@@ -255,7 +256,8 @@ impl ShowPage {
         let target = self.target(shown.library, items, format!("{} {name}", shown.title.name()));
         let watch = Act::watch(!season.is_watched());
         let is_locked = detail.is_some_and(|detail| detail.locked.all);
-        let mut acts = vec![Act::Nfo, Act::Rename, Act::Artwork, Act::Subtitles, Act::lock(!is_locked), Act::Trash];
+        let mut acts =
+            vec![Act::Nfo, Act::Rename, Act::Artwork, Act::Subtitles, Act::Check, Act::lock(!is_locked), Act::Trash];
         if detail.is_some() {
             acts.insert(0, Act::Edit);
         }

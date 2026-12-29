@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::rgb;
 use mm_domain::ids::{LibraryId, MediaFileId, MovieId, RootId, ShowId, Timestamp};
 use mm_domain::release::{MediaSource, Resolution};
-use mm_domain::rows::{AttentionFlag, Home, ImageRef, MovieRow, ShowRow};
+use mm_domain::rows::{AttentionFlag, Home, ImageRef, MissingLanguages, MovieRow, ShowRow};
 use mm_domain::streams::HdrFormat;
 use mm_domain::tv::ShowStatus;
 
@@ -160,6 +160,10 @@ pub fn movies(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle
                     .iter()
                     .map(|code| (*code).to_owned())
                     .collect(),
+                missing_languages: MissingLanguages {
+                    audio: [&[][..], &["de"], &["en"]][fact.index % 3].to_vec(),
+                    subtitles: [&[][..], &[], &["de"], &["de", "en"]][fact.index % 4].to_vec(),
+                },
                 home: fact.home(library),
                 file_name: format!("{} ({}).mkv", fact.title, fact.year),
                 name_differs: false,
@@ -205,6 +209,7 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
                 watched_count: episode_count * u32::from(fact.index % 5 == 0),
                 missing_count: fact.missing_episodes,
                 resolutions: vec![fact.resolution],
+                missing_languages: MissingLanguages::default(),
                 home: fact.home(library),
                 folder_name: format!("{} ({})", fact.title, fact.year),
                 name_differs: false,
@@ -221,6 +226,10 @@ pub fn shows(library: LibraryId, count: usize, first: &[&str]) -> Vec<DemoTitle>
 /// An invented name.
 pub fn person(random: &mut Random) -> String {
     format!("{} {}", random.word(FIRST_NAMES), random.word(LAST_NAMES))
+}
+
+pub fn noun(random: &mut Random) -> &'static str {
+    random.word(NOUNS)
 }
 
 /// Who directed the movie at this place, as its poster says.
@@ -289,6 +298,7 @@ impl Facts {
 
     fn attention(&self) -> Vec<AttentionFlag> {
         let flag = match self.gap {
+            Some(Gap::Damaged) => Some(AttentionFlag::DamagedVideo),
             Some(Gap::Match) => Some(AttentionFlag::Unidentified),
             Some(Gap::Poster) => Some(AttentionFlag::MissingPoster),
             Some(Gap::Nfo) => Some(AttentionFlag::MissingNfo),
@@ -327,6 +337,7 @@ fn fact(index: usize, count: usize, title: String, shows: bool) -> Facts {
         (5 | 20, false) => Some(Gap::Poster),
         (11, false) => Some(Gap::Match),
         (17, false) => Some(Gap::Nfo),
+        (23, false) | (4, true) => Some(Gap::Damaged),
         (0..26, false) => None,
         _ => [(38., Gap::Match), (150., Gap::Poster), (214., Gap::Nfo), (332., Gap::Name), (480., Gap::Backdrop)]
             .into_iter()
@@ -358,7 +369,7 @@ fn fact(index: usize, count: usize, title: String, shows: bool) -> Facts {
     Facts { index, title, gap, year, runtime, rating, resolution, size, seasons, missing_episodes, art }
 }
 
-fn names(count: usize, first: &[&str]) -> Vec<String> {
+pub fn names(count: usize, first: &[&str]) -> Vec<String> {
     let mut random = Random::new(u32::try_from(count * 17 + first.len()).unwrap_or_default());
     let mut seen = std::collections::HashSet::new();
     let mut names = Vec::with_capacity(count);

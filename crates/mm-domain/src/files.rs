@@ -26,6 +26,8 @@ pub enum FileRole {
     Extra,
     Audio,
     Subtitle(SubtitleTags),
+    /// Lyrics beside a track (`.lrc`, `.elrc`, `.txt`).
+    Lyrics,
     Nfo,
     Artwork(ArtworkKind),
     /// Theme music or video (`theme.mp3`).
@@ -51,6 +53,22 @@ pub struct MediaFile {
     pub missing: bool,
     /// `None` until the file was probed.
     pub info: Option<MediaInfo>,
+}
+
+/// Why a video may be damaged. A drive that does not answer says nothing about a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileProblem {
+    /// 0 bytes.
+    Empty,
+    /// `ffprobe` finds nothing in it that it knows.
+    Unreadable,
+    /// There is sound or text, but no picture.
+    NoVideo,
+    /// It is much shorter than the known runtime.
+    Short,
+    /// The file is smaller than it says itself: its end is missing.
+    EndsEarly,
 }
 
 /// What the library remembers of a file, so that a scan can tell new, changed and vanished files apart.

@@ -68,6 +68,8 @@ pub enum FileChangeKind {
     /// A file or folder gets another place; here is the old one.
     Moved(PathBuf),
     Trashed,
+    /// Only the tags in an audio file are different.
+    Tags,
     /// Gone for good, on a drive without a trash. No preview knows that before.
     Deleted,
     /// It would be replaced, but cannot be read as a whole. So it stays as it is.
@@ -174,6 +176,15 @@ impl WritePreview {
     #[must_use]
     pub fn done(&self) -> usize {
         self.0.done.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled.load(Ordering::Relaxed)
+    }
+
+    /// One more item is done.
+    pub(crate) fn advance(&self) {
+        self.0.done.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Ends [`App::preview_work`] after the item in work.

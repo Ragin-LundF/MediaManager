@@ -1,7 +1,7 @@
 //! The only use of the unmaintained `trash` crate, and the recycle bin of a NAS where the system has no trash.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::error::FileError;
@@ -34,6 +34,26 @@ impl LibraryRoot {
             fs::remove_dir_all(&path)?;
         } else {
             fs::remove_file(&path)?;
+        }
+        Ok(())
+    }
+
+    /// Like [`Self::delete`], but only `entries`, which name a folder before what is in it: whatever else came into a
+    /// folder stays, with the folder. `deleted` gets those that are gone, also when an error ends it.
+    ///
+    /// # Errors
+    /// The same, or a folder is not empty in the end.
+    pub fn delete_only(&self, entries: &[&Path], deleted: &mut Vec<PathBuf>) -> Result<(), FileError> {
+        for entry in entries.iter().rev() {
+            let path = self.resolve(entry)?;
+            let is_folder = match path.symlink_metadata() {
+                Ok(found) => found.is_dir(),
+                // Some volumes remove `._name` with its file.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if is_folder { fs::remove_dir(&path) } else { fs::remove_file(&path) }?;
+            deleted.push((*entry).to_owned());
         }
         Ok(())
     }
@@ -141,6 +161,27 @@ mod tests {
         assert!(root.delete(Path::new("../elsewhere")).is_err());
         assert!(temp.path().join("elsewhere/a.mkv").exists() && temp.path().join("library").exists());
         assert!(!os::is_network(temp.path()));
+    }
+
+    #[test]
+    fn only_what_is_listed_is_deleted() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LibraryRoot::open(temp.path()).unwrap();
+        let entries = ["Heat", "Heat/a.nfo", "Heat/art", "Heat/art/b.jpg"].map(Path::new);
+        for is_changed in [true, false] {
+            fs::create_dir_all(temp.path().join("Heat/art")).unwrap();
+            for file in ["Heat/a.nfo", "Heat/art/b.jpg"] {
+                fs::write(temp.path().join(file), "a").unwrap();
+            }
+            let new = temp.path().join("Heat/art/new.mkv");
+            if is_changed {
+                fs::write(&new, "a").unwrap();
+            }
+            assert_eq!(root.delete_only(&entries, &mut Vec::new()).is_err(), is_changed);
+            assert_eq!(new.exists(), is_changed);
+            let _ = fs::remove_file(new);
+        }
+        assert!(!temp.path().join("Heat").exists());
     }
 
     #[test]

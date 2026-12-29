@@ -55,6 +55,21 @@ fn a_backup_helps_when_the_library_is_damaged(cx: &mut TestAppContext) {
     assert!(backup.exists());
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_library_that_the_drive_does_not_give_is_no_reason_for_a_backup(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let open = || mm_app::App::open(&data, &temp.path().join("data.config"));
+    drop(open().unwrap());
+    std::fs::set_permissions(data.join("./library.db"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    start(Failure::Unopened(open().err().unwrap(), data.clone()), cx);
+    let (_, text) = cx.pending_prompt().unwrap();
+    assert_eq!(text, t("error.data_folder"));
+}
+
 #[gpui_kit::test]
 fn a_portable_folder_asks_once(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();

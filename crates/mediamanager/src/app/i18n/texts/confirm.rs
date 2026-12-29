@@ -22,6 +22,7 @@ pub const TEXTS: &[Text] = &[
     ("confirm.moved", "Moved", "Verschoben"),
     ("confirm.trashed", "To Trash", "In Papierkorb"),
     ("confirm.deleted", "Deleted", "Gelöscht"),
+    ("confirm.tags", "Tags", "Tags"),
     ("confirm.left", "Stays", "Bleibt"),
     ("confirm.old_to_trash", "Replaced files go to the Trash.", "Ersetzte Dateien kommen in den Papierkorb."),
     ("confirm.old_to_trash_one", "The replaced file goes to the Trash.", "Die ersetzte Datei kommt in den Papierkorb."),
@@ -49,8 +50,10 @@ pub const TEXTS: &[Text] = &[
     ("confirm.nfo_many", "Write NFO files for {n} titles?", "NFO-Dateien für {n} Titel schreiben?"),
     (
         "confirm.may_delete",
-        "On a network drive without a recycle bin, the files are deleted for good. You allowed that in the settings.",
-        "Auf einem Netzlaufwerk ohne Papierkorb werden die Dateien endgültig gelöscht. Das hast du in den Einstellungen erlaubt.",
+        "On a network drive without a recycle bin, files that go or are replaced are deleted for good. You allowed that in the \
+         settings.",
+        "Auf einem Netzlaufwerk ohne Papierkorb werden entfernte und ersetzte Dateien endgültig gelöscht. Das hast du in \
+         den Einstellungen erlaubt.",
     ),
     ("confirm.trash_many", "Move {n} titles to the Trash?", "{n} Titel in den Papierkorb legen?"),
     ("confirm.match", "Match with “{name}”?", "Als „{name}“ zuordnen?"),

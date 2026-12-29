@@ -4,6 +4,7 @@
 //! The functions answer for any artwork kind; whether a kind is wanted at all is up to `Profile::artwork`.
 
 mod movies;
+mod music;
 mod pattern;
 mod recognize;
 mod sets;
@@ -18,6 +19,7 @@ use crate::discs::video_name;
 use crate::sanitize;
 
 pub use movies::{MoviePlace, movie_artwork, movie_nfo, movie_trailer};
+pub use music::{album_artwork, artist_artwork, reads_music_nfo};
 pub use recognize::{ImageOwner, ShowImage, recognize_movie_image, recognize_show_image};
 pub use sets::{set_artwork, set_folder, set_nfo};
 pub use tv::{

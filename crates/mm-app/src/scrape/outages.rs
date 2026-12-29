@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use mm_domain::jobs::ItemError;
+use mm_domain::jobs::{ErrorCode, ItemError};
 use mm_domain::metadata::Provider;
 use mm_providers::ProviderError;
 
@@ -100,11 +100,12 @@ pub struct Answers<'a> {
     is_connected: bool,
     offline: Vec<Provider>,
     first_error: Option<ProviderError>,
+    missed: Vec<(Provider, ErrorCode)>,
 }
 
 impl<'a> Answers<'a> {
     pub fn new(outages: &'a Outages, is_connected: bool) -> Self {
-        Self { outages, is_connected, offline: Vec::new(), first_error: None }
+        Self { outages, is_connected, offline: Vec::new(), first_error: None, missed: Vec::new() }
     }
 
     /// `None`: this source does not know the title, or failed.
@@ -124,10 +125,20 @@ impl<'a> Answers<'a> {
                 if error == ProviderError::Offline {
                     self.offline.push(provider.clone());
                 }
+                if is_passing(error) {
+                    self.missed.push((provider.clone(), error.code()));
+                }
                 self.first_error.get_or_insert(error);
             }
         }
         None
+    }
+
+    /// The sources that can have an answer another time. Like [`Self::first_error`].
+    pub fn missed(mut self) -> Vec<(Provider, ErrorCode)> {
+        let missed = std::mem::take(&mut self.missed);
+        let _ = self.first_error();
+        missed
     }
 
     /// Call it when all have answered: a source that alone cannot be reached is itself the problem.
@@ -142,14 +153,23 @@ impl<'a> Answers<'a> {
     }
 }
 
+/// Another try later can help.
+pub fn is_passing(error: ProviderError) -> bool {
+    use ProviderError as E;
+    matches!(error, E::Offline | E::Unavailable | E::Busy | E::RateLimited)
+}
+
 /// How a source calls itself.
-fn name(provider: &Provider) -> &str {
+pub fn name(provider: &Provider) -> &str {
     match provider {
         Provider::Tmdb => "TMDB",
         Provider::Tvdb => "TheTVDB",
         Provider::Tvmaze => "TVmaze",
         Provider::FanartTv => "fanart.tv",
         Provider::Omdb => "OMDb",
+        Provider::MusicBrainz => "MusicBrainz",
+        Provider::TheAudioDb => "TheAudioDB",
+        Provider::Discogs => "Discogs",
         other => other.as_str(),
     }
 }

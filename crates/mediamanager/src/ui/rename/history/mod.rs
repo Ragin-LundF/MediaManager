@@ -8,9 +8,9 @@ use std::collections::HashMap;
 
 use gpui_kit::base::Button;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, px, relative,
 };
 use mm_domain::ids::RenameRunId;
 use mm_domain::jobs::{JobKind, JobState};
@@ -22,6 +22,7 @@ use crate::app::backend::{self, Backend, code_text, error_text};
 use crate::app::commands;
 use crate::app::i18n::{moment, number, t, tr};
 use crate::app::library_data::{Job, LibraryData};
+use crate::ui::music::TagRuns;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
 use crate::ui::widgets::{confirm, crumb_with, empty};
@@ -34,6 +35,8 @@ pub struct HistoryPage {
     /// What stands for a run. They come one after the other.
     first: HashMap<RenameRunId, Line>,
     opened: Option<Opened>,
+    /// Written tags of music.
+    tags: Entity<TagRuns>,
     /// The rename jobs and their states at the last load; a change means the history may be different.
     jobs: Vec<(Job, JobState)>,
     focus: FocusHandle,
@@ -56,6 +59,7 @@ impl HistoryPage {
             runs: None,
             first: HashMap::new(),
             opened: None,
+            tags: cx.new(|cx| TagRuns::new(None, cx)),
             jobs: rename_jobs(cx),
             focus: cx.focus_handle(),
             loading: Task::ready(()),
@@ -224,7 +228,7 @@ impl Render for HistoryPage {
             _ if let Some(opened) = &self.opened => self.opened_run(opened, is_busy, cx),
             None => div().flex_1().into_any_element(),
             Some(Err(text)) => empty(t("rename.failed"), text, false, vec![], cx).into_any_element(),
-            Some(Ok(runs)) if runs.is_empty() => {
+            Some(Ok(runs)) if runs.is_empty() && self.tags.read(cx).is_empty() => {
                 empty(t("rename.no_history"), t("rename.no_history_text"), false, vec![], cx).into_any_element()
             }
             Some(Ok(runs)) => div()
@@ -238,7 +242,8 @@ impl Render for HistoryPage {
                         .px(px(24.))
                         .py(px(8.))
                         .children(problems(cx))
-                        .children(runs.iter().map(|run| self.row(run, is_busy, cx))),
+                        .children(runs.iter().map(|run| self.row(run, is_busy, cx)))
+                        .child(self.tags.clone()),
                 )
                 .into_any_element(),
         };

@@ -8,7 +8,7 @@ use crate::app::actions::Go;
 use crate::app::arrange::Filter;
 use crate::app::commands;
 use crate::app::route::Route;
-use crate::app::title::{Gap, Title};
+use crate::app::title::Title;
 
 impl LibraryView {
     /// Moves the cursor by titles or by rows; `extend` selects everything on the way.
@@ -91,11 +91,13 @@ impl LibraryView {
         }
         let Some(title) = self.title(self.cursor) else { return };
         let route = match title.item() {
-            item if title.has(Gap::Match) && commands::read_only(cx).is_none() => {
+            item if title.is_unknown() && commands::read_only(cx).is_none() => {
                 Route::Match(self.library, Some([item].into()))
             }
             ItemRef::Movie(id) => Route::Movie(id),
             ItemRef::Show(id) => Route::Show(id),
+            ItemRef::Album(id) => Route::Album(id),
+            ItemRef::Artist(id) => Route::Artist(id),
             _ => return,
         };
         window.dispatch_action(Box::new(Go(route)), cx);

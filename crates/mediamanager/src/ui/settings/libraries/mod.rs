@@ -91,6 +91,7 @@ fn kind_text(kind: LibraryKind) -> &'static str {
         LibraryKind::Movies => "settings.movies",
         LibraryKind::Tv => "settings.series",
         LibraryKind::Mixed => "settings.mixed",
+        LibraryKind::Music => "settings.music",
     })
 }
 
@@ -100,6 +101,7 @@ fn content_text(library: &Library, cx: &App) -> String {
         LibraryKind::Movies => ("settings.one_movie", "settings.count_movies"),
         LibraryKind::Tv => ("settings.one_series", "settings.count_series"),
         LibraryKind::Mixed => ("settings.one_title", "settings.count_titles"),
+        LibraryKind::Music => ("music.one_album", "music.count_albums"),
     };
     let count = LibraryData::global(cx).shelf(library.id).map(Shelf::count);
     let count = count.map(|count| tr(if count == 1 { one } else { many }, &[("n", &number(count))]));

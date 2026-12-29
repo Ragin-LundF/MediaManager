@@ -23,6 +23,7 @@ pub fn candidate(show: Show) -> Candidate {
             poster_url: show.image.and_then(|image| image.medium.or(image.original)),
             score: 0.0,
             reasons: Vec::new(),
+            music: None,
         },
     }
 }

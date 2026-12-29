@@ -1,18 +1,19 @@
-//! A rename plan as the preview shows it: one entry per movie or show, with old and new paths.
+//! A rename plan as the preview shows it: one entry per movie, show, album or artist, with old and new paths.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use mm_domain::ids::{EpisodeId, ItemRef, RootId, ShowId};
+use mm_domain::ids::{ItemRef, RootId};
 use mm_domain::rename::{ConflictReason, ItemRename, RenameConflict, RenameOperation, RenamePlan};
 
 use crate::app::title::fold;
 
 /// Endings of files; a path without one of them is a folder. A folder name often has dots, so any ending is not enough.
-const FILES: [&str; 40] = [
+const FILES: [&str; 63] = [
     "mkv", "mp4", "m4v", "avi", "mov", "wmv", "mpg", "mpeg", "ts", "m2ts", "iso", "img", "vob", "ifo", "bup", "webm",
     "flv", "divx", "ogm", "strm", "disc", "nfo", "xml", "jpg", "jpeg", "png", "gif", "tbn", "webp", "bmp", "srt",
-    "sub", "idx", "ass", "ssa", "sup", "vtt", "smi", "mp3", "txt",
+    "sub", "idx", "ass", "ssa", "sup", "vtt", "smi", "mp3", "txt", "flac", "m4a", "ogg", "opus", "wav", "ape", "wma",
+    "aac", "aif", "aiff", "aifc", "dsf", "dff", "mpc", "mp+", "mpp", "mp2", "spx", "wv", "lrc", "elrc", "alac", "m4b",
 ];
 
 /// One old and new path, both relative to the folder of the library.
@@ -26,7 +27,7 @@ pub struct PathChange {
 }
 
 pub struct TitleChange {
-    /// The movie or show.
+    /// The movie, show or album, or the artist when their folder gets another name.
     pub item: ItemRef,
     pub name: String,
     /// Places in the plan.
@@ -40,16 +41,13 @@ pub struct TitleChange {
 }
 
 /// Titles with a conflict come first, then by name. A show and its episodes are one title, so taking it out never
-/// leaves episodes behind that count on the new folder of their show.
+/// leaves episodes behind that count on the new folder of their show. `owners` tells what belongs together like this.
 pub fn titles(
     plan: &RenamePlan,
-    shows: &HashMap<EpisodeId, ShowId>,
+    owners: &HashMap<ItemRef, ItemRef>,
     names: &HashMap<ItemRef, String>,
 ) -> Vec<TitleChange> {
-    let title_of = |item: ItemRef| match item {
-        ItemRef::Episode(id) => shows.get(&id).map_or(item, |show| ItemRef::Show(*show)),
-        item => item,
-    };
+    let title_of = |item: ItemRef| owners.get(&item).copied().unwrap_or(item);
     let mut places: HashMap<ItemRef, usize> = HashMap::new();
     let mut groups: Vec<(ItemRef, Vec<usize>)> = Vec::new();
     for (index, item) in plan.items.iter().enumerate() {
@@ -231,12 +229,15 @@ pub fn reason_key(reason: ConflictReason) -> &'static str {
         ConflictReason::PathTooLong => "rename.why_long",
         ConflictReason::OutsideRoot => "rename.why_outside",
         ConflictReason::CannotMove => "rename.why_stuck",
+        ConflictReason::NotOneAlbum => "rename.why_not_one",
+        ConflictReason::MisleadingName => "rename.why_misleading",
+        ConflictReason::Listed => "rename.why_listed",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mm_domain::ids::{MovieId, Timestamp};
+    use mm_domain::ids::{EpisodeId, MovieId, ShowId, Timestamp};
 
     use super::*;
 
@@ -270,7 +271,7 @@ mod tests {
             ],
         };
         plan.items[1].stays.push("old/poster.jpg".into());
-        let shows = HashMap::from([(EpisodeId(7), ShowId(1))]);
+        let shows = HashMap::from([(ItemRef::Episode(EpisodeId(7)), ItemRef::Show(ShowId(1)))]);
         let names = HashMap::from([(ItemRef::Show(ShowId(1)), "Dark".to_owned())]);
         let titles = titles(&plan, &shows, &names);
         assert_eq!(titles.len(), 1);

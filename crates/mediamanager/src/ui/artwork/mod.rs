@@ -1,4 +1,4 @@
-//! Choosing images for a movie, set, show, season or episode.
+//! Choosing images for a movie, set, show, season, episode, album or artist.
 
 mod aside;
 mod bar;
@@ -19,9 +19,15 @@ pub fn page(item: ItemRef, kind: ArtworkKind, window: &mut Window, cx: &mut App)
     Page::new(&view, cx)
 }
 
+fn is_music(item: ItemRef) -> bool {
+    matches!(item, ItemRef::Album(_) | ItemRef::Artist(_))
+}
+
 /// The text key of a kind of image.
-fn kind_name(kind: ArtworkKind) -> &'static str {
+fn kind_name(item: ItemRef, kind: ArtworkKind) -> &'static str {
     match kind {
+        ArtworkKind::Poster if matches!(item, ItemRef::Album(_)) => "music.cover",
+        ArtworkKind::Poster if matches!(item, ItemRef::Artist(_)) => "music.picture",
         ArtworkKind::Poster => "movie.poster",
         ArtworkKind::Fanart => "movie.backdrop",
         ArtworkKind::Extrafanart => "artwork.extrafanart",
@@ -43,8 +49,9 @@ fn offered_as(kind: ArtworkKind) -> ArtworkKind {
 }
 
 /// Height of an image of this kind for a width of 1.
-fn proportion(kind: ArtworkKind) -> f32 {
+fn proportion(item: ItemRef, kind: ArtworkKind) -> f32 {
     match kind {
+        ArtworkKind::Poster if is_music(item) => 1.,
         ArtworkKind::Poster | ArtworkKind::Keyart => 1.5,
         ArtworkKind::Disc | ArtworkKind::Squareart => 1.,
         ArtworkKind::Characterart => 1.2,

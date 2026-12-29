@@ -2,8 +2,8 @@
 
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
 use mm_app::names::{
-    Image, MoviePlace, episode_artwork, movie_artwork, season_artwork, set_artwork as set_names, show_artwork,
-    video_bases,
+    Image, MoviePlace, album_artwork, artist_artwork, episode_artwork, movie_artwork, season_artwork,
+    set_artwork as set_names, show_artwork, video_bases,
 };
 use mm_app::{Error, Files, ImageChoice, Result, ShowDetail};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
@@ -12,7 +12,7 @@ use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::profile::Profile;
 use mm_domain::tv::EpisodeNumber;
 
-use super::{Backend, episode, movie, movie_sets, show, show_of_season};
+use super::{Backend, album, artist, episode, movie, movie_sets, show, show_of_season};
 use crate::app::demo;
 use crate::app::i18n::tr;
 use crate::app::library_data::LibraryData;
@@ -88,6 +88,8 @@ enum Place {
     Season(u32),
     /// The name its files start with.
     Episode(String),
+    Album,
+    Artist,
 }
 
 impl Found {
@@ -109,6 +111,8 @@ impl Place {
             Self::Show => show_artwork(profile, image),
             Self::Season(number) => season_artwork(profile, *number, None, image),
             Self::Episode(base) => episode_artwork(profile, base, image),
+            Self::Album => album_artwork(profile, image).into_iter().collect(),
+            Self::Artist => artist_artwork(profile, image).into_iter().collect(),
         };
         !names.is_empty()
     }
@@ -153,5 +157,18 @@ async fn find(item: ItemRef, cx: &mut AsyncApp) -> Result<Option<Found>> {
             let name = format!("{}{number}", detail.show.metadata.title);
             Some(Found { name, library: detail.show.library_id, files: episode.files, place: Place::Episode(base) })
         }
+        ItemRef::Album(id) => cx.update(|cx| album(id, cx)).await?.map(|(album, _)| Found {
+            name: album.metadata.title,
+            library: album.library_id,
+            files: album.files,
+            place: Place::Album,
+        }),
+        ItemRef::Artist(id) => cx.update(|cx| artist(id, cx)).await?.map(|artist| Found {
+            name: artist.metadata.name,
+            library: artist.library_id,
+            files: artist.files,
+            place: Place::Artist,
+        }),
+        ItemRef::Track(_) => None,
     })
 }

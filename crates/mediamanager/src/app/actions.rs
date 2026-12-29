@@ -29,6 +29,7 @@ actions!(
         ShowRename,
         ShowHistory,
         ShowDuplicates,
+        ShowStorage,
         NextLayout,
         ShowPosters,
         ShowShelf,
@@ -62,6 +63,8 @@ actions!(
         ExportList,
         /// Gets new ratings for the current library.
         UpdateRatings,
+        /// Looks for damaged videos in the current library.
+        CheckVideos,
         // On the page of a title.
         EditTitle,
         ShowArtwork,
@@ -223,6 +226,7 @@ pub fn set_menus(cx: &mut App) {
         go.extend([
             MenuItem::action(t("menu.scan"), ScanLibrary),
             MenuItem::action(t("menu.ratings"), UpdateRatings),
+            MenuItem::action(t("menu.check"), CheckVideos),
             MenuItem::action(t("menu.add_library"), AddLibrary),
         ]);
     }
@@ -236,10 +240,12 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action(t("menu.match"), ShowMatch),
             MenuItem::action(t("menu.rename"), ShowRename),
             MenuItem::action(t("menu.history"), ShowHistory),
+            MenuItem::action(t("menu.cleanup"), Go(Route::CleanUp)),
         ]);
     }
     go.extend([
         MenuItem::action(t("menu.duplicates"), ShowDuplicates),
+        MenuItem::action(t("menu.storage"), ShowStorage),
         MenuItem::separator(),
         MenuItem::action(t("menu.back"), Back),
     ]);

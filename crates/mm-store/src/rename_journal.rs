@@ -229,9 +229,9 @@ fn move_paths(tx: &Connection, root: RootId, from: &str, to: &str) -> Result<()>
         Ok(tx.prepare_cached(&sql)?.execute(params![root.0, from, to])?)
     };
     update("media_files", "path", itself)?;
-    // Only a folder with files can be the one of a movie or show.
+    // Only a folder with files can be the one of a title.
     if update("media_files", "path", below)? > 0 {
-        for table in ["movies", "shows"] {
+        for table in ["movies", "shows", "albums", "artists"] {
             update(table, "folder", itself)?;
             update(table, "folder", below)?;
         }

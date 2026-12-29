@@ -136,11 +136,17 @@ pub(super) fn movie_query(movie: &Movie) -> SearchQuery {
         title: movie.metadata.title.clone(),
         year: movie.metadata.year,
         runtime_minutes: length.map(|seconds| seconds / 60).or(movie.metadata.runtime_minutes),
+        ..SearchQuery::default()
     }
 }
 
 pub(super) fn show_query(show: &Show) -> SearchQuery {
-    SearchQuery { title: show.metadata.title.clone(), year: show.metadata.year, runtime_minutes: None }
+    SearchQuery {
+        title: show.metadata.title.clone(),
+        year: show.metadata.year,
+        runtime_minutes: None,
+        ..SearchQuery::default()
+    }
 }
 
 /// The library of an item, and whether the item is locked as a whole.
@@ -159,6 +165,9 @@ pub(super) fn place(core: &Core, item: ItemRef) -> Result<(LibraryId, bool)> {
             let show = store.show_of(item)?.map(|id| store.show(id)).transpose()?.flatten();
             show.map(|show| (show.library_id, show.locked.all))
         }
+        ItemRef::Artist(id) => store.artist(id)?.map(|artist| (artist.library_id, artist.locked.all)),
+        ItemRef::Album(id) => store.album(id)?.map(|album| (album.library_id, album.locked.all)),
+        ItemRef::Track(_) => None,
     }
     .ok_or(Error::NotFound)
 }
@@ -167,6 +176,7 @@ pub(super) fn set_review(core: &Core, item: ItemRef, needs_review: bool) -> mm_s
     match item {
         ItemRef::Movie(id) => core.store.set_movies_need_review(&[id], needs_review),
         ItemRef::Show(id) => core.store.set_shows_need_review(&[id], needs_review),
-        ItemRef::MovieSet(_) | ItemRef::Season(_) | ItemRef::Episode(_) => Ok(()),
+        ItemRef::Album(_) | ItemRef::Artist(_) => core.store.set_music_needs_review(item, needs_review),
+        _ => Ok(()),
     }
 }

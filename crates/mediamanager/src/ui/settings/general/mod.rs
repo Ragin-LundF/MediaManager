@@ -6,6 +6,7 @@ mod gallery;
 mod offline;
 mod shortcuts;
 mod system;
+mod tag_backups;
 mod word_list;
 
 pub use appearance::{AppearancePane, language_choice, mode_choice};

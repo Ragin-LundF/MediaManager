@@ -14,6 +14,9 @@ const MOVIES: &str = r#"SELECT id, library_id, title, metadata -> '$.ids' AS ids
 const SHOWS: &str = "SELECT id, library_id, title, metadata -> '$.ids' AS ids, 0 AS watched,
             NULL AS last_played, user_rating, user_rated, added, 0 AS has_video FROM shows ORDER BY id";
 const EPISODES: &str = r#"SELECT e.id, s.library_id, s.title, s.metadata -> '$.ids' AS ids, e.watched, e.last_played, e.user_rating, e.user_rated, e.added, e.numbers,
+            s.episode_order, e.metadata -> '$.ids' AS episode_ids, e.show_id,
+            (SELECT json_group_array(f.id) FROM episode_files l JOIN media_files f ON f.id = l.file_id
+             WHERE l.episode_id = e.id AND f.role = '"video"') AS videos,
             EXISTS (SELECT 1 FROM episode_files l JOIN media_files f ON f.id = l.file_id
                     WHERE l.episode_id = e.id AND f.role = '"video"' AND f.missing = 0) AS has_video
      FROM episodes e JOIN shows s ON s.id = e.show_id ORDER BY e.show_id, e.id"#;
@@ -46,7 +49,7 @@ impl Store {
                     ItemRef::Movie(id) => ("movies", id.0),
                     ItemRef::Show(id) => ("shows", id.0),
                     ItemRef::Episode(id) => ("episodes", id.0),
-                    ItemRef::Season(_) | ItemRef::MovieSet(_) => return Err(Error::ItemNotFound(change.item)),
+                    _ => return Err(Error::ItemNotFound(change.item)),
                 };
                 if let Some((plays, last)) = change.watched {
                     let sql = format!(
@@ -72,16 +75,24 @@ impl Store {
 
 fn user_data(row: &Row<'_>, item: fn(i64) -> ItemRef) -> rusqlite::Result<UserData> {
     let item = item(row.get("id")?);
-    let number = match item {
-        ItemRef::Episode(_) => json::<EpisodeNumbers>(row, "numbers")?.aired,
-        _ => None,
-    };
+    let (mut number, mut shown_number, mut episode_ids) = (None, None, Vec::new());
+    let (mut show, mut videos) = (None, Vec::new());
+    if let ItemRef::Episode(_) = item {
+        let numbers: EpisodeNumbers = json(row, "numbers")?;
+        (number, shown_number) = (numbers.aired, numbers.in_order(json(row, "episode_order")?));
+        episode_ids = json(row, "episode_ids")?;
+        (show, videos) = (Some(ShowId(row.get("show_id")?)), json(row, "videos")?);
+    }
     Ok(UserData {
         item,
         library: LibraryId(row.get("library_id")?),
         title: row.get("title")?,
         ids: json(row, "ids")?,
         number,
+        shown_number,
+        episode_ids,
+        show,
+        videos,
         watched: row.get("watched")?,
         last_played: row.get::<_, Option<i64>>("last_played")?.map(Timestamp),
         rating: row.get("user_rating")?,

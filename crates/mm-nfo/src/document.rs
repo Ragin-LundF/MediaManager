@@ -7,7 +7,8 @@ use crate::options::ReadNfo;
 use crate::xml::parse::{Document, parse};
 use crate::xml::{Element, merge, write};
 
-const NFO_ROOTS: [&str; 6] = ["movie", "tvshow", "season", "episodedetails", "collection", "musicvideo"];
+const NFO_ROOTS: [&str; 8] =
+    ["movie", "tvshow", "season", "episodedetails", "collection", "musicvideo", "album", "artist"];
 
 /// Finds the root elements of a file and hands them to `read_root`. A file with nothing but a link gives an empty
 /// root with the ids of the link.
@@ -90,7 +91,7 @@ pub fn build_root(
     fill(&mut root, existing);
     if let Some(existing) = existing {
         let mut own = own.concat();
-        if existing.child_text("plot").is_none() {
+        if own.contains(&"plot") && existing.child_text("plot").is_none() {
             // They were read in place of the plot, so the plot replaces them.
             own.extend(["overview", "review"]);
         }

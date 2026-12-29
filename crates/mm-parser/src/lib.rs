@@ -16,6 +16,7 @@ mod vocabulary;
 mod artwork;
 mod episodes;
 mod movies;
+mod music;
 mod roles;
 mod stacks;
 mod subtitles;

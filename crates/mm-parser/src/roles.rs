@@ -8,7 +8,7 @@ use regex::Regex;
 
 use crate::extensions::{self, FileType};
 use crate::text::{path_parts, pattern};
-use crate::{artwork, subtitles};
+use crate::{artwork, music, subtitles};
 
 const EXTRAS_FOLDERS: &[&str] = &[
     "extra",
@@ -52,7 +52,11 @@ static SAMPLE_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:^|[-_. ]
 #[must_use]
 pub fn classify(path: &str, library: LibraryKind) -> FileRole {
     let mut folders: Vec<&str> = path_parts(path).collect();
-    let (stem, file_type) = extensions::split(folders.pop().unwrap_or_default());
+    let file_name = folders.pop().unwrap_or_default();
+    if library == LibraryKind::Music {
+        return music::classify(file_name);
+    }
+    let (stem, file_type) = extensions::split(file_name);
     let is_in =
         |names: &[&str]| folders.iter().any(|folder| names.iter().any(|name| folder.eq_ignore_ascii_case(name)));
 

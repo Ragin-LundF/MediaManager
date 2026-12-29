@@ -117,7 +117,7 @@ impl SetsPage {
         let is_compact = window.viewport_size().width < px(WIDE);
         let incomplete = sets.iter().filter(|set| missing_count(self.list_of(set)) > 0).count();
         let label = |id: &'static str, count, text, only_incomplete| {
-            gap_label(id, count, text, self.only_incomplete == only_incomplete, is_compact, cx)
+            gap_label(id, count, text, None, self.only_incomplete == only_incomplete, is_compact, cx)
                 .debug_selector(|| id.to_owned())
                 .on_click(cx.listener(move |page, _, _, cx| page.filter(only_incomplete && !page.only_incomplete, cx)))
         };

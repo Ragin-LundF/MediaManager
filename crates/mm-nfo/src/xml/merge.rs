@@ -91,8 +91,8 @@ fn merge_attributes(new: &mut Element, old: &Element) {
 
 /// What makes an element describe the same thing before and after an edit.
 fn identity(element: &Element) -> String {
-    let parts =
-        ["name", "codec", "width", "height", "language"].map(|child| element.child_text(child).unwrap_or_default());
+    let parts = ["name", "codec", "width", "height", "language", "disc", "position", "title"]
+        .map(|child| element.child_text(child).unwrap_or_default());
     let key =
         element.attribute("name").or(element.attribute("type")).or(element.attribute("number")).unwrap_or_default();
     format!("{key}|{}|{}", parts.join("|"), element.text()).to_lowercase()

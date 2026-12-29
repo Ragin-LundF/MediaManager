@@ -11,6 +11,7 @@ use rayon::prelude::*;
 
 use crate::App;
 use crate::app::Core;
+use crate::damage;
 use crate::jobs::{JobContext, Stop};
 
 /// More would only make a hard disk seek.
@@ -101,11 +102,13 @@ enum Speed {
 }
 
 fn probe(core: &Core, ffprobe: &Ffprobe, file: MediaFileId, path: &Path, job: &JobContext) -> Result<Speed, Stop> {
-    let mut result = ffprobe.probe(path, job.cancel_flag());
+    let mut path = path.to_owned();
+    let mut result = ffprobe.probe(&path, job.cancel_flag());
     if matches!(&result, Err(error) if error.code() == ErrorCode::NotFound) {
         // Renamed since the job began?
-        let moved: Option<PathBuf> = core.store.file_path(file)?.filter(|now| now != path);
-        if let Some(path) = moved {
+        let moved: Option<PathBuf> = core.store.file_path(file)?.filter(|now| *now != path);
+        if let Some(moved) = moved {
+            path = moved;
             result = ffprobe.probe(&path, job.cancel_flag());
         }
     }
@@ -116,7 +119,10 @@ fn probe(core: &Core, ffprobe: &Ffprobe, file: MediaFileId, path: &Path, job: &J
         Err(error) if error.code() == ErrorCode::ToolMissing => return Err(Stop::failed("ffprobe", error.code())),
         Err(error) => {
             tracing::warn!(%error, path = %path.display(), "cannot be probed");
-            job.report(ItemError { item: None, label: name_of(path), code: error.code() });
+            if matches!(error, ProbeError::Damaged) {
+                damage::note_unreadable(core, file, &path)?;
+            }
+            job.report(ItemError { item: None, label: name_of(&path), code: error.code() });
         }
     }
     Ok(Speed::Done)
@@ -132,7 +138,9 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
+    use mm_domain::ids::RootId;
     use mm_domain::jobs::JobState;
+    use mm_domain::library::{Library, LibraryKind, LibraryRoot};
 
     use super::*;
     use crate::settings::{KeychainError, SecretStore};
@@ -201,5 +209,52 @@ echo '{\"streams\":[],\"format\":{}}'
         let mut errors = errors(&names, [Duration::from_millis(10); 2]);
         errors.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(errors, names.map(|name| (name.to_owned(), ErrorCode::TimedOut)));
+    }
+
+    #[test]
+    fn a_video_that_was_not_read_in_time_is_not_called_damaged() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().canonicalize().unwrap();
+        let program = folder.join("ffprobe");
+        fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir(folder.join("Films")).unwrap();
+        fs::write(folder.join("Films/heat.mkv"), "x").unwrap();
+        let (app, _events) =
+            App::open_with_secrets(&folder.join("data"), &folder.join("config"), Box::new(NoSecrets)).unwrap();
+        let store = &app.core.store;
+        let library = Library {
+            id: LibraryId::NEW,
+            name: "Films".to_owned(),
+            kind: LibraryKind::Movies,
+            color: String::new(),
+            icon: String::new(),
+            roots: vec![LibraryRoot { id: RootId::NEW, path: folder.join("Films") }],
+            metadata_language: "de".to_owned(),
+            set_info_folder: None,
+            profile: None,
+            rename_profile: None,
+        };
+        let library = store.save_library(&library).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.scan.ffprobe_path = Some(folder.join("none"));
+        store.save_settings(&settings).unwrap();
+        app.start_scan(library);
+        let wait = || {
+            while app.jobs().iter().any(|job| matches!(job.progress.state, JobState::Queued | JobState::Running)) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait();
+        let core = Arc::clone(&app.core);
+        let id = app.core.jobs.start(JobKind::Probe, None, move |job| {
+            let ffprobe = Ffprobe::locate(Some(&program)).map_err(|error| Stop::failed("", error.code()))?;
+            let hasty = ffprobe.with_timeout(Duration::from_millis(10));
+            read_all(&core, [&hasty, &hasty], library, &core.store.unprobed_videos(library)?, job)
+        });
+        wait();
+        assert_eq!(app.job_errors(id)[0].code, ErrorCode::TimedOut);
+        assert_eq!(store.suspicious_movies(None, None).unwrap(), []);
+        assert_eq!(store.unprobed_videos(library).unwrap().len(), 1, "the next scan tries again");
     }
 }

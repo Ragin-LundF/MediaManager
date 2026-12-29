@@ -57,7 +57,13 @@ async fn add(window: AnyWindowHandle, cx: &mut AsyncApp) -> mm_app::Result<()> {
 
 async fn ask_kind(folder: &Path, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<LibraryKind> {
     let path = folder.display().to_string();
-    let answers = [t("add_library.movies"), t("add_library.series"), t("add_library.mixed"), t("common.cancel")];
+    let answers = [
+        t("add_library.movies"),
+        t("add_library.series"),
+        t("add_library.mixed"),
+        t("settings.music"),
+        t("common.cancel"),
+    ];
     let answer = window
         .update(cx, |_, window, cx| window.prompt(PromptLevel::Info, t("add_library.kind"), Some(&path), &answers, cx))
         .ok()?;
@@ -65,6 +71,7 @@ async fn ask_kind(folder: &Path, window: AnyWindowHandle, cx: &mut AsyncApp) -> 
         Ok(0) => Some(LibraryKind::Movies),
         Ok(1) => Some(LibraryKind::Tv),
         Ok(2) => Some(LibraryKind::Mixed),
+        Ok(3) => Some(LibraryKind::Music),
         _ => None,
     }
 }
@@ -74,6 +81,7 @@ pub fn first_icon(kind: LibraryKind) -> &'static str {
         LibraryKind::Movies => "film",
         LibraryKind::Tv => "tv",
         LibraryKind::Mixed => "clapperboard",
+        LibraryKind::Music => "disc-3",
     }
 }
 

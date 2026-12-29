@@ -19,6 +19,27 @@ text_enum! {
         Omdb = "omdb",
         Metacritic = "metacritic",
         RottenTomatoes = "rottentomatoes",
+        MusicBrainz = "musicbrainz",
+        TheAudioDb = "theaudiodb",
+        Discogs = "discogs",
+        // Artists and albums have ids of their own there, and an album two of them.
+        MusicBrainzAlbum = "musicbrainzalbum",
+        MusicBrainzReleaseGroup = "musicbrainzreleasegroup",
+        MusicBrainzArtist = "musicbrainzartist",
+        AudioDbAlbum = "audiodbalbum",
+        AudioDbArtist = "audiodbartist",
+        // A master stands for all releases of an album.
+        DiscogsMaster = "discogsmaster",
+        DiscogsRelease = "discogsrelease",
+        DiscogsArtist = "discogsartist",
+    }
+}
+
+impl Provider {
+    /// Its ids are those of artists, also when an album has them.
+    #[must_use]
+    pub fn is_artist(&self) -> bool {
+        matches!(self, Self::MusicBrainzArtist | Self::AudioDbArtist | Self::DiscogsArtist)
     }
 }
 

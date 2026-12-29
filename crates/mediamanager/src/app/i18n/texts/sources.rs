@@ -20,8 +20,8 @@ pub const TEXTS: &[Text] = &[
     ("settings.fanart_key", "fanart.tv key", "fanart.tv-Schlüssel"),
     (
         "settings.fanart_not_set",
-        "No key set. It adds more posters, logos and clear art. fanart.tv asks for a project key, which is free; a personal key alone is not enough. Enter the project key and, if you have one, a space and the personal key.",
-        "Kein Schlüssel gesetzt. Mit ihm gibt es mehr Poster, Logos und Clearart. fanart.tv verlangt einen Projektschlüssel, er ist kostenlos; ein persönlicher Schlüssel allein reicht nicht. Gib den Projektschlüssel ein und, falls vorhanden, ein Leerzeichen und den persönlichen.",
+        "No key set. It adds more posters, logos and clear art, and pictures of artists. fanart.tv asks for a project key, which is free; a personal key alone is not enough. Enter the project key and, if you have one, a space and the personal key.",
+        "Kein Schlüssel gesetzt. Mit ihm gibt es mehr Poster, Logos und Clearart, und Bilder von Interpreten. fanart.tv verlangt einen Projektschlüssel, er ist kostenlos; ein persönlicher Schlüssel allein reicht nicht. Gib den Projektschlüssel ein und, falls vorhanden, ein Leerzeichen und den persönlichen.",
     ),
     ("settings.omdb_key", "OMDb key", "OMDb-Schlüssel"),
     (
@@ -51,9 +51,34 @@ pub const TEXTS: &[Text] = &[
     ),
     ("settings.tvmaze", "TVmaze", "TVmaze"),
     ("settings.no_key_needed", "For series. No key needed.", "Für Serien. Kein Schlüssel nötig."),
+    ("settings.musicbrainz", "MusicBrainz", "MusicBrainz"),
+    (
+        "settings.musicbrainz_detail",
+        "For music, with the covers of the Cover Art Archive. No key needed. It hears only the name and version of this app and what it looks for.",
+        "Für Musik, mit den Covern des Cover Art Archive. Kein Schlüssel nötig. Es erfährt nur Name und Version dieser App und was sie sucht.",
+    ),
+    ("settings.audiodb_key", "TheAudioDB key", "TheAudioDB-Schlüssel"),
+    (
+        "settings.audiodb_not_set",
+        "No own key, and none is needed: the free one for everybody allows 30 requests a minute. With the key of a supporter it goes faster.",
+        "Kein eigener Schlüssel, und es braucht auch keinen: Der freie für alle erlaubt 30 Anfragen in der Minute. Mit dem Schlüssel eines Unterstützers geht es schneller.",
+    ),
+    ("settings.discogs_key", "Discogs token", "Discogs-Token"),
+    (
+        "settings.discogs_not_set",
+        "No token set, so Discogs is never asked. With one, it adds labels, genres and styles, and searches where the others find nothing. You get it in the developer settings of your free account.",
+        "Kein Token gesetzt, daher wird Discogs nie gefragt. Mit einem ergänzt es Labels, Genres und Stile und sucht, wo die anderen nichts finden. Du bekommst es in den Entwicklereinstellungen deines kostenlosen Kontos.",
+    ),
+    ("settings.discogs_placeholder", "Personal access token", "Persönliches Zugriffstoken"),
     ("settings.combining", "Which source for what", "Welche Quelle wofür"),
     ("settings.movie_source", "Movies from", "Filme von"),
     ("settings.series_source", "Series from", "Serien von"),
+    ("settings.music_source", "Music from", "Musik von"),
+    (
+        "settings.music_source_detail",
+        "MusicBrainz says which album it is, wherever it stands. For all else the first source comes first, and the next ones fill what is empty.",
+        "MusicBrainz sagt, welches Album es ist, egal an welcher Stelle. Sonst gilt die erste Quelle, und die nächsten füllen, was leer ist.",
+    ),
     (
         "settings.source_order_detail",
         "The first source says which title it is. The next ones fill what it left empty. Those without their key are left out.",
@@ -116,6 +141,7 @@ pub const TEXTS: &[Text] = &[
         "api token password pin themoviedb thetvdb imdb rotten tomatoes metacritic",
         "api token passwort pin themoviedb thetvdb imdb rotten tomatoes metacritic",
     ),
+    ("settings.words_music", "music album artist cover", "musik album interpret cover"),
     (
         "settings.words_order",
         "provider scraper order priority combine",

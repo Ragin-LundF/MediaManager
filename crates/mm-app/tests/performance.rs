@@ -1,6 +1,8 @@
 //! Run: `cargo test --release -p mm-app --test performance -- --nocapture`
 #![allow(clippy::unwrap_used, reason = "helpers may panic too")]
 
+#[path = "../../mm-probe/tests/common/audio.rs"]
+mod audio;
 mod common;
 
 use std::path::PathBuf;
@@ -167,4 +169,45 @@ fn a_generated_library() {
     let start = Instant::now();
     wait(fixture.app.episodes(shows[0].id)).unwrap();
     println!("the {} episodes of a show: {:?}", shows[0].episode_count, start.elapsed());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "measures the release build")]
+fn twenty_thousand_tracks() {
+    let fixture = fixture();
+    for number in 0..20_000_usize {
+        let (artist, album, track) = (number / 100, number / 10, number % 10 + 1);
+        let (artist, title) = (format!("Artist N{artist}"), format!("Album N{album}"));
+        let number = track.to_string();
+        let tags = [("ARTIST", &*artist), ("ALBUM", &*title), ("TRACKNUMBER", &*number), ("GENRE", "Rock")];
+        let folder = format!("Music/Rock/{artist}/[2001] {title}");
+        let (extension, content) =
+            if album % 2 == 0 { ("mp3", audio::mp3(&tags, 38 + track)) } else { ("flac", audio::flac(&tags, 60)) };
+        fixture.write_bytes(&format!("{folder}/{track}.{extension}"), &content);
+        if track == 1 {
+            fixture.write(&format!("{folder}/folder.jpg"), "x");
+            fixture.write(&format!("{folder}/album.nfo"), &format!("<album><title>{title}</title></album>"));
+        }
+    }
+    let library = fixture.add_library("Music", LibraryKind::Music);
+    let scan = || {
+        let start = Instant::now();
+        assert_eq!(fixture.end_of(fixture.app.start_scan(library)), JobState::Done);
+        start.elapsed()
+    };
+    let first = scan();
+    println!("first scan of the music: {first:?}");
+    assert!(first < Duration::from_secs(30));
+    let again = scan();
+    println!("unchanged rescan: {again:?}");
+    assert!(again < Duration::from_secs(3));
+
+    let start = Instant::now();
+    let albums = wait(fixture.app.albums(None)).unwrap();
+    let artists = wait(fixture.app.artists(None)).unwrap();
+    let elapsed = start.elapsed();
+    println!("albums and artists: {elapsed:?}");
+    assert!(albums.len() == 2000 && albums.iter().all(|album| album.track_count == 10));
+    assert!(artists.len() == 200 && artists.iter().all(|artist| artist.has_folder));
+    assert!(elapsed < Duration::from_secs(1));
 }

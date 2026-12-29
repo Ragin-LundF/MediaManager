@@ -47,6 +47,8 @@ pub enum Mark {
 
 pub enum Detail {
     Problem(String),
+    /// Good to know, but nothing went wrong.
+    Hint(String),
     /// So many problems that are not listed.
     MoreProblems(usize),
     File(ChangedFile),
@@ -119,6 +121,7 @@ impl Entry {
         let head = format!("{}  {}{state}", clock(self.time), self.text);
         let details = self.details(only_problems).map(|(_, detail)| match detail {
             Detail::Problem(problem) => format!("{}: {problem}", t("logbook.problem")),
+            Detail::Hint(hint) => format!("{}: {hint}", t("logbook.hint")),
             Detail::File(file) => format!("{}: {}", kind_name(&file.kind).1, file_text(file)),
             Detail::More(count) => more_text(*count),
             Detail::MoreProblems(count) => more_problems_text(*count),
@@ -154,15 +157,13 @@ fn entry(Record { time, what }: Record, cx: &App) -> Entry {
             details: Vec::new(),
         },
         Recorded::Job(EndedJob { status, errors, files }) => {
-            let more_problems = (status.progress.error_count as usize).saturating_sub(errors.len());
+            let listed = errors.iter().filter(|error| !error.code.is_hint()).count();
+            let more_problems = (status.progress.error_count as usize).saturating_sub(listed);
             let more_problems = (more_problems > 0).then_some(Detail::MoreProblems(more_problems));
             let problems = errors.iter().map(|error| {
                 let cause = cause_text(&status, error);
-                Detail::Problem(if error.label.is_empty() {
-                    cause.to_owned()
-                } else {
-                    format!("{}: {cause}", error.label)
-                })
+                let text = if error.label.is_empty() { cause.to_owned() } else { format!("{}: {cause}", error.label) };
+                if error.code.is_hint() { Detail::Hint(text) } else { Detail::Problem(text) }
             });
             let more = (files.more > 0).then_some(Detail::More(files.more));
             let mark = match status.progress.state {
@@ -204,7 +205,14 @@ fn count_text(job: &Job) -> Option<String> {
     let progress = &job.progress;
     let (one, many, of) = match progress.kind {
         JobKind::Sync | JobKind::ServerRefresh | JobKind::Offline => return None,
-        JobKind::Scan | JobKind::Probe | JobKind::Subtitles => ("logbook.file", "logbook.files", "logbook.of_files"),
+        // Folders and files, not titles.
+        JobKind::Trash if job.library.is_none() => return None,
+        JobKind::Scan
+        | JobKind::Probe
+        | JobKind::Check
+        | JobKind::Subtitles
+        | JobKind::WriteTags
+        | JobKind::RestoreTags => ("logbook.file", "logbook.files", "logbook.of_files"),
         _ => ("logbook.title_one", "logbook.titles", "logbook.of_titles"),
     };
     let done = progress.done as usize;

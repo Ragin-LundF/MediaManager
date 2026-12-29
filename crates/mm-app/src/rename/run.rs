@@ -7,7 +7,9 @@ use std::time::Duration;
 use mm_domain::files::MediaFile;
 use mm_domain::ids::{ItemRef, LibraryId, MediaFileId, MovieId, RenameOperationId, RenameRunId, RootId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError};
+use mm_domain::library::Library;
 use mm_domain::movies::MovieLayout;
+use mm_domain::music::Artist;
 use mm_domain::rename::{JournaledOperation, RenameOperation, RenamePlan, RenameRunState, missing_files};
 use mm_files::{
     FileError, ItemOutcome, ItemState, JournalError, LibraryRoot, RenameObserver, execute_rename, settle_detours,
@@ -208,7 +210,7 @@ fn note_settled(
 fn drop_offline(roots: &mut HashMap<RootId, PathBuf>, operations: &[JournaledOperation]) {
     roots.retain(|id, root| {
         let is_there = |path: &PathBuf| root.join(path).symlink_metadata().is_ok();
-        let Ok(is_empty) = mm_scan::looks_empty(root) else { return false };
+        let Ok(is_empty) = mm_scan::looks_empty(root, mm_domain::library::LibraryKind::Movies) else { return false };
         !is_empty
             || operations.iter().filter(|operation| operation.root_id == *id).any(|operation| {
                 matches!(&operation.operation, RenameOperation::Move { from, to } if is_there(from) || is_there(to))
@@ -262,6 +264,8 @@ struct Observer<'a> {
     /// Held while an item is in work, so that nobody writes to its old paths.
     changes: Option<MutexGuard<'a, ()>>,
     movies: Vec<MovieId>,
+    /// Libraries with albums that moved.
+    music: HashSet<LibraryId>,
     to_scan: HashSet<LibraryId>,
     /// Everything went well with them.
     renamed: Vec<ItemRef>,
@@ -295,6 +299,7 @@ impl<'a> Observer<'a> {
             home: HashSet::new(),
             changes: None,
             movies: Vec::new(),
+            music: HashSet::new(),
             to_scan: HashSet::new(),
             renamed: Vec::new(),
             has_failures: false,
@@ -305,8 +310,20 @@ impl<'a> Observer<'a> {
     fn finish(mut self) -> mm_store::Result<bool> {
         self.changes = None;
         let changes = self.core.change_items();
-        update_layouts(&self.core.store, &self.movies)?;
+        let store = &self.core.store;
+        update_layouts(store, &self.movies)?;
+        let mut placed = Vec::new();
+        for library in store.libraries()?.into_iter().filter(|library| self.music.contains(&library.id)) {
+            placed.push((scan::place_again(store, &library)?, library));
+        }
         drop(changes);
+        // A slow drive keeps nobody waiting for the lock.
+        let has_unknown = |artists: Option<Vec<Artist>>, library: &Library| {
+            artists.is_none_or(|artists| artists.iter().any(|artist| scan::has_unknown_files(library, artist)))
+        };
+        let unknown =
+            placed.into_iter().filter_map(|(artists, library)| has_unknown(artists, &library).then_some(library.id));
+        self.to_scan.extend(unknown);
         for library in self.to_scan {
             scan::start(self.core, library);
         }
@@ -341,6 +358,7 @@ impl<'a> Observer<'a> {
         let undone = Undone {
             root: &root,
             root_id: outcome.root_id,
+            is_album: matches!(outcome.item, ItemRef::Album(_)),
             renamed: *started,
             operations: &operations,
             before: &self.files,
@@ -434,12 +452,17 @@ impl RenameObserver for Observer<'_> {
             self.to_scan.extend(library);
         }
         let changed = if outcome.state == ItemState::Unchanged { &[][..] } else { &self.owners };
+        let changed_albums: Vec<_> =
+            changed.iter().filter_map(|item| if let ItemRef::Album(id) = item { Some(*id) } else { None }).collect();
         for id in movies(changed) {
             if let Err(error) = self.update_folder(id) {
                 tracing::error!(%error, "the new folder of a movie cannot be stored");
                 self.to_scan.extend(library);
             }
             self.movies.push(id);
+        }
+        if changed.iter().any(|item| matches!(item, ItemRef::Album(_) | ItemRef::Artist(_))) {
+            self.music.extend(library);
         }
         if outcome.state == ItemState::Done && outcome.failures.is_empty() {
             self.renamed.extend(&self.owners);
@@ -452,6 +475,12 @@ impl RenameObserver for Observer<'_> {
                     tracing::error!(%error, "the paths of newer files cannot be stored");
                     self.to_scan.extend(library);
                 }
+            }
+        }
+        for item in changed_albums {
+            if let Err(error) = scan::place_lyrics(store, item) {
+                tracing::error!(%error, "the lyrics of an album cannot be stored");
+                self.has_failures = true;
             }
         }
         if let Some(library) = library {

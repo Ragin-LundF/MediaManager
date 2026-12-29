@@ -9,7 +9,7 @@ use gpui_kit::{
     MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use mm_domain::library::Library;
+use mm_domain::ids::LibraryId;
 
 use super::LibraryView;
 use super::facts::field_text;
@@ -17,12 +17,16 @@ use super::table::column;
 use crate::app::field::Field;
 use crate::app::i18n::t;
 use crate::app::library_look::Looks;
+use crate::app::listing::Listing;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::icon;
 use crate::ui::widgets::{Column, cell};
 
 /// One step with the keyboard or the menu, in points.
 const STEP: f32 = 24.;
+
+/// Whose columns are changed.
+pub(super) type Table = (LibraryId, Listing);
 
 /// The header of a column on its way to another place.
 pub(super) struct Moving(pub Field);
@@ -73,8 +77,8 @@ impl Step {
         }
     }
 
-    fn can(self, field: Field, library: &Library, cx: &App) -> bool {
-        let columns = Looks::columns(library, cx);
+    fn can(self, field: Field, (library, listing): Table, cx: &App) -> bool {
+        let columns = Looks::columns(library, listing, cx);
         match self {
             Self::Left => columns.beside(field, -1).is_some(),
             Self::Right => columns.beside(field, 1).is_some(),
@@ -84,9 +88,8 @@ impl Step {
         }
     }
 
-    fn run(self, field: Field, library: &Library, cx: &mut App) {
-        let kind = library.kind;
-        Looks::change_columns(library, cx, |columns| {
+    fn run(self, field: Field, (library, listing): Table, cx: &mut App) {
+        Looks::change_columns(library, listing, cx, |columns| {
             let width = match column(field, columns) {
                 Column::Fixed(width) | Column::Flexible(width, _) => width,
             };
@@ -98,32 +101,26 @@ impl Step {
                 }
                 Self::Wider => columns.resize(field, width + STEP),
                 Self::Narrower => columns.resize(field, width - STEP),
-                Self::Hide => columns.toggle(field, kind),
+                Self::Hide => columns.toggle(field, listing),
             }
         });
     }
 }
 
 /// The menu of a right click on a header.
-pub(super) fn fill(menu: PopupMenu, field: Field, library: &Library, cx: &App) -> PopupMenu {
+pub(super) fn fill(menu: PopupMenu, field: Field, table: Table, cx: &App) -> PopupMenu {
     Step::ALL.into_iter().fold(menu, |menu, step| {
-        let item = PopupMenuItem::new(step.text()).disabled(!step.can(field, library, cx));
-        let library = library.clone();
-        menu.item(item.on_click(move |_, _, cx| step.run(field, &library, cx)))
+        let item = PopupMenuItem::new(step.text()).disabled(!step.can(field, table, cx));
+        menu.item(item.on_click(move |_, _, cx| step.run(field, table, cx)))
     })
 }
 
 impl LibraryView {
     /// The frame of a header: another column can be dropped on it, and its right edge can be pulled.
-    pub(super) fn header_frame(
-        field: Field,
-        library: &Library,
-        content: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn header_frame(field: Field, table: Table, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
         let (line, focus) = (theme(cx).colors.line, theme(cx).colors.focus);
-        let columns = Looks::columns(library, cx);
-        let (on_drop, on_pull, on_key) = (library.clone(), library.clone(), library.clone());
+        let (library, listing) = table;
+        let columns = Looks::columns(library, listing, cx);
         let edge = div()
             .id(SharedString::from(format!("edge-{field:?}")))
             .debug_selector(|| format!("edge-{field:?}"))
@@ -143,13 +140,13 @@ impl LibraryView {
             .when(field != Field::Title, |frame| {
                 frame.drag_over::<Moving>(move |style, _, _, _| style.border_l_2().border_color(focus)).on_drop(
                     cx.listener(move |_, moving: &Moving, _, cx| {
-                        Looks::change_columns(&on_drop, cx, |columns| columns.move_to(moving.0, field));
+                        Looks::change_columns(library, listing, cx, |columns| columns.move_to(moving.0, field));
                     }),
                 )
             })
             .on_drag_move::<Resizing>(cx.listener(move |_, event: &DragMoveEvent<Resizing>, _, cx| {
                 let pulled = event.drag(cx).0;
-                let columns = Looks::columns(&on_pull, cx);
+                let columns = Looks::columns(library, listing, cx);
                 let width = if pulled == field {
                     event.event.position.x - event.bounds.left()
                 } else if columns.is_before(field, pulled) && columns.width(field).is_none() {
@@ -158,12 +155,12 @@ impl LibraryView {
                 } else {
                     return;
                 };
-                Looks::change_columns(&on_pull, cx, |columns| columns.resize(field, f32::from(width)));
+                Looks::change_columns(library, listing, cx, |columns| columns.resize(field, f32::from(width)));
             }))
             .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
-                if let Some(step) = Step::of_key(event).filter(|step| step.can(field, &on_key, cx)) {
+                if let Some(step) = Step::of_key(event).filter(|step| step.can(field, table, cx)) {
                     cx.stop_propagation();
-                    step.run(field, &on_key, cx);
+                    step.run(field, table, cx);
                 }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |view, _, _, _| view.menu_column = Some(field)))
@@ -171,32 +168,29 @@ impl LibraryView {
             .child(edge)
     }
 
-    pub(super) fn chooser(library: &Library, cx: &App) -> impl IntoElement + use<> {
-        let library = library.clone();
-        let shown = Looks::columns(&library, cx).shown;
+    pub(super) fn chooser((library, listing): Table, cx: &App) -> impl IntoElement + use<> {
+        let shown = Looks::columns(library, listing, cx).shown;
         MenuButton::new("columns")
             .xsmall()
             .icon(icon("columns-3", px(14.)))
             .tooltip(t("library.columns"))
             .accessibility_label(t("library.columns"))
             .dropdown_menu(move |menu, _, _| {
-                let menu = Field::columns(library.kind).iter().fold(menu, |menu, field| {
-                    let (field, library) = (*field, library.clone());
-                    let item = PopupMenuItem::new(field_text(field)).checked(shown.contains(&field));
+                let menu = Field::columns(listing).iter().fold(menu, |menu, field| {
+                    let field = *field;
+                    let item = PopupMenuItem::new(field_text(field, listing)).checked(shown.contains(&field));
                     menu.item(item.on_click(move |_, _, cx| {
-                        Looks::change_columns(&library, cx, |columns| columns.toggle(field, library.kind));
+                        Looks::change_columns(library, listing, cx, |columns| columns.toggle(field, listing));
                     }))
                 });
-                let library = library.clone();
                 menu.separator().item(
-                    PopupMenuItem::new(t("columns.reset"))
-                        .on_click(move |_, _, cx| Looks::reset_columns(library.kind, cx)),
+                    PopupMenuItem::new(t("columns.reset")).on_click(move |_, _, cx| Looks::reset_columns(listing, cx)),
                 )
             })
     }
 }
 
 /// What follows the mouse while a header moves.
-pub(super) fn moving_label(field: Field, cx: &mut App) -> gpui_kit::Entity<impl Render + use<>> {
-    cx.new(|_| Label(field_text(field).into()))
+pub(super) fn moving_label(field: Field, listing: Listing, cx: &mut App) -> gpui_kit::Entity<impl Render + use<>> {
+    cx.new(|_| Label(field_text(field, listing).into()))
 }

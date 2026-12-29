@@ -1,12 +1,13 @@
 //! Files of all items, and what scan, probe and thumbnails need to know about them.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mm_domain::artwork::ArtworkKind;
-use mm_domain::files::{FileRole, KnownFile, KnownFolder, MediaFile};
+use mm_domain::files::{FileProblem, FileRole, KnownFile, KnownFolder, MediaFile};
 use mm_domain::ids::{
-    EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, SeasonId, ShowId, Timestamp,
+    AlbumId, ArtistId, EpisodeId, ItemRef, LibraryId, MediaFileId, MovieId, MovieSetId, RootId, SeasonId, ShowId,
+    Timestamp, TrackId,
 };
 use mm_domain::rows::ImageRef;
 use mm_domain::streams::MediaInfo;
@@ -18,6 +19,7 @@ use crate::{Result, Store};
 
 /// Roles as `Json<FileRole>` writes them.
 pub const VIDEO: &str = r#""video""#;
+pub const AUDIO: &str = r#""audio""#;
 pub const NFO: &str = r#""nfo""#;
 pub const POSTER: &str = r#"{"artwork":"poster"}"#;
 pub const FANART: &str = r#"{"artwork":"fanart"}"#;
@@ -53,13 +55,23 @@ pub fn gone_shows(tx: &Connection) -> rusqlite::Result<HashSet<ShowId>> {
     statement.query_map([VIDEO], |row| Ok(ShowId(row.get(0)?)))?.collect()
 }
 
+/// The same for albums. One whose files are forgotten, because another album has their paths now, is gone too.
+pub fn gone_albums(tx: &Connection) -> rusqlite::Result<HashSet<AlbumId>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT album_id FROM tracks WHERE album_id IS NOT NULL EXCEPT
+         SELECT t.album_id FROM media_files f JOIN tracks t ON t.id = f.track_id WHERE f.role = ?1 AND NOT f.missing",
+    )?;
+    statement.query_map([AUDIO], |row| Ok(AlbumId(row.get(0)?)))?.collect()
+}
+
 impl Store {
     /// Every file of a library, to compare with what a scan finds on disk.
     pub fn known_files(&self, library: LibraryId) -> Result<Vec<KnownFile>> {
         self.read(|tx| {
             let mut statement = tx.prepare_cached(
                 "SELECT f.id, f.root_id, f.path, f.role, f.size, f.modified, f.missing,
-                        f.movie_id, f.set_id, f.show_id, f.season_id, e.episode_id
+                        f.movie_id, f.set_id, f.show_id, f.season_id, f.artist_id, f.album_id,
+                        f.track_id, e.episode_id
                  FROM library_roots r
                  JOIN media_files f ON f.root_id = r.id
                  LEFT JOIN episode_files e ON e.file_id = f.id
@@ -89,11 +101,15 @@ impl Store {
         })
     }
 
-    /// The folders of all shows of a library, and those the user said something about.
+    /// The folders of all shows and albums of a library, and those the user said something about.
     pub fn known_folders(&self, library: LibraryId) -> Result<Vec<KnownFolder>> {
         self.read(|tx| {
             let mut statement = tx.prepare_cached(
                 "SELECT root_id, folder, 1 AS is_show FROM shows WHERE library_id = ?1
+                 UNION ALL
+                 SELECT a.root_id, a.folder, 0 FROM albums a WHERE a.library_id = ?1 AND EXISTS
+                     (SELECT 1 FROM tracks t JOIN media_files f ON f.track_id = t.id
+                      WHERE t.album_id = a.id AND NOT f.missing)
                  UNION ALL
                  SELECT k.root_id, k.folder, k.is_show
                  FROM library_roots r JOIN folder_kinds k ON k.root_id = r.id WHERE r.library_id = ?1",
@@ -190,12 +206,13 @@ impl Store {
         })
     }
 
-    /// Stores the results of `ffprobe`. Files that are gone by now are skipped.
+    /// Stores the results of `ffprobe`. A file it can read is readable, but its end may still be missing. Files that are gone by now are skipped.
     pub fn save_media_infos(&self, infos: &[(MediaFileId, MediaInfo)]) -> Result<()> {
         self.write(|tx| {
-            let mut statement = tx.prepare_cached("UPDATE media_files SET info = ?1 WHERE id = ?2")?;
+            let mut statement =
+                tx.prepare_cached("UPDATE media_files SET info = ?1, problem = nullif(problem, ?3) WHERE id = ?2")?;
             for (file, info) in infos {
-                statement.execute(params![Json(info), file.0])?;
+                statement.execute(params![Json(info), file.0, Json(FileProblem::Unreadable)])?;
             }
             Ok(())
         })
@@ -246,6 +263,27 @@ impl Store {
         })
     }
 
+    /// The album with the track that a file belongs to.
+    pub fn album_of_file(&self, root: RootId, file: &Path) -> Result<Option<AlbumId>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT t.album_id FROM media_files f JOIN tracks t ON t.id = f.track_id
+                 WHERE f.root_id = ?1 AND f.path = ?2",
+            )?;
+            let id = statement.query_row(params![root.0, path_text(file)?], |row| row.get::<_, Option<i64>>(0));
+            Ok(id.optional()?.flatten().map(AlbumId))
+        })
+    }
+
+    /// The next scan takes the file for changed and reads it again.
+    pub fn forget_file_time(&self, root: RootId, file: &Path) -> Result<()> {
+        self.write(|tx| {
+            tx.prepare_cached("UPDATE media_files SET modified = 0 WHERE root_id = ?1 AND path = ?2")?
+                .execute(params![root.0, path_text(file)?])?;
+            Ok(())
+        })
+    }
+
     /// Whether something in the file would get lost when it is rewritten. False for a file that is not known.
     pub fn is_file_damaged(&self, file: MediaFileId) -> Result<bool> {
         self.read(|tx| {
@@ -266,6 +304,9 @@ fn owner(row: &Row<'_>) -> rusqlite::Result<Option<ItemRef>> {
         .or(id("set_id")?.map(|id| ItemRef::MovieSet(MovieSetId(id))))
         .or(id("show_id")?.map(|id| ItemRef::Show(ShowId(id))))
         .or(id("season_id")?.map(|id| ItemRef::Season(SeasonId(id))))
+        .or(id("artist_id")?.map(|id| ItemRef::Artist(ArtistId(id))))
+        .or(id("album_id")?.map(|id| ItemRef::Album(AlbumId(id))))
+        .or(id("track_id")?.map(|id| ItemRef::Track(TrackId(id))))
         .or(id("episode_id")?.map(|id| ItemRef::Episode(EpisodeId(id)))))
 }
 
@@ -312,7 +353,7 @@ pub fn save(tx: &Connection, owner: ItemRef, files: &[MediaFile]) -> Result<()> 
     make_room(tx, files)?;
     let mut kept = HashSet::new();
     for file in files {
-        let id = save_file(tx, owner, file)?;
+        let id = save_file(tx, Some(owner), file)?;
         if let ItemRef::Episode(episode) = owner {
             tx.prepare_cached("INSERT OR IGNORE INTO episode_files (episode_id, file_id) VALUES (?1, ?2)")?
                 .execute([episode.0, id])?;
@@ -328,14 +369,35 @@ pub fn save(tx: &Connection, owner: ItemRef, files: &[MediaFile]) -> Result<()> 
         ItemRef::Show(_) => ("media_files", "id", "show_id"),
         ItemRef::Season(_) => ("media_files", "id", "season_id"),
         ItemRef::Episode(_) => ("episode_files", "file_id", "episode_id"),
+        ItemRef::Artist(_) => ("media_files", "id", "artist_id"),
+        ItemRef::Album(_) => ("media_files", "id", "album_id"),
+        ItemRef::Track(_) => ("media_files", "id", "track_id"),
     };
     let stored: Vec<i64> = tx
         .prepare_cached(&format!("SELECT {file_column} FROM {table} WHERE {owner_column} = ?1"))?
         .query_map([raw_id(owner)], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let new: Vec<&MediaFile> = files.iter().filter(|file| file.id == MediaFileId::NEW && !file.missing).collect();
+    let missing: HashSet<i64> = files.iter().filter(|file| file.missing).map(|file| file.id.0).collect();
+    for id in stored.iter().filter(|id| !kept.contains(id) || missing.contains(id)) {
+        take_over_problem(tx, *id, &new)?;
+    }
     for id in stored.into_iter().filter(|id| !kept.contains(id)) {
         tx.prepare_cached(&format!("DELETE FROM {table} WHERE {file_column} = ?1 AND {owner_column} = ?2"))?
             .execute([id, raw_id(owner)])?;
+    }
+    Ok(())
+}
+
+/// A video that was moved or renamed outside of the app is a new file with the size and time of the one that is gone.
+fn take_over_problem(tx: &Connection, gone: i64, new: &[&MediaFile]) -> Result<()> {
+    let mut statement = tx.prepare_cached(
+        "UPDATE media_files AS new SET problem = old.problem FROM media_files AS old
+         WHERE old.id = ?1 AND old.problem IS NOT NULL AND new.root_id = ?2 AND new.path = ?3
+               AND new.role = old.role AND new.size = old.size AND new.modified = old.modified",
+    )?;
+    for file in new {
+        statement.execute(params![gone, file.root_id.0, path_text(&file.path)?])?;
     }
     Ok(())
 }
@@ -347,6 +409,9 @@ fn raw_id(item: ItemRef) -> i64 {
         ItemRef::Show(id) => id.0,
         ItemRef::Season(id) => id.0,
         ItemRef::Episode(id) => id.0,
+        ItemRef::Artist(id) => id.0,
+        ItemRef::Album(id) => id.0,
+        ItemRef::Track(id) => id.0,
     }
 }
 
@@ -360,8 +425,9 @@ fn make_room(tx: &Connection, files: &[MediaFile]) -> Result<()> {
     Ok(())
 }
 
-fn save_file(tx: &Connection, owner: ItemRef, file: &MediaFile) -> Result<i64> {
-    let owned_by = |matches: bool| matches.then(|| raw_id(owner));
+/// Stores one file. Only a hint of a music library belongs to nobody.
+pub fn save_file(tx: &Connection, owner: Option<ItemRef>, file: &MediaFile) -> Result<i64> {
+    let owned_by = |is_it: fn(&ItemRef) -> bool| owner.filter(is_it).map(raw_id);
     let path = path_text(&file.path)?;
     if file.id != MediaFileId::NEW {
         tx.prepare_cached("DELETE FROM media_files WHERE root_id = ?1 AND path = ?2 AND id <> ?3")?
@@ -373,15 +439,18 @@ fn save_file(tx: &Connection, owner: ItemRef, file: &MediaFile) -> Result<i64> {
         ])?;
     }
     let mut statement = tx.prepare_cached(
-        "INSERT INTO media_files (root_id, movie_id, set_id, show_id, season_id, path, role, size, modified, part,
-                                  version, missing, info)
-         VALUES (:root, :movie, :set, :show, :season, :path, :role, :size, :modified, :part, :version, :missing, :info)
+        "INSERT INTO media_files (root_id, movie_id, set_id, show_id, season_id, artist_id, album_id, track_id, path,
+                                  role, size, modified, part, version, missing, info)
+         VALUES (:root, :movie, :set, :show, :season, :artist, :album, :track, :path, :role, :size, :modified, :part,
+                 :version, :missing, :info)
          ON CONFLICT (root_id, path) DO UPDATE SET
              movie_id = excluded.movie_id, set_id = excluded.set_id, show_id = excluded.show_id,
-             season_id = excluded.season_id, role = excluded.role, size = excluded.size,
+             season_id = excluded.season_id, artist_id = excluded.artist_id, album_id = excluded.album_id,
+             track_id = excluded.track_id, role = excluded.role, size = excluded.size,
              modified = excluded.modified, part = excluded.part, version = excluded.version,
              missing = excluded.missing,
              damaged = damaged AND size = excluded.size AND modified = excluded.modified,
+             problem = CASE WHEN size = excluded.size AND modified = excluded.modified THEN problem END,
              info = CASE WHEN excluded.info IS NOT NULL THEN excluded.info
                          WHEN size = excluded.size AND modified = excluded.modified THEN info END
          RETURNING id",
@@ -389,10 +458,13 @@ fn save_file(tx: &Connection, owner: ItemRef, file: &MediaFile) -> Result<i64> {
     Ok(statement.query_row(
         named_params! {
             ":root": file.root_id.0,
-            ":movie": owned_by(matches!(owner, ItemRef::Movie(_))),
-            ":set": owned_by(matches!(owner, ItemRef::MovieSet(_))),
-            ":show": owned_by(matches!(owner, ItemRef::Show(_))),
-            ":season": owned_by(matches!(owner, ItemRef::Season(_))),
+            ":movie": owned_by(|owner| matches!(owner, ItemRef::Movie(_))),
+            ":set": owned_by(|owner| matches!(owner, ItemRef::MovieSet(_))),
+            ":show": owned_by(|owner| matches!(owner, ItemRef::Show(_))),
+            ":season": owned_by(|owner| matches!(owner, ItemRef::Season(_))),
+            ":artist": owned_by(|owner| matches!(owner, ItemRef::Artist(_))),
+            ":album": owned_by(|owner| matches!(owner, ItemRef::Album(_))),
+            ":track": owned_by(|owner| matches!(owner, ItemRef::Track(_))),
             ":path": path,
             ":role": Json(&file.role),
             ":size": size_to_sql(file.size),
@@ -417,6 +489,7 @@ mod tests {
     fn role_constants_match_what_is_stored() {
         let roles = [
             (FileRole::Video, VIDEO),
+            (FileRole::Audio, AUDIO),
             (FileRole::Nfo, NFO),
             (FileRole::Artwork(ArtworkKind::Poster), POSTER),
             (FileRole::Artwork(ArtworkKind::Fanart), FANART),

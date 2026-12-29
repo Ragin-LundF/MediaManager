@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 use mm_app::{Files, ScrapeOptions};
 use mm_domain::ids::{ItemRef, LibraryId};
+use mm_domain::library::LibraryKind;
 use mm_domain::rows::AttentionFlag;
 use mm_domain::scraped::SearchResult;
 
@@ -33,7 +34,7 @@ pub struct MatchPage {
     pub(super) library: LibraryId,
     wanted: Option<Arc<[ItemRef]>>,
     /// What the queue was made of or compared with last. `None` until the library is loaded.
-    pub(super) titles: Option<Arc<[Title]>>,
+    pub(super) titles: Option<Vec<Arc<[Title]>>>,
     pub(super) queue: Queue,
     pub(super) found: HashMap<usize, Found>,
     pub(super) facts: HashMap<usize, FileFacts>,
@@ -104,25 +105,30 @@ impl MatchPage {
 
     fn data_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(titles) = LibraryData::global(cx).shelf(self.library).map(|shelf| Arc::clone(&shelf.titles)) else {
-            return;
-        };
-        match self.titles.replace(Arc::clone(&titles)) {
+        let data = LibraryData::global(cx);
+        let Some(main) = data.shelf(self.library) else { return };
+        // The albums first: they tell who their artists are.
+        let shelves = std::iter::once(main).chain(data.artists(self.library));
+        let titles: Vec<_> = shelves.map(|shelf| Arc::clone(&shelf.titles)).collect();
+        let is_same = |old: &Vec<Arc<[Title]>>| old.iter().zip(&titles).all(|(old, new)| Arc::ptr_eq(old, new));
+        match self.titles.replace(titles.clone()) {
             None => self.fill(&titles, window, cx),
-            Some(old) if !Arc::ptr_eq(&old, &titles) => self.compare(&titles, window, cx),
+            Some(old) if old.len() != titles.len() || !is_same(&old) => self.compare(&titles, window, cx),
             Some(_) => {}
         }
     }
 
-    fn fill(&mut self, titles: &[Title], window: &mut Window, cx: &mut Context<Self>) {
+    fn fill(&mut self, titles: &[Arc<[Title]>], window: &mut Window, cx: &mut Context<Self>) {
+        let titles = titles.iter().flat_map(|titles| titles.iter()).filter(|title| !title.is_nobody());
         self.queue = match &self.wanted {
-            None => Queue::new(titles.iter().filter(|title| title.has(Gap::Match)).cloned()),
+            None => Queue::new(titles.filter(|title| title.has(Gap::Match)).cloned()),
             Some(wanted) => {
-                let known: HashMap<ItemRef, &Title> = titles.iter().map(|title| (title.item(), title)).collect();
+                let known: HashMap<ItemRef, &Title> = titles.map(|title| (title.item(), title)).collect();
                 Queue::new(wanted.iter().filter_map(|item| known.get(item).copied().cloned()))
             }
         };
         self.prefetch(cx);
+        self.name_search(window, cx);
         // What nobody has tried yet mostly needs no questions.
         let is_untried = |title: &Title| !title.attention().contains(&AttentionFlag::NeedsReview);
         let has_untried = self.queue.open().any(|entry| is_untried(&entry.title));
@@ -132,10 +138,10 @@ impl MatchPage {
     }
 
     /// Titles that a job matched meanwhile need no decision.
-    fn compare(&mut self, titles: &[Title], window: &mut Window, cx: &mut Context<Self>) {
+    fn compare(&mut self, titles: &[Arc<[Title]>], window: &mut Window, cx: &mut Context<Self>) {
         let entries = self.queue.entries().filter(|(_, entry)| entry.was_unknown && entry.fate == Fate::Open);
         let waiting: HashMap<ItemRef, usize> = entries.map(|(index, entry)| (entry.title.item(), index)).collect();
-        for title in titles.iter().filter(|title| !title.has(Gap::Match)) {
+        for title in titles.iter().flat_map(|titles| titles.iter()).filter(|title| !title.has(Gap::Match)) {
             let Some(index) = waiting.get(&title.item()) else { continue };
             let is_shown = self.queue.current() == Some(*index);
             if is_shown && !matches!(self.answer(), Some(Answer::Ready(_))) {
@@ -150,6 +156,19 @@ impl MatchPage {
     /// Opened for one title: afterwards it leads back there.
     pub(super) fn is_single(&self) -> bool {
         self.wanted.as_ref().is_some_and(|wanted| wanted.len() == 1)
+    }
+
+    pub(super) fn is_music(&self, cx: &App) -> bool {
+        LibraryData::global(cx).library(self.library).is_some_and(|library| library.kind == LibraryKind::Music)
+    }
+
+    /// The first text for an album, the second for an artist, else the last.
+    pub(super) fn text_of<'a>(&self, [album, artist, other]: [&'a str; 3]) -> &'a str {
+        match self.queue.current().map(|index| self.queue.entry(index).title.item()) {
+            Some(ItemRef::Album(_)) => album,
+            Some(ItemRef::Artist(_)) => artist,
+            _ => other,
+        }
     }
 
     /// Whether the current file is one.
@@ -174,9 +193,16 @@ impl MatchPage {
         self.chosen = 0;
         self.hovered = None;
         self.search.update(cx, |input, cx| input.set_value("", window, cx));
+        self.name_search(window, cx);
         self.prefetch(cx);
         self.focus_page(window, cx);
         cx.notify();
+    }
+
+    /// Says in the search field what can be searched for.
+    fn name_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = t(self.text_of(["match.search_album", "match.search_artist", "match.search_for"]));
+        self.search.update(cx, |input, cx| input.set_placeholder(text, window, cx));
     }
 
     pub(super) fn focus_page(&self, window: &mut Window, cx: &mut App) {
@@ -190,8 +216,10 @@ impl MatchPage {
             return;
         }
         let Some(index) = self.queue.current() else { return };
-        if !commands::asks_before_writing(cx) {
-            self.taken(index, place, result, Files::Write, window, cx);
+        // Music changes in the app only.
+        if self.is_music(cx) || !commands::asks_before_writing(cx) {
+            let files = if self.is_music(cx) { Files::AppOnly } else { Files::Write };
+            self.taken(index, place, result, files, window, cx);
             return;
         }
         // Its last decision is still being taken back; the preview would show a state that is gone in a moment.
@@ -244,6 +272,10 @@ impl MatchPage {
     }
 
     pub(super) fn no_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Audio files are always music.
+        if self.is_music(cx) {
+            return;
+        }
         if let Some(index) = self.queue.decide(Fate::Dismissed) {
             self.hold(index, cx);
         }
@@ -257,7 +289,7 @@ impl MatchPage {
             return;
         }
         // Until it is saved nothing has happened.
-        if self.saving.holds(index) || !self.saving.is_match(index) {
+        if self.is_music(cx) || self.saving.holds(index) || !self.saving.is_match(index) {
             self.undo_now(Files::AppOnly, window, cx);
             return;
         }

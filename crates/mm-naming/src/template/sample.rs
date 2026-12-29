@@ -1,12 +1,15 @@
 //! Invented items for the live example on the settings page.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, MediaFile};
-use mm_domain::ids::{EpisodeId, LibraryId, MediaFileId, MovieId, RootId, SeasonId, ShowId, Timestamp};
+use mm_domain::ids::{
+    AlbumId, ArtistId, EpisodeId, LibraryId, MediaFileId, MovieId, RootId, SeasonId, ShowId, Timestamp, TrackId,
+};
 use mm_domain::locks::LockedFields;
 use mm_domain::metadata::{Certification, ExternalId, Person, PersonRole, Provider, Rating, UserState};
 use mm_domain::movies::{Movie, MovieLayout, MovieMetadata, SetReference};
+use mm_domain::music::{Album, AlbumMetadata, Track, TrackTags};
 use mm_domain::release::{Edition, MediaSource};
 use mm_domain::streams::{AudioStream, HdrFormat, MediaInfo, SubtitleStream, VideoStream};
 use mm_domain::tv::{
@@ -15,9 +18,12 @@ use mm_domain::tv::{
 };
 use time::{Date, Month};
 
-use super::{EpisodeValues, MovieValues, SeasonValues, Template, TemplateError, TemplateKind};
+use super::{
+    AlbumValues, ArtistValues, EpisodeValues, MovieValues, SeasonValues, Template, TemplateError, TemplateKind,
+    TrackValues,
+};
 
-/// What a template makes of an invented movie or episode. Empty for an empty template.
+/// What a template makes of an invented movie, episode or album. Empty for an empty template.
 ///
 /// # Errors
 /// The first mistake in the template.
@@ -42,7 +48,53 @@ pub fn example(kind: TemplateKind, template: &str) -> Result<String, TemplateErr
                 template.render(&season)
             }
         }
+        TemplateKind::ArtistFolder => template.render(&ArtistValues { name: ARTIST, parent: Path::new("Rock") }),
+        TemplateKind::AlbumFolder => template.render(&AlbumValues { artist: ARTIST, album: &album() }),
+        TemplateKind::TrackFile => {
+            let album = album();
+            template.render(&TrackValues {
+                album: AlbumValues { artist: ARTIST, album: &album },
+                track: &track(),
+                disc: Some(2),
+            })
+        }
     })
+}
+
+const ARTIST: &str = "The Paper Foxes";
+
+fn album() -> Album {
+    Album {
+        id: AlbumId::NEW,
+        library_id: LibraryId::NEW,
+        artist_id: ArtistId::NEW,
+        root_id: RootId::NEW,
+        folder: PathBuf::from("Rock/The Paper Foxes/low_tide"),
+        metadata: AlbumMetadata {
+            title: "Low Tide".to_owned(),
+            year: Some(2019),
+            genres: vec!["Rock".to_owned(), "Folk".to_owned()],
+            ..AlbumMetadata::default()
+        },
+        locked: LockedFields::default(),
+        tag_problems: Vec::new(),
+        added: Timestamp(0),
+        files: Vec::new(),
+    }
+}
+
+fn track() -> Track {
+    Track {
+        id: TrackId::NEW,
+        album_id: None,
+        root_id: RootId::NEW,
+        disc: Some(2),
+        number: Some(4),
+        title: "Snowed In".to_owned(),
+        tags: TrackTags { artist: Some("The Paper Foxes feat. Mara Lind".to_owned()), ..TrackTags::default() },
+        audio: None,
+        files: Vec::new(),
+    }
 }
 
 fn movie() -> Movie {

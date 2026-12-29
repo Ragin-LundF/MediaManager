@@ -21,6 +21,7 @@ mod views;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -41,16 +42,20 @@ use crate::app::actions::{
 use crate::app::arrange::{Arranged, Filter, arrange};
 use crate::app::field::Field;
 use crate::app::folders::{Place, search_start};
-use crate::app::library_data::LibraryData;
+use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::library_look::{Layout, Looks, Order};
+use crate::app::listing::Listing;
 use crate::app::route::Show;
 use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::theme;
-use crate::ui::widgets::shelf::board;
+use crate::ui::widgets::shelf::{Shape, board};
 pub use bar::RunBulk;
+pub use facts::{albums_text, play_time, tag_problem_text};
 use rows::Rows;
 use selection::Selection;
+pub use states::drive_notice;
+pub use titles::music_caption;
 
 /// Space around the titles, and on the right for the scroll bar and the letters.
 const SIDE: f32 = 20.;
@@ -59,8 +64,12 @@ const RIGHT: f32 = 22.;
 #[expect(clippy::struct_excessive_bools, reason = "each stands for itself")]
 pub struct LibraryView {
     library: LibraryId,
+    /// Shows the artists of a library with music instead of its albums.
+    of_artists: bool,
     filter: Filter,
     filter_open: bool,
+    /// Narrows the artists of the filter. Made when it opens for the first time.
+    artist_search: Option<(Entity<InputState>, Subscription)>,
     /// `arranged` belongs to these titles; both change together.
     titles: Arc<[Title]>,
     arranged: Arranged,
@@ -103,7 +112,7 @@ pub struct LibraryView {
 }
 
 impl LibraryView {
-    pub fn new(library: LibraryId, filter: Filter, cx: &mut Context<Self>) -> Self {
+    pub fn new(library: LibraryId, of_artists: bool, filter: Filter, cx: &mut Context<Self>) -> Self {
         let size_slider = cx.new(|cx| {
             SliderState::new()
                 .min(Looks::MIN_COVER)
@@ -120,15 +129,19 @@ impl LibraryView {
                 }
             }),
         ];
+        let listing = Self::listing_of(library, of_artists, cx);
+        let look = Looks::of(library, cx);
         let mut view = Self {
             library,
+            of_artists,
             filter,
             filter_open: false,
+            artist_search: None,
             titles: Arc::new([]),
             arranged: Arranged::default(),
             is_arranged: false,
-            order: Looks::of(library, cx).order,
-            by_folder: Looks::of(library, cx).layout == Layout::Folders,
+            order: look.order(listing),
+            by_folder: listing.layout(look.layout) == Layout::Folders,
             open: Place::default(),
             roots: Vec::new(),
             left: None,
@@ -153,6 +166,20 @@ impl LibraryView {
         view
     }
 
+    fn listing_of(library: LibraryId, of_artists: bool, cx: &App) -> Listing {
+        let library = LibraryData::global(cx).library(library);
+        library.map_or(Listing::Movies, |library| Listing::of(library.kind, of_artists))
+    }
+
+    pub fn listing(&self, cx: &App) -> Listing {
+        Self::listing_of(self.library, self.of_artists, cx)
+    }
+
+    fn shelf<'a>(&self, cx: &'a App) -> Option<&'a Shelf> {
+        let data = LibraryData::global(cx);
+        if self.of_artists { data.artists(self.library) } else { data.shelf(self.library) }
+    }
+
     /// How many titles are listed and how many of them are selected.
     #[cfg(test)]
     pub fn counts(&self) -> (usize, usize) {
@@ -169,7 +196,8 @@ impl LibraryView {
     /// Replaces what the library is filtered by, and its order if `show` has one.
     pub fn show(&mut self, show: Show, cx: &mut Context<Self>) {
         if let Some(order) = show.order {
-            Looks::change(self.library, cx, |look| look.order = order);
+            let listing = self.listing(cx);
+            Looks::change(self.library, cx, |look| look.set_order(listing, order));
         }
         let is_search = !show.text.is_empty() && show.gap.is_none() && show.criteria.is_empty();
         if self.by_folder && is_search && self.filter.text != show.text {
@@ -191,7 +219,7 @@ impl LibraryView {
 
     fn data_changed(&mut self, cx: &mut Context<Self>) {
         self.wants_unassigned &= !self.unassigned(cx).is_empty();
-        let current = LibraryData::global(cx).shelf(self.library).map(|shelf| &shelf.titles);
+        let current = self.shelf(cx).map(|shelf| &shelf.titles);
         // Other libraries and jobs report here as well.
         let has_new_titles = current.is_some_and(|titles| !self.is_arranged || !Arc::ptr_eq(titles, &self.titles));
         let roots = LibraryData::global(cx).library(self.library).map(|library| &library.roots);
@@ -202,8 +230,8 @@ impl LibraryView {
     }
 
     fn look_changed(&mut self, cx: &mut Context<Self>) {
-        let look = Looks::of(self.library, cx);
-        let (order, by_folder) = (look.order, look.layout == Layout::Folders);
+        let (look, listing) = (Looks::of(self.library, cx), self.listing(cx));
+        let (order, by_folder) = (look.order(listing), listing.layout(look.layout) == Layout::Folders);
         if self.order != order || self.by_folder != by_folder {
             if by_folder && !self.by_folder && !self.selection.is_empty() {
                 self.open_selection();
@@ -217,7 +245,7 @@ impl LibraryView {
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(titles) = LibraryData::global(cx).shelf(self.library).map(|shelf| Arc::clone(&shelf.titles)) else {
+        let Some(titles) = self.shelf(cx).map(|shelf| Arc::clone(&shelf.titles)) else {
             return;
         };
         let roots = LibraryData::global(cx).library(self.library).map(|library| library.roots.clone());
@@ -228,7 +256,7 @@ impl LibraryView {
             let arranged = cx.background_spawn(async move {
                 let arranged = arrange(&titles, &filter, order);
                 let arranged = match place {
-                    Some((roots, open)) => arranged.in_folder(&titles, &filter, &roots, &open),
+                    Some((roots, open)) => arranged.in_folder(&titles, &filter, order.by, &roots, &open),
                     None => arranged,
                 };
                 (arranged, titles)
@@ -283,7 +311,7 @@ impl LibraryView {
 
     /// What is on the page. A change to or from the folders waits until the titles are arranged for it.
     fn layout(&self, cx: &App) -> Layout {
-        match Looks::of(self.library, cx).layout {
+        match self.listing(cx).layout(Looks::of(self.library, cx).layout) {
             _ if self.arranged.level.is_some() => Layout::Folders,
             Layout::Folders => Layout::Posters,
             layout => layout,
@@ -294,10 +322,12 @@ impl LibraryView {
     fn lay_out(&mut self, window: &Window, cx: &App) -> Rc<Rows> {
         let (layout, cover_width) = (self.layout(cx), cx.global::<Looks>().cover_width);
         let width = f32::from(window.viewport_size().width) - RAIL_WIDTH - 2. * SIDE - RIGHT;
-        if let Some(rows) = self.rows.as_ref().filter(|rows| rows.fit(layout, width, cover_width)) {
+        let shape = Shape::of(self.listing(cx), window);
+        if let Some(rows) = self.rows.as_ref().filter(|rows| rows.fit(layout, width, cover_width, shape)) {
             return Rc::clone(rows);
         }
-        let rows = Rc::new(Rows::new(self.shown_titles(), self.arranged.level.as_ref(), layout, width, cover_width));
+        let level = self.arranged.level.as_ref();
+        let rows = Rc::new(Rows::new(self.shown_titles(), level, layout, width, cover_width, shape));
         let top = self.rows.as_ref().and_then(|old| old.title_at(-self.scroll.base_handle().offset().y));
         if let Some(top) = top.filter(|top| *top > 0) {
             self.scroll.scroll_to_item(rows.row_of(top), ScrollStrategy::Top);
@@ -313,14 +343,14 @@ impl LibraryView {
         if self.lists_unassigned(cx) {
             return self.unassigned_list(library, cx);
         }
-        if self.place_count() == 0 || LibraryData::global(cx).shelf(self.library).is_none() {
+        if self.place_count() == 0 || self.shelf(cx).is_none() {
             return self.nothing(library, cx);
         }
         let rows = self.lay_out(window, cx);
         let layout = rows.layout;
         let sizes = Rc::clone(&rows.sizes);
         let color = theme(cx).library_color(&library.color);
-        let columns = Rc::new(Looks::columns(library, cx));
+        let columns = Rc::new(Looks::columns(self.library, self.listing(cx), cx));
         let list = v_virtual_list(cx.entity(), "titles", sizes, {
             let columns = Rc::clone(&columns);
             move |view, range, window, cx| {
@@ -352,7 +382,7 @@ impl LibraryView {
                         .h_full()
                         .w_full()
                         .min_w(px(table::min_width(&columns)))
-                        .child(self.table_header(library, &columns, cx))
+                        .child(self.table_header(&columns, cx))
                         .child(div().flex_1().min_h_0().child(list)),
                 )
                 .into_any_element()
@@ -396,6 +426,7 @@ impl Render for LibraryView {
             return div().size_full();
         };
         self.shows_cursor = self.titles_focus.is_focused(window);
+        let is_music = self.listing(cx).is_music();
         let is_table = self.layout(cx) == Layout::Table;
         let lists_unassigned = self.lists_unassigned(cx);
         div()
@@ -405,8 +436,11 @@ impl Render for LibraryView {
             .flex_col()
             .on_action(cx.listener(|view, _: &OpenFilter, window, cx| view.open_filter(true, window, cx)))
             .on_action(cx.listener(|view, _: &Back, _, cx| view.back(cx)))
-            .on_action(cx.listener(|view, _: &SaveView, window, cx| view.name_view(None, window, cx)))
-            .on_action(cx.listener(|_, _: &ExportList, window, cx| export::open(&cx.entity(), window, cx)))
+            // Saved views and lists are for movies and series.
+            .when(!is_music, |page| {
+                page.on_action(cx.listener(|view, _: &SaveView, window, cx| view.name_view(None, window, cx)))
+                    .on_action(cx.listener(|_, _: &ExportList, window, cx| export::open(&cx.entity(), window, cx)))
+            })
             // They mean titles that nobody sees then.
             .when(!lists_unassigned, |page| {
                 page.on_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step(-1, 0, false, window, cx)))
@@ -426,8 +460,8 @@ impl Render for LibraryView {
                     )
                     .on_action(cx.listener(|view, _: &Primary, window, cx| view.primary(window, cx)))
             })
-            .children(self.notice(cx))
-            .child(self.strip(&library, window, cx))
+            .children(states::drive_notice(self.library, cx))
+            .child(self.strip(window, cx))
             .children(if lists_unassigned { None } else { self.chosen_filters(cx) })
             .children(if lists_unassigned { None } else { self.path_line(&library, cx) })
             .when(is_table && !lists_unassigned && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))

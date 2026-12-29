@@ -4,6 +4,7 @@ use super::Text;
 
 mod artwork;
 mod backup;
+mod cleanup;
 mod cli;
 mod common;
 mod confirm;
@@ -18,6 +19,7 @@ mod lists;
 mod logbook;
 mod media;
 mod movie;
+mod music;
 mod offline;
 mod rename;
 mod scrape;
@@ -25,6 +27,8 @@ mod sets;
 mod settings;
 mod shell;
 mod sources;
+mod storage;
+mod tags;
 mod tv;
 mod user_commands;
 mod versions;
@@ -32,6 +36,7 @@ mod versions;
 pub const ALL: &[&[Text]] = &[
     artwork::TEXTS,
     backup::TEXTS,
+    cleanup::TEXTS,
     cli::TEXTS,
     common::TEXTS,
     confirm::TEXTS,
@@ -46,6 +51,7 @@ pub const ALL: &[&[Text]] = &[
     logbook::TEXTS,
     media::TEXTS,
     movie::TEXTS,
+    music::TEXTS,
     offline::TEXTS,
     rename::TEXTS,
     scrape::TEXTS,
@@ -53,6 +59,8 @@ pub const ALL: &[&[Text]] = &[
     settings::TEXTS,
     shell::TEXTS,
     sources::TEXTS,
+    storage::TEXTS,
+    tags::TEXTS,
     tv::TEXTS,
     user_commands::TEXTS,
     versions::TEXTS,

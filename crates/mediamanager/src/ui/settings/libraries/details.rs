@@ -232,14 +232,14 @@ impl Render for LibraryDetails {
                     .control(language),
             )
             .when(library.kind.has_movies(), |rows| rows.child(self.set_folder(&library, cx)))
-            .child(self.rules(&library, cx))
+            .when(library.kind != LibraryKind::Music, |rows| rows.child(self.rules(&library, cx)))
             .child(div().flex().gap(px(8.)).mt(px(20.)).child(scan).child(div().flex_1()).child(remove))
     }
 }
 
 fn kind(library: &Library) -> SettingRow {
     let id = library.id;
-    let mix = (library.kind != LibraryKind::Mixed).then(|| {
+    let mix = matches!(library.kind, LibraryKind::Movies | LibraryKind::Tv).then(|| {
         PushButton::new("mix", t("settings.mix")).on_click(move |_, window, cx| {
             confirm(
                 t("settings.mix_title"),

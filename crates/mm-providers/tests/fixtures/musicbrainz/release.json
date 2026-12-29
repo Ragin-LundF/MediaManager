@@ -1,0 +1,46 @@
+{
+ "id": "006cb56d-6eff-4b7d-853f-ecd2db97f3b2",
+ "title": "Nevermind",
+ "date": "1991-09-24",
+ "country": "US",
+ "status": "Official",
+ "disambiguation": "",
+ "label-info": [
+  {
+   "label": {
+    "id": "68803e28-86fe-4a95-985f-8e493795ab31",
+    "name": "DGC Records"
+   }
+  }
+ ],
+ "relations": [
+  {
+   "type": "discogs",
+   "url": {
+    "resource": "https://www.discogs.com/release/1813006"
+   }
+  }
+ ],
+ "release-group": {
+  "id": "1b022e01-4da6-387b-8658-8678046e4cef",
+  "title": "Nevermind",
+  "first-release-date": "1991-09-24",
+  "primary-type": "Album",
+  "secondary-types": [],
+  "disambiguation": "",
+  "artist-credit": [
+   {
+    "name": "Nirvana",
+    "joinphrase": "",
+    "artist": {
+     "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+     "name": "Nirvana",
+     "sort-name": "Nirvana",
+     "disambiguation": "1980s–1990s US grunge band",
+     "country": "US",
+     "type": "Group"
+    }
+   }
+  ]
+ }
+}

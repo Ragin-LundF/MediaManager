@@ -9,9 +9,10 @@ use mm_domain::ids::LibraryId;
 use super::flight::note;
 use super::page::MatchPage;
 use crate::app::actions::Play;
-use crate::app::i18n::{t, tr};
+use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::LibraryData;
-use crate::app::title::{Gap, Title};
+use crate::app::title::{Gap, Title, TitleRow};
+use crate::ui::library::{albums_text, play_time};
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::PushButton;
 use crate::ui::widgets::media::{Fact, facts, resolution_text};
@@ -94,15 +95,40 @@ pub(super) fn library_color(library: LibraryId, cx: &App) -> gpui_kit::Hsla {
     theme(cx).library_color(color)
 }
 
+/// What speaks for an album or artist.
+fn known_music(title: &Title) -> Option<Vec<(&'static str, String)>> {
+    Some(match &title.row {
+        TitleRow::Album(row) => {
+            let tracks = match row.disc_count {
+                0 | 1 => number(row.track_count as usize),
+                discs => tr("match.on_discs", &[("n", &number(row.track_count as usize)), ("discs", &discs)]),
+            };
+            let year = row.year.map(|year| ("match.year", year.to_string()));
+            let known = [("music.album", row.title.clone()), ("music.artist", row.artist.clone())];
+            let sound = [("music.tracks", tracks), ("music.length", play_time(row.duration_seconds))];
+            known.into_iter().chain(year).chain(sound).collect()
+        }
+        TitleRow::Artist(row) => {
+            vec![("music.artist", row.name.clone()), ("music.albums", albums_text(row.album_count))]
+        }
+        _ => return None,
+    })
+}
+
 fn known(title: &Title, folder: Option<String>) -> Vec<Fact> {
+    // Lets the line break within the path.
+    let folder = folder.map(|folder| SharedString::from(folder.replace('/', "/\u{200b}")));
+    if let Some(known) = known_music(title) {
+        let known = known.into_iter().map(|(name, text)| Fact::new(t(name), text));
+        return known.chain(folder.map(|folder| Fact::new(t("match.folder"), folder))).collect();
+    }
     let runtime = title.runtime_minutes();
     let known: [(&'static str, Option<SharedString>); 5] = [
         ("match.name", Some(title.name().to_owned().into())),
         ("match.year", title.year().map(|year| year.to_string().into())),
         ("match.runtime", runtime.map(|all| tr("common.duration", &[("h", &(all / 60)), ("m", &(all % 60))]).into())),
         ("match.video", title.resolution().map(|resolution| resolution_text(resolution).into())),
-        // Lets the line break within the path.
-        ("match.folder", folder.map(|folder| folder.replace('/', "/\u{200b}").into())),
+        ("match.folder", folder),
     ];
     let is_known = !title.has(Gap::Match);
     let mut facts: Vec<Fact> = known.into_iter().filter_map(|(name, text)| Some(Fact::new(t(name), text?))).collect();

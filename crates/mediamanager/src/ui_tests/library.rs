@@ -159,7 +159,7 @@ fn a_library_says_what_is_wrong(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("notice").is_some());
     assert!(cx.debug_bounds("titles").is_some(), "the last known titles stay");
     for state in ["loading", "empty", "error"] {
-        cx.update(|_, cx| crate::app::demo::install(false, Some(state), cx));
+        cx.update(|_, cx| crate::app::demo::install(false, false, Some(state), cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("titles").is_none(), "{state}");
         assert!(cx.debug_bounds("empty").is_some(), "{state}");
@@ -206,7 +206,17 @@ fn an_empty_library_shows_how_far_its_first_scan_is(cx: &mut TestAppContext) {
             LibraryData::update(cx, |data| {
                 let id = data.libraries()[0].id;
                 let kind = JobKind::Scan;
-                let progress = JobProgress { id: JobId(1), kind, state, done, total, current: None, error_count: 0 };
+                let progress = JobProgress {
+                    id: JobId(1),
+                    kind,
+                    state,
+                    done,
+                    total,
+                    current: None,
+                    error_count: 0,
+                    seconds_left: None,
+                    is_paused: false,
+                };
                 let job = Job {
                     progress,
                     library: Some(id),

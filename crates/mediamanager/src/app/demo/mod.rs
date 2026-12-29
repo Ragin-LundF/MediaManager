@@ -3,11 +3,15 @@
 //! `lib/movies?theme=videothek&mode=dark&lang=de&layout=shelf&gap=poster`, see [`link::Link`].
 
 mod art;
+pub mod cleanup;
 pub mod confirm;
 pub mod link;
 pub mod movie;
+pub mod music;
 pub mod rename;
 pub mod scrape;
+pub mod storage;
+pub mod tags;
 mod titles;
 pub mod tv;
 
@@ -17,27 +21,43 @@ use std::sync::Arc;
 
 use gpui_kit::App;
 use mm_app::{ChangedFile, ChangedFiles, EndedJob, FileChangeKind, Record, Recorded};
-use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId, ShowId, Timestamp};
+use mm_domain::files::{FileProblem, FileRole, MediaFile};
+use mm_domain::ids::{ItemRef, JobId, LibraryId, MediaFileId, RootId, ShowId, Timestamp};
 use mm_domain::jobs::{ErrorCode, ItemError, JobKind, JobProgress, JobState};
 use mm_domain::library::{Library, LibraryKind, LibraryRoot};
+use mm_domain::rows::{AttentionFlag, VideosRow};
 
 use super::backend::{has_ended, online};
 use super::i18n::t;
 use super::library_data::{ImageBytes, Job, LibraryData, LoadImage, Shelf, Trouble};
 use super::library_look::Looks;
 use super::logbook::Logbook;
+use super::title::Gap;
 use titles::DemoTitle;
 
 pub const MOVIES: LibraryId = LibraryId(1);
 pub const SERIES: LibraryId = LibraryId(2);
 const KIDS: LibraryId = LibraryId(3);
 const DOCUMENTARIES: LibraryId = LibraryId(4);
+pub const MUSIC: LibraryId = LibraryId(5);
 const MOVIE_COUNT: usize = 5214;
 const DOCUMENTARY_COUNT: usize = 640;
 
+/// The videos of a title that has several.
+fn with_versions(
+    item: ItemRef,
+    page: ItemRef,
+    library_id: LibraryId,
+    name: String,
+    mut files: Vec<MediaFile>,
+) -> Option<VideosRow> {
+    files.retain(|file| file.role == FileRole::Video);
+    (files.len() > 1).then_some(VideosRow { library_id, item, page, name, videos: files })
+}
+
 /// Fills the app with demo data. `german` picks the names of the libraries, which are user data otherwise. `state` puts
-/// the movies into one of the states of [`link::Link::state`].
-pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
+/// the movies into one of the states of [`link::Link::state`], or the music if it `has_music`.
+pub fn install(german: bool, has_music: bool, state: Option<&str>, cx: &mut App) {
     let shelves = [
         (MOVIES, titles::movies(MOVIES, MOVIE_COUNT, titles::MOVIES)),
         (SERIES, titles::shows(SERIES, 412, titles::SERIES)),
@@ -60,9 +80,12 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
         }
         titles.push((library, rows));
     }
+    let music = has_music.then(music::music);
+    let covers: HashMap<i64, art::PosterArt> =
+        music.iter().flat_map(|music| &music.art).map(|(id, cover)| (*id, cover.clone())).collect();
     let load: LoadImage = Arc::new(move |image, _| {
         if let Some(source) = online::source_of(image) {
-            return scrape::picture(&source, &art);
+            return scrape::picture(&source, &art).or_else(|| scrape::picture(&source, &covers));
         }
         if let Some(backdrop) = movie::backdrop_owner(image) {
             return art.get(&backdrop.file_id.0).map(|poster| ImageBytes::Svg(poster.backdrop_svg()));
@@ -70,26 +93,49 @@ pub fn install(german: bool, state: Option<&str>, cx: &mut App) {
         if let Some((show, number)) = tv::still_owner(image) {
             return art.get(&show).map(|poster| ImageBytes::Svg(tv::still(poster, number).backdrop_svg()));
         }
+        if let Some(cover) = covers.get(&image.file_id.0) {
+            return Some(ImageBytes::Svg(cover.cover_svg()));
+        }
         art.get(&image.file_id.0).map(|poster| ImageBytes::Svg(poster.svg()))
     });
     let mut data = LibraryData::new(load);
-    data.set_libraries(libraries(german));
+    let mut known = libraries(german);
+    if let Some(music) = music {
+        known.push(music::library(german));
+        data.set_artists(MUSIC, Shelf::new(music.artists));
+        titles.push((MUSIC, music.albums));
+    }
+    data.set_libraries(known);
+    let changed = if has_music { MUSIC } else { MOVIES };
     for (library, rows) in titles {
-        match state.filter(|_| library == MOVIES) {
+        match state.filter(|_| library == changed) {
             Some("loading") => {}
             Some("empty") => data.set_shelf(library, Shelf::new(Vec::new())),
             Some("error") => data.set_trouble(library, Some(Trouble::NotLoaded)),
             Some("offline") => {
-                let folder = PathBuf::from("/Volumes/Archive/Movies");
+                let folder =
+                    PathBuf::from(if has_music { "/Volumes/Archive/Music" } else { "/Volumes/Archive/Movies" });
                 let missing = Trouble::DriveMissing { folder, is_whole_library: true };
                 data.set_shelf(library, Shelf::new(rows));
                 data.set_trouble(library, Some(missing));
+            }
+            Some("unassigned") if has_music => {
+                data.set_shelf(library, Shelf::new(rows).with_unassigned(music::unassigned()));
             }
             Some("unassigned") => data.set_shelf(library, Shelf::new(rows).with_unassigned(unassigned())),
             _ => data.set_shelf(library, Shelf::new(rows)),
         }
     }
-    data.set_jobs(jobs());
+    let mut jobs = jobs();
+    if has_music {
+        let mut job = jobs[0].clone();
+        job.library = Some(MUSIC);
+        let progress = &mut job.progress;
+        (progress.id, progress.kind, progress.done) = (JobId(6), JobKind::MatchMusic, 340);
+        (progress.total, progress.seconds_left) = (Some(2500), Some(6480));
+        jobs.insert(0, job);
+    }
+    data.set_jobs(jobs);
     cx.set_global(data);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     Looks::note_scan(MOVIES, Timestamp(now), cx);
@@ -121,6 +167,21 @@ fn fill_log(now: i64, cx: &mut App) {
     records.push(Record { time: Timestamp(now - 45), what: Recorded::File(saved) });
     Logbook::add_records(records, cx);
     Logbook::note(t("backup.done").to_owned(), false, cx);
+}
+
+/// See `backend::video_problems`.
+pub fn video_problems(item: ItemRef, cx: &App) -> HashMap<MediaFileId, FileProblem> {
+    let videos: Vec<MediaFileId> = if let ItemRef::Movie(id) = item {
+        let is_damaged = LibraryData::global(cx).find(item).is_some_and(|(_, title)| title.has(Gap::Damaged));
+        let movie = movie::movie(id, cx).filter(|_| is_damaged);
+        let mut files = movie.map_or_default(|movie| movie.files).into_iter();
+        files.find(|file| file.role == FileRole::Video).map(|file| file.id).into_iter().collect()
+    } else {
+        let episodes = tv::show_of(item).map_or_default(|show| tv::episodes(show, cx)).into_iter();
+        let damaged = episodes.filter(|row| row.attention.contains(&AttentionFlag::DamagedVideo));
+        damaged.filter_map(|row| row.video).collect()
+    };
+    videos.into_iter().map(|video| (video, FileProblem::EndsEarly)).collect()
 }
 
 fn unassigned() -> Vec<PathBuf> {
@@ -187,7 +248,17 @@ pub fn job_errors(id: JobId) -> Vec<ItemError> {
 
 fn jobs() -> Vec<Job> {
     let job = |id, kind, state, done, total, error_count, library| Job {
-        progress: JobProgress { id: JobId(id), kind, state, done, total: Some(total), current: None, error_count },
+        progress: JobProgress {
+            id: JobId(id),
+            kind,
+            state,
+            done,
+            total: Some(total),
+            current: None,
+            error_count,
+            seconds_left: None,
+            is_paused: false,
+        },
         library: Some(library),
         is_quiet: false,
         folders: Vec::new(),

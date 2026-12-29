@@ -25,7 +25,7 @@ pub fn open<'a>(cx: &mut VisualTestContext) -> (Entity<SettingsView>, &'a mut Vi
     let (handle, view) = cx.foreground_executor.block_test(opened).expect("open the settings");
     let cx = VisualTestContext::from_window(handle, cx).into_mut();
     // So tall that every control can be clicked without scrolling.
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1080.), gpui_kit::px(1600.)));
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1080.), gpui_kit::px(2400.)));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (view, cx)
@@ -210,7 +210,7 @@ fn movie(folder: &Path, name: &str) {
 }
 
 /// Answers the folder dialog.
-fn choose(folder: &Path, cx: &mut VisualTestContext) {
+pub fn choose(folder: &Path, cx: &mut VisualTestContext) {
     cx.simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files);
         Some(vec![folder.to_owned()])

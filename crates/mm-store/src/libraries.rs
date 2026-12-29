@@ -34,7 +34,8 @@ impl Store {
     }
 
     /// Creates or updates a library. A root keeps its items when its path changes and loses them, in the database only,
-    /// when it is left out. An existing library can become a mixed one; other than that its kind never changes.
+    /// when it is left out. An existing library of movies or shows can become a mixed one; other than
+    /// that its kind never changes.
     ///
     /// # Errors
     /// [`Error::RootOverlaps`] when a root is used twice or lies in another one. Paths are compared as text, so the
@@ -112,7 +113,7 @@ fn save_library_row(tx: &Connection, library: &Library) -> Result<LibraryId> {
     }
     let changed = tx.execute(
         "UPDATE libraries SET name = :name, color = :color, icon = :icon, metadata_language = :language,
-             kind = CASE :kind WHEN :mixed THEN :mixed ELSE kind END, set_info_folder = :set_info_folder, profile = :profile, rename_profile = :rename_profile
+             kind = CASE WHEN :kind = :mixed AND kind <> '\"music\"' THEN :mixed ELSE kind END, set_info_folder = :set_info_folder, profile = :profile, rename_profile = :rename_profile
          WHERE id = :id",
         [values, named_params! { ":id": library.id.0, ":kind": kind, ":mixed": Json(LibraryKind::Mixed) }].concat().as_slice(),
     )?;

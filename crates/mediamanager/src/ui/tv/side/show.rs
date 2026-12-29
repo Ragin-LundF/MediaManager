@@ -57,7 +57,7 @@ impl ShowPage {
             })
             .children(data.plot.clone().map(|plot| div().child(heading(t("field.plot"), cx)).child(paragraph(plot))))
             .child(heading(t("media.files"), cx))
-            .child(file_list(&detail.show.files, cx))
+            .child(file_list(&detail.show.files, None, &self.problems, cx))
             .into_any_element()
     }
 }

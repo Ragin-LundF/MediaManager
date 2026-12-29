@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use gpui_kit::{App, BorrowAppContext as _, Global};
 use mm_domain::ids::{LibraryId, Timestamp};
-use mm_domain::library::{Library, LibraryKind};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::columns::{self, Columns};
 use super::field::Field;
+use super::listing::Listing;
 use super::saved_views::SavedViews;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -20,17 +20,6 @@ pub enum Layout {
     Shelf,
     Table,
     Folders,
-}
-
-impl Layout {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Posters => Self::Shelf,
-            Self::Shelf => Self::Table,
-            Self::Table => Self::Folders,
-            Self::Folders => Self::Posters,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +48,27 @@ impl Order {
 pub struct LibraryLook {
     pub layout: Layout,
     pub order: Order,
+    /// Of the artists of a library with music. `None`: by name.
+    pub artists: Option<Order>,
     /// From before the columns were kept per kind; read until the user changes those.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "columns::read_old")]
     pub columns: Option<Vec<Field>>,
+}
+
+impl LibraryLook {
+    pub fn order(&self, listing: Listing) -> Order {
+        match listing {
+            Listing::Artists => self.artists.unwrap_or(Order { by: Field::Title, reversed: false }),
+            _ => self.order,
+        }
+    }
+
+    pub fn set_order(&mut self, listing: Listing, order: Order) {
+        match listing {
+            Listing::Artists => self.artists = Some(order),
+            _ => self.order = order,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,7 +83,7 @@ pub struct Looks {
     libraries: HashMap<LibraryId, LibraryLook>,
     /// Table columns, once the user changed them.
     #[serde(deserialize_with = "columns::read")]
-    columns: HashMap<LibraryKind, Columns>,
+    columns: HashMap<Listing, Columns>,
     /// When each library was last read to its end.
     scans: HashMap<LibraryId, Timestamp>,
     pub views: SavedViews,
@@ -98,28 +105,28 @@ impl Looks {
     }
 
     /// The columns of the table, the same for all libraries of a kind.
-    pub fn columns(library: &Library, cx: &App) -> Columns {
-        cx.global::<Self>().columns_of(library.id, library.kind)
+    pub fn columns(library: LibraryId, listing: Listing, cx: &App) -> Columns {
+        cx.global::<Self>().columns_of(library, listing)
     }
 
-    fn columns_of(&self, library: LibraryId, kind: LibraryKind) -> Columns {
+    fn columns_of(&self, library: LibraryId, listing: Listing) -> Columns {
         let old = || {
             let old = self.libraries.get(&library)?.columns.as_ref()?;
-            Some(Columns::of(Field::columns(kind).iter().copied().filter(|field| old.contains(field)).collect()))
+            Some(Columns::of(Field::columns(listing).iter().copied().filter(|field| old.contains(field)).collect()))
         };
-        self.columns.get(&kind).cloned().or_else(old).unwrap_or_else(|| Columns::first(kind))
+        self.columns.get(&listing).cloned().or_else(old).unwrap_or_else(|| Columns::first(listing))
     }
 
-    pub fn change_columns(library: &Library, cx: &mut App, change: impl FnOnce(&mut Columns)) {
+    pub fn change_columns(library: LibraryId, listing: Listing, cx: &mut App, change: impl FnOnce(&mut Columns)) {
         cx.update_global::<Self, _>(|looks, _| {
-            let mut columns = looks.columns_of(library.id, library.kind);
+            let mut columns = looks.columns_of(library, listing);
             change(&mut columns);
-            looks.columns.insert(library.kind, columns);
+            looks.columns.insert(listing, columns);
         });
     }
 
-    pub fn reset_columns(kind: LibraryKind, cx: &mut App) {
-        cx.update_global::<Self, _>(|looks, _| looks.columns.insert(kind, Columns::first(kind)));
+    pub fn reset_columns(listing: Listing, cx: &mut App) {
+        cx.update_global::<Self, _>(|looks, _| looks.columns.insert(listing, Columns::first(listing)));
     }
 
     pub fn last_scan(library: LibraryId, cx: &App) -> Option<Timestamp> {
@@ -171,16 +178,17 @@ mod tests {
         let look = LibraryLook {
             layout: Layout::Folders,
             order: Order::default().choose(Field::Year).choose(Field::Year),
+            artists: Some(Order::default()),
             columns: Some(vec![Field::Size, Field::Year]),
         };
         assert!(look.order.reversed);
         looks.libraries.insert(LibraryId(7), look);
-        let columns = looks.columns_of(LibraryId(7), LibraryKind::Movies).shown;
+        let columns = looks.columns_of(LibraryId(7), Listing::Movies).shown;
         assert_eq!(columns, [Field::Year, Field::Size], "chosen before they were kept per kind");
         let mut columns = Columns::of(vec![Field::Size, Field::Year]);
         columns.resize(Field::Size, 99.);
-        looks.columns.insert(LibraryKind::Movies, columns.clone());
-        assert_eq!(looks.columns_of(LibraryId(7), LibraryKind::Movies), columns);
+        looks.columns.insert(Listing::Movies, columns.clone());
+        assert_eq!(looks.columns_of(LibraryId(7), Listing::Movies), columns);
         let json = serde_json::to_string(&looks).unwrap();
         assert_eq!(serde_json::from_str::<Looks>(&json).unwrap(), looks);
     }
@@ -201,7 +209,7 @@ mod tests {
         let looks: Looks = serde_json::from_str(json).unwrap();
         assert!((looks.cover_width - 200.).abs() < 0.1);
         assert_eq!(looks.libraries[&LibraryId(7)].columns, Some(vec![Field::Year]));
-        let columns = looks.columns_of(LibraryId(7), LibraryKind::Movies);
+        let columns = looks.columns_of(LibraryId(7), Listing::Movies);
         assert_eq!(columns.shown, [Field::Size, Field::Year]);
         assert_eq!((columns.width(Field::Size), columns.width(Field::Year)), (None, Some(1200.)));
     }

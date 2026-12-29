@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mm_domain::ids::{EpisodeId, LibraryId, RootId, ShowId, Timestamp};
 use mm_domain::release::Resolution;
-use mm_domain::rows::{AttentionFlag, EpisodeRow, Home, ShowRow};
+use mm_domain::rows::{AttentionFlag, EpisodeRow, Home, MissingLanguages, ShowRow};
 use mm_domain::tv::{EpisodeNumbers, EpisodeOrder};
 use rusqlite::{Connection, OptionalExtension, Row};
 
@@ -159,6 +159,7 @@ fn show_row(
         watched_count: episodes.watched,
         missing_count: episodes.missing,
         resolutions: episodes.resolutions.iter().copied().collect(),
+        missing_languages: MissingLanguages::default(),
         folder_name: super::name_of(&home.folder),
         home,
         name_differs: false,

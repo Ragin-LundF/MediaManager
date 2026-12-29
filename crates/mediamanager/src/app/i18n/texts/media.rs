@@ -3,6 +3,16 @@ use crate::app::i18n::Text;
 pub const TEXTS: &[Text] = &[
     ("media.files", "Files", "Dateien"),
     ("media.missing", "not found", "nicht gefunden"),
+    ("media.damaged", "The video may be damaged.", "Das Video könnte beschädigt sein."),
+    ("media.problem_empty", "The file is empty.", "Die Datei ist leer."),
+    ("media.problem_unreadable", "It cannot be read as a video.", "Es ist nicht als Video lesbar."),
+    ("media.problem_no_video", "There is no picture in it.", "Es enthält kein Bild."),
+    (
+        "media.problem_short",
+        "It is much shorter than the title should be.",
+        "Es ist viel kürzer, als der Titel sein sollte.",
+    ),
+    ("media.problem_ends_early", "The end of the file is missing.", "Das Ende der Datei fehlt."),
     ("media.reveal", "Show {name} in the Finder", "{name} im Finder zeigen"),
     ("media.subtitles", "Subtitles", "Untertitel"),
     ("media.no_subtitles", "None", "Keine"),

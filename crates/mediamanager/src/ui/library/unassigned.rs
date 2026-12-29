@@ -5,18 +5,18 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
-    Window, div, px, uniform_list,
+    div, px, uniform_list,
 };
 use mm_app::names_an_episode;
 use mm_domain::library::{Library, LibraryKind};
 
+use super::states::scan_button;
 use super::{LibraryView, SIDE};
-use crate::app::commands;
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::ui::theme::theme;
 use crate::ui::widgets::controls::{PushButton, icon};
-use crate::ui::widgets::toast_problem;
+use crate::ui::widgets::media::reveal;
 
 impl LibraryView {
     pub(super) fn unassigned<'a>(&self, cx: &'a App) -> &'a [PathBuf] {
@@ -40,6 +40,7 @@ impl LibraryView {
             LibraryKind::Movies => t("unassigned.help_movies"),
             LibraryKind::Tv => t("unassigned.help_shows"),
             LibraryKind::Mixed => t("unassigned.help_mixed"),
+            LibraryKind::Music => t("music.loose_help"),
         };
         let kind = library.kind;
         let is_episode = move |video: &Path| {
@@ -47,13 +48,20 @@ impl LibraryView {
             kind == LibraryKind::Tv || kind == LibraryKind::Mixed && names_an_episode(&name)
         };
         let reason = move |video: &Path| {
-            if is_episode(video) { t("unassigned.reason_shows") } else { t("unassigned.reason_movies") }
+            if kind == LibraryKind::Music {
+                t("music.loose_reason")
+            } else if is_episode(video) {
+                t("unassigned.reason_shows")
+            } else {
+                t("unassigned.reason_movies")
+            }
         };
+        let symbol = if kind == LibraryKind::Music { "music" } else { "film" };
         let rows = cx.processor(move |view, rows: Range<usize>, _, cx| {
             let videos = view.unassigned(cx);
             rows.filter_map(|index| {
                 let video = videos.get(index)?;
-                Some(row(index, video, reason(video), cx))
+                Some(row(index, video, symbol, reason(video), cx))
             })
             .collect::<Vec<_>>()
         });
@@ -74,14 +82,14 @@ impl LibraryView {
                     .pt(px(8.))
                     .pb(px(16.))
                     .child(div().flex_1().min_w_0().max_w(px(720.)).text_size(theme.text.body).child(help))
-                    .child(self.scan_button("unassigned-scan", t("library.scan"), false, cx)),
+                    .child(scan_button("unassigned-scan", t("library.scan"), false, self.library, cx)),
             )
             .child(uniform_list("unassigned", self.unassigned(cx).len(), rows).flex_1())
             .into_any_element()
     }
 }
 
-fn row(index: usize, video: &Path, reason: &'static str, cx: &App) -> AnyElement {
+fn row(index: usize, video: &Path, symbol: &'static str, reason: &'static str, cx: &App) -> AnyElement {
     let theme = theme(cx);
     let name = video.file_name().unwrap_or(video.as_os_str()).to_string_lossy().into_owned();
     let folder = video.parent().map_or_default(|folder| folder.display().to_string());
@@ -93,7 +101,7 @@ fn row(index: usize, video: &Path, reason: &'static str, cx: &App) -> AnyElement
         .gap(px(14.))
         .border_t_1()
         .border_color(theme.colors.line)
-        .child(icon("film", px(18.)).text_color(theme.colors.text_muted))
+        .child(icon(symbol, px(18.)).text_color(theme.colors.text_muted))
         .child(
             div().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name)).child(
                 div()
@@ -110,14 +118,4 @@ fn row(index: usize, video: &Path, reason: &'static str, cx: &App) -> AnyElement
                 .on_click(move |_, window, cx| reveal(&path, window, cx)),
         );
     div().w_full().px(px(SIDE)).child(line).into_any_element()
-}
-
-fn reveal(path: &Path, window: &mut Window, cx: &mut App) {
-    if let Some(reason) = commands::locked(cx) {
-        toast_problem(reason, window, cx);
-    } else if path.exists() {
-        cx.reveal_path(path);
-    } else {
-        toast_problem(t("error.not_found"), window, cx);
-    }
 }

@@ -30,6 +30,8 @@ pub enum Auth {
     Headers(HeaderMap),
     /// A parameter with this name in the URL, so no URL may get into an error or a log.
     Query(&'static str, String),
+    /// Part of `base_url`, for which the same is true.
+    Address,
 }
 
 pub struct HttpConfig {
@@ -77,13 +79,14 @@ impl HttpClient {
     pub fn new(config: HttpConfig) -> Self {
         let mut headers = HeaderMap::new();
         let mut query_key = None;
+        let is_in_url = matches!(config.auth, Auth::Query(..) | Auth::Address);
         match config.auth {
-            Auth::None => {}
+            Auth::None | Auth::Address => {}
             Auth::Headers(keys) => headers = keys,
             Auth::Query(name, key) => query_key = Some((name, key)),
         }
         // The HTTP library logs redirect targets, which could repeat the key.
-        let redirects = if query_key.is_some() { redirect::Policy::none() } else { same_origin_redirects() };
+        let redirects = if is_in_url { redirect::Policy::none() } else { same_origin_redirects() };
         let http = reqwest::Client::builder()
             .user_agent(concat!("MediaManager/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
@@ -181,7 +184,8 @@ impl HttpClient {
                 Err(Failure::Final(error)) => return Err(error),
                 Err(Failure::Retry { error, .. }) if attempt == MAX_RETRIES => return Err(error),
                 Err(Failure::Retry { server_wants_pause, retry_after, .. }) => {
-                    let wait = retry_after.unwrap_or(self.first_backoff * 2_u32.pow(attempt));
+                    // An overloaded server often names a second, whoever asks and however often.
+                    let wait = retry_after.unwrap_or_default().max(self.first_backoff * 2_u32.pow(attempt));
                     if server_wants_pause {
                         self.limiter.pause(wait);
                     } else {
@@ -259,7 +263,10 @@ fn failed_status(status: StatusCode, retry_after: Option<Duration>) -> Failure {
             Failure::Retry { error: ProviderError::RateLimited, server_wants_pause: true, retry_after }
         }
         status if status.is_server_error() => {
-            Failure::Retry { error: ProviderError::Unavailable, server_wants_pause: retry_after.is_some(), retry_after }
+            // A busy server is busy for every request.
+            let is_busy = status == StatusCode::SERVICE_UNAVAILABLE;
+            let error = if is_busy { ProviderError::Busy } else { ProviderError::Unavailable };
+            Failure::Retry { error, server_wants_pause: is_busy || retry_after.is_some(), retry_after }
         }
         _ => Failure::Final(ProviderError::Unavailable),
     }

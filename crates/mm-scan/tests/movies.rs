@@ -235,6 +235,8 @@ fn ignored_files_and_folders_are_left_out() {
         "Heat/Heat.mkv",
         "Heat/._Heat.mkv",
         "Heat/.DS_Store",
+        // Left by a crash in the middle of a write.
+        "Heat/.mm-write-a1b2c3.tmp",
         "Heat/@eaDir/Heat.mkv",
         "Heat/skipped/tmmignore",
         "Heat/skipped/x.mkv",

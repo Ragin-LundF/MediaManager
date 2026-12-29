@@ -66,6 +66,21 @@ pub const TEXTS: &[Text] = &[
         "Diese Datei kann nicht mit. Gib dem Titel einen eigenen Ordner.",
     ),
     (
+        "rename.why_not_one",
+        "The folder holds more than this one album, so it keeps its name.",
+        "Im Ordner liegt mehr als dieses eine Album. Er behält seinen Namen.",
+    ),
+    (
+        "rename.why_misleading",
+        "Media servers would not see an album or artist in a folder with this name. Add the year, for example.",
+        "Medienserver würden in einem Ordner mit diesem Namen kein Album und keinen Interpreten sehen. Ergänze z. B. das Jahr.",
+    ),
+    (
+        "rename.why_listed",
+        "A playlist in another folder names these files and would not find them any more.",
+        "Eine Wiedergabeliste in einem anderen Ordner nennt diese Dateien und würde sie nicht mehr finden.",
+    ),
+    (
         "rename.conflict",
         "<b>{files} files</b> get new names. {n} title with a conflict keeps its old ones.",
         "<b>{files} Dateien</b> bekommen neue Namen. {n} Titel mit Konflikt behält die alten.",
@@ -80,8 +95,14 @@ pub const TEXTS: &[Text] = &[
         "<b>{files} files</b> of {titles} titles. You can undo this at any time.",
         "<b>{files} Dateien</b> von {titles} Titeln. Du kannst das jederzeit rückgängig machen.",
     ),
+    (
+        "rename.summary_folders",
+        "Only folders get new names. You can undo this at any time.",
+        "Nur Ordner bekommen neue Namen. Du kannst das jederzeit rückgängig machen.",
+    ),
     ("rename.all_out", "Nothing is selected.", "Nichts ist ausgewählt."),
     ("rename.apply", "Rename {n} files", "{n} Dateien umbenennen"),
+    ("rename.apply_folders", "Rename folders", "Ordner umbenennen"),
     ("rename.apply_one", "Rename {n} file", "{n} Datei umbenennen"),
     ("rename.progress", "{a} of {b} titles", "{a} von {b} Titeln"),
     ("rename.running", "Renaming. You can leave this page.", "Wird umbenannt. Du kannst die Seite verlassen."),
