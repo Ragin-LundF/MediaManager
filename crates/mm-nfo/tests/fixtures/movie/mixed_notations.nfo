@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+    <title>7</title>
+    <originaltitle>7</originaltitle>
+    <rating>5.9</rating>
+    <ratings>
+        <rating name="default" max="10" default="true">
+            <value>5.400000</value>
+            <votes>310</votes>
+        </rating>
+        <rating name="imdb">
+            <value>7.7</value>
+            <votes>54321</votes>
+        </rating>
+        <rating name="metascore" max="100">
+            <value>58</value>
+            <votes>9</votes>
+        </rating>
+    </ratings>
+    <year>2008</year>
+    <set>
+        Old Clocks
+        <name>Clockwork Collection</name>
+        <overview>Films about clocks</overview>
+    </set>
+    <top250>180</top250>
+    <votes>123</votes>
+    <plot>Seven clocks stop at the same minute.</plot>
+    <runtime>84</runtime>
+    <thumb aspect="poster" preview="https://images.example/small/m0.jpg">
+        https://images.example/full/m0.jpg
+    </thumb>
+    <thumb aspect="poster" preview="https://images.example/small/m1.jpg">
+        https://images.example/full/m1.jpg
+    </thumb>
+    <thumb aspect="poster" preview="https://images.example/small/m2.jpg">
+        https://images.example/full/m2.jpg
+    </thumb>
+    <thumb aspect="poster" preview="https://images.example/small/m3.jpg">
+        https://images.example/full/m3.jpg
+    </thumb>
+    <fanart>
+        <thumb preview="https://images.example/small/w0.jpg">
+            https://images.example/full/w0.jpg
+        </thumb>
+        <thumb preview="https://images.example/small/w1.jpg">
+            https://images.example/full/w1.jpg
+        </thumb>
+        <thumb preview="https://images.example/small/w2.jpg">
+            https://images.example/full/w2.jpg
+        </thumb>
+        <thumb preview="https://images.example/small/w3.jpg">
+            https://images.example/full/w3.jpg
+        </thumb>
+    </fanart>
+    <mpaa>ab 12</mpaa>
+    <certification>ab 12</certification>
+    <id>tt9900002</id>
+    <ids>
+        <entry>
+            <key>tmdb</key>
+            <value xsi:type="xs:int" xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">990002
+            </value>
+        </entry>
+        <entry>
+            <key>imdb</key>
+            <value xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">tt9900002
+            </value>
+        </entry>
+        <entry>
+            <key>trakt</key>
+            <value xsi:type="xs:int" xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">9902
+            </value>
+        </entry>
+    </ids>
+    <tmdbId>990002</tmdbId>
+    <country>Austria</country>
+    <premiered>09-10-2008</premiered>
+    <watched>true</watched>
+    <playcount>4</playcount>
+    <genre>Animation</genre>
+    <studio>Pendulum</studio>
+    <credits>Ruben Winter</credits>
+    <director>Ruben Winter</director>
+    <director>Anaïs Brücke</director>
+    <tag>CLOCKS</tag>
+    <tag>Vienna</tag>
+    <actor>
+        <name>Mara Winter</name>
+        <role>Keeper &quot;0&quot; &amp; Son</role>
+        <order>0</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Jonas Winter</name>
+        <role>Sailor 1</role>
+        <order>1</order>
+        <thumb>https://images.example/people/1.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Edda Winter</name>
+        <role>Sailor 2</role>
+        <order>2</order>
+        <thumb>https://images.example/people/2.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Tilo Winter</name>
+        <role>Sailor 3</role>
+        <order>3</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Ines Winter</name>
+        <role>Sailor 4</role>
+        <order>4</order>
+        <thumb>https://images.example/people/4.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Ruben Winter</name>
+        <role>Keeper &quot;5&quot; &amp; Son</role>
+        <order>5</order>
+        <thumb>https://images.example/people/5.jpg</thumb>
+    </actor>
+    <producer>
+        <name>Ines Lindqvist</name>
+        <role>Producer</role>
+    </producer>
+    <producer>
+        <name>Ruben Lindqvist</name>
+        <role>Producer</role>
+        <thumb>https://images.example/people/21.jpg</thumb>
+    </producer>
+    <producer>
+        <name>Zoë Lindqvist</name>
+        <role>Casting</role>
+    </producer>
+    <fileinfo>
+        <streamdetails>
+            <video>
+                <codec>h264</codec>
+                <aspect>1.78</aspect>
+                <width>1920</width>
+                <height>1080</height>
+                <durationinseconds>5040</durationinseconds>
+            </video>
+            <audio>
+                <codec>ac3</codec>
+                <language>eng</language>
+                <channels>6</channels>
+            </audio>
+            <audio>
+                <codec>dca</codec>
+                <language>deu</language>
+                <channels>6</channels>
+            </audio>
+            <subtitle>
+                <language>eng</language>
+            </subtitle>
+            <subtitle>
+                <language>fra</language>
+            </subtitle>
+            <subtitle>
+                <language>deu</language>
+            </subtitle>
+            <subtitle>
+                <language>fre</language>
+            </subtitle>
+            <subtitle>
+                <language>ger</language>
+            </subtitle>
+            <subtitle>
+                <language>eng</language>
+            </subtitle>
+        </streamdetails>
+    </fileinfo>
+</movie>

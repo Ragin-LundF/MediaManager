@@ -76,7 +76,7 @@ fn removed_values_do_not_come_back() {
 
 #[test]
 fn links_and_technical_data_stay_when_there_is_nothing_newer() {
-    let existing = String::from_utf8(fixture("movie/kodi17.0.nfo")).unwrap();
+    let existing = String::from_utf8(fixture("movie/kodi.nfo")).unwrap();
     let images = existing.matches("preview=").count();
     let written = rewrite(&existing, |nfo| nfo.artwork.clear());
     assert_eq!(written.matches("preview=").count(), images);
@@ -199,7 +199,7 @@ fn an_unreadable_file_is_not_replaced_silently() {
     assert!(movies::write(&nfo, Some(b" \n"), &all_servers()).is_ok());
 }
 
-/// Cuts and mutates real files: nothing panics, and whatever could be read is written as sound XML.
+/// Cuts and mutates whole files: nothing panics, and whatever could be read is written as sound XML.
 #[test]
 fn damaged_files_never_lead_to_broken_output() {
     let options = all_servers();
@@ -209,7 +209,7 @@ fn damaged_files_never_lead_to_broken_output() {
         usize::try_from(seed >> 8).unwrap() % below
     };
     let garbage: [&[u8]; 9] = [b"<", b">", b"&", b"\"", b"</", b"<!--", b"]]>", b"<![CDATA[", b"\xff\x00"];
-    for name in ["movie/kodi.nfo", "set_reference/MSmixed.nfo", "movie/emby_multiple_sets.nfo"] {
+    for name in ["movie/old_notations.nfo", "movie/mixed_notations.nfo", "movie/emby.nfo"] {
         let original = fixture(name);
         for _ in 0..300 {
             let mut bytes = original.clone();

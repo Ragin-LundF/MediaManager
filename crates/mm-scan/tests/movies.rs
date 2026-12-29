@@ -1,4 +1,4 @@
-//! Shapes of movie folders, most of them from tinyMediaManager's `testmovies`.
+//! Shapes of movie folders.
 
 mod common;
 

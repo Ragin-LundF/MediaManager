@@ -2,6 +2,7 @@
 # Builds target/release/MediaManager.app: release binary, Info.plist, icon, licences. Not notarized, so Gatekeeper asks on
 # the first launch (right-click > Open). Signed with the certificate of scripts/make-signing-cert.sh, so macOS keeps the
 # permissions across builds. Without it signed ad hoc, and macOS asks for them after every build.
+# With --dmg also target/release/MediaManager_<version>_aarch64.dmg, the name the Homebrew tap looks for.
 # Needs cargo-about: cargo install --locked cargo-about
 set -euo pipefail
 
@@ -21,7 +22,7 @@ licenses="$app/Contents/Resources/Licenses"
 mkdir -p "$app/Contents/MacOS" "$licenses"
 cp target/release/MediaManager "$app/Contents/MacOS/"
 cp crates/mediamanager/assets/icon/AppIcon.icns "$app/Contents/Resources/"
-cp NOTICE crates/mediamanager/assets/fonts/licenses/*.txt crates/mediamanager/assets/icons/LICENSE-LUCIDE.txt "$licenses/"
+cp crates/mediamanager/assets/fonts/licenses/*.txt crates/mediamanager/assets/icons/LICENSE-LUCIDE.txt "$licenses/"
 cargo about generate --locked --fail -m crates/mediamanager/Cargo.toml -c scripts/licenses/about.toml \
   -o "$licenses/THIRD-PARTY-NOTICES.txt" scripts/licenses/about.hbs
 
@@ -57,8 +58,25 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 identity="MediaManager Local Signing"
 ids="$(security find-identity -v -p codesigning)"
 if ! grep -qF "\"$identity\"" <<<"$ids"; then
+  [ -z "${MEDIAMANAGER_REQUIRE_SIGNING:-}" ] || { echo "error: no certificate \"$identity\" (run scripts/make-signing-cert.sh)" >&2; exit 1; }
   echo "warning: no certificate \"$identity\" (run scripts/make-signing-cert.sh), signing ad hoc" >&2
   identity=-
 fi
 codesign --force --sign "$identity" "$app"
 echo "Built $app ($version)"
+
+if [ "${1:-}" = "--dmg" ]; then
+  stage="$(mktemp -d)"
+  trap 'rm -rf "$stage"' EXIT
+  cp -R "$app" "$stage/"
+  ln -s /Applications "$stage/Applications"
+  dmg="target/release/MediaManager_${version}_aarch64.dmg"
+  rm -f "$dmg"
+  # `diskutil image` replaces hdiutil from macOS 27 on.
+  if diskutil image create from --help >/dev/null 2>&1; then
+    diskutil image create from --format UDZO --volumeName MediaManager "$stage" "$dmg" >/dev/null
+  else
+    hdiutil create -volname MediaManager -srcfolder "$stage" -format UDZO "$dmg" >/dev/null
+  fi
+  echo "Built $dmg"
+fi

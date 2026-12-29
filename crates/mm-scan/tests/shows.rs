@@ -1,4 +1,4 @@
-//! Shapes of show folders, most of them from tinyMediaManager's `testtvshows`.
+//! Shapes of show folders.
 
 mod common;
 

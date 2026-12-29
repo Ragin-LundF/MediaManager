@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<episodedetails>
+    <title>High Tide (1)</title>
+    <showtitle>Harbour Nights</showtitle>
+    <ratings>
+        <rating name="default" max="10" default="true">
+            <value>8.000000</value>
+            <votes>2</votes>
+        </rating>
+    </ratings>
+    <userrating>0</userrating>
+    <top250>0</top250>
+    <season>1</season>
+    <episode>1</episode>
+    <displayseason>1</displayseason>
+    <displayepisode>1</displayepisode>
+    <outline></outline>
+    <plot>A crate without papers arrives with the tide, and nobody
+        wants to sign for it.
+    </plot>
+    <tagline></tagline>
+    <runtime>45</runtime>
+    <thumb>http://thetvdb.com/banners/episodes/990/990101.jpg</thumb>
+    <mpaa>TV-PG</mpaa>
+    <playcount>0</playcount>
+    <lastplayed></lastplayed>
+    <id>990101</id>
+    <uniqueid type="unknown" default="true">990101</uniqueid>
+    <genre>Crime</genre>
+    <credits>Jonas Okafor</credits>
+    <director>Edda Okafor</director>
+    <premiered>1991-09-02</premiered>
+    <year>1991</year>
+    <status></status>
+    <code></code>
+    <aired>1991-09-02</aired>
+    <studio>Channel Nine (NO)</studio>
+    <trailer></trailer>
+    <actor>
+        <name>Mara Winter</name>
+        <role>Keeper &quot;0&quot; &amp; Son</role>
+        <order>0</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Jonas Winter</name>
+        <role>Sailor 1</role>
+        <order>1</order>
+        <thumb>https://images.example/people/1.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Edda Winter</name>
+        <role>Sailor 2</role>
+        <order>2</order>
+        <thumb>https://images.example/people/2.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Tilo Winter</name>
+        <role>Sailor 3</role>
+        <order>3</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Ines Winter</name>
+        <role>Sailor 4</role>
+        <order>4</order>
+        <thumb>https://images.example/people/4.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Ruben Winter</name>
+        <role>Keeper &quot;5&quot; &amp; Son</role>
+        <order>5</order>
+        <thumb>https://images.example/people/5.jpg</thumb>
+    </actor>
+    <resume>
+        <position>0.000000</position>
+        <total>0.000000</total>
+    </resume>
+    <dateadded>2015-02-03 04:05:06</dateadded>
+</episodedetails>
+<episodedetails>
+    <title>High Tide (2)</title>
+    <showtitle>Harbour Nights</showtitle>
+    <ratings>
+        <rating name="default" max="10" default="true">
+            <value>8.000000</value>
+            <votes>2</votes>
+        </rating>
+    </ratings>
+    <userrating>0</userrating>
+    <top250>0</top250>
+    <season>1</season>
+    <episode>2</episode>
+    <displayseason>1</displayseason>
+    <displayepisode>2</displayepisode>
+    <outline></outline>
+    <plot>A crate without papers arrives with the tide, and nobody
+        wants to sign for it.
+    </plot>
+    <tagline></tagline>
+    <runtime>45</runtime>
+    <thumb>http://thetvdb.com/banners/episodes/990/990102.jpg</thumb>
+    <mpaa>TV-PG</mpaa>
+    <playcount>1</playcount>
+    <lastplayed></lastplayed>
+    <id>990102</id>
+    <uniqueid type="unknown" default="true">990102</uniqueid>
+    <genre>Crime</genre>
+    <credits>Jonas Okafor</credits>
+    <director>Edda Okafor</director>
+    <premiered>1991-09-02</premiered>
+    <year>1991</year>
+    <status></status>
+    <code></code>
+    <aired>1991-09-02</aired>
+    <studio>Channel Nine (NO)</studio>
+    <trailer></trailer>
+    <actor>
+        <name>Mara Winter</name>
+        <role>Keeper &quot;0&quot; &amp; Son</role>
+        <order>0</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Jonas Winter</name>
+        <role>Sailor 1</role>
+        <order>1</order>
+        <thumb>https://images.example/people/1.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Edda Winter</name>
+        <role>Sailor 2</role>
+        <order>2</order>
+        <thumb>https://images.example/people/2.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Tilo Winter</name>
+        <role>Sailor 3</role>
+        <order>3</order>
+        <thumb></thumb>
+    </actor>
+    <actor>
+        <name>Ines Winter</name>
+        <role>Sailor 4</role>
+        <order>4</order>
+        <thumb>https://images.example/people/4.jpg</thumb>
+    </actor>
+    <actor>
+        <name>Ruben Winter</name>
+        <role>Keeper &quot;5&quot; &amp; Son</role>
+        <order>5</order>
+        <thumb>https://images.example/people/5.jpg</thumb>
+    </actor>
+    <resume>
+        <position>0.000000</position>
+        <total>0.000000</total>
+    </resume>
+    <dateadded>2015-02-03 04:05:06</dateadded>
+</episodedetails>

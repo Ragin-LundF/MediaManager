@@ -368,3 +368,16 @@ the permissions for folders and network drives. Without it the app is signed ad 
 right-click > Open. It needs `cargo install --locked cargo-about`, which collects the licences of all libraries; a licence
 that is not in `scripts/licenses/about.toml` stops it. After changing the icon, `crates/mediamanager/assets/icon/AppIcon.svg`, run
 `scripts/make-icon.sh` (needs Inkscape).
+
+## Publish a release
+
+The GitHub runners cannot build the app, so releases are built on a Mac:
+
+1. Set `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and give `CHANGELOG.md` a section
+   `## <version> - <date>`. It becomes the text of the release. Commit.
+2. `git tag -a v<version> -m v<version> && git push origin main v<version>`
+3. `scripts/publish-release.sh` builds and signs the DMG and publishes the release. It stops when the files differ from the
+   tag or the certificate is missing.
+
+The [Homebrew tap](https://github.com/Ragin-LundF/homebrew-tap) follows within an hour, or right away with its workflow
+**Update casks**.

@@ -1,8 +1,7 @@
 # MediaManager
 
 A native macOS app that keeps large movie and TV collections in order: metadata, NFO files, artwork and file names for
-Plex, Emby, Jellyfin and Kodi. Written in Rust, after the ideas of
-[tinyMediaManager](https://www.tinymediamanager.org).
+Plex, Emby, Jellyfin and Kodi. Written in Rust.
 
 | | |
 |---|---|
@@ -51,8 +50,17 @@ All titles and posters in the pictures are invented (demo mode).
 
 ## Start
 
-There is no download yet. [Build the app](docs/developer.md#build-the-app), or try it on invented data, without touching
-any file: `MEDIAMANAGER_DEMO=lib/movies cargo run --release -p mediamanager`.
+On a Mac with Apple Silicon, with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask ragin-lundf/tap/mediamanager
+```
+
+Or take the DMG from the [releases](https://github.com/Ragin-LundF/MediaManager/releases). The app is not signed with an
+Apple developer certificate. macOS refuses the first start: open **System Settings › Privacy & Security** and choose
+**Open Anyway**.
+
+You can also [build the app](docs/developer.md#build-the-app) yourself, or try it on invented data, without touching any file: `MEDIAMANAGER_DEMO=lib/movies cargo run --release -p mediamanager`.
 
 At the first start, choose your media servers and add a folder. The scan reads what is there and changes nothing. With
 [ffmpeg](https://ffmpeg.org) installed (`brew install ffmpeg`), MediaManager also reads resolution, codecs and languages.
@@ -243,5 +251,4 @@ Metadata by [TMDB](https://www.themoviedb.org), [TheTVDB](https://www.thetvdb.co
 [TheAudioDB](https://www.theaudiodb.com) and [Discogs](https://www.discogs.com), ratings by
 [OMDb](https://www.omdbapi.com) (CC BY-NC), subtitles by [OpenSubtitles.com](https://www.opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
 This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
-Fonts and libraries: `Contents/Resources/Licenses` in the app, and
-[NOTICE](NOTICE) for test data.
+Fonts and libraries: `Contents/Resources/Licenses` in the app.

@@ -1,2 +1,2 @@
 allow-unwrap-in-tests = true
-doc-valid-idents = ["IMDb", "OMDb", "TVmaze", "TheTVDB", "OpenSubtitles", "YouTube", "MediaManager", "MusicBrainz", "WavPack", "TheAudioDB", "tinyMediaManager", ".."]
+doc-valid-idents = ["IMDb", "OMDb", "TVmaze", "TheTVDB", "OpenSubtitles", "YouTube", "MediaManager", "MusicBrainz", "WavPack", "TheAudioDB", ".."]

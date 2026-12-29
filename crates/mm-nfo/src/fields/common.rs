@@ -144,7 +144,7 @@ pub fn write_lock(root: &mut Element, locked: bool, existing: Option<&Element>, 
     }
 }
 
-/// The names tinyMediaManager uses.
+/// The names found in the `source` element of existing files.
 const SOURCES: [(&str, MediaSource); 17] = [
     ("UHD_BLURAY", MediaSource::UhdBluray),
     ("BLURAY", MediaSource::Bluray),

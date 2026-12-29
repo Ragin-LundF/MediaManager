@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!-- created on 2015-05-05 10:11:12 -->
+<movie>
+    <title>7</title>
+    <originaltitle>7</originaltitle>
+    <sorttitle>7</sorttitle>
+    <rating>5.9</rating>
+    <epbookmark>0.000000</epbookmark>
+    <year>2008</year>
+    <top250>180</top250>
+    <set>Clockwork Collection</set>
+    <votes>2,417</votes>
+    <outline>Seven clocks stop at the same minute, and only an apprentice
+        hears them tick...
+    </outline>
+    <plot>Seven clocks stop at the same minute, and only an apprentice hears
+        them tick. Whoever winds them again has to give up an hour of their own.
+    </plot>
+    <tagline>Time is borrowed.</tagline>
+    <runtime>84</runtime>
+    <thumb>https://images.example/full/seven.jpg</thumb>
+    <fanart>https://images.example/full/seven-wide.jpg</fanart>
+    <mpaa>Rated PG-13</mpaa>
+    <certification>US:PG-13 / US:Rated PG-13</certification>
+    <lastplayed>2015-04-30</lastplayed>
+    <id>tt9900002</id>
+    <ids>
+        <entry>
+            <key>trakt</key>
+            <value xsi:type="xs:int" xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">9902
+            </value>
+        </entry>
+    </ids>
+    <tmdbId>990002</tmdbId>
+    <country>Austria</country>
+    <premiered>2008-10-09</premiered>
+    <status>status</status>
+    <code>code</code>
+    <playcount>1</playcount>
+    <genre>Animation</genre>
+    <genre>Fantasy</genre>
+    <studio>Pendulum, inc</studio>
+    <studio>Escapement Pictures</studio>
+    <credits>Ruben Winter</credits>
+    <credits>Anaïs Brücke</credits>
+    <director>Ruben Winter</director>
+    <tag>CLOCKS</tag>
+    <actor>
+        <name>Mara Winter</name>
+        <role>7 (voice)</role>
+        <thumb>https://images.example/people/0.jpg</thumb>
+        <profile>https://www.themoviedb.org/person/990100</profile>
+    </actor>
+    <actor>
+        <name>Jonas Winter</name>
+        <role>3 (voice)</role>
+    </actor>
+    <producer>
+        <name>Ines Lindqvist</name>
+        <role>Producer</role>
+    </producer>
+    <producer>
+        <name>Ruben Lindqvist</name>
+        <role>Producer</role>
+        <thumb>https://images.example/people/21.jpg</thumb>
+    </producer>
+    <producer>
+        <name>Zoë Lindqvist</name>
+        <role>Producer</role>
+    </producer>
+    <producer>
+        <name>Karl Lindqvist</name>
+        <role>Producer</role>
+        <thumb>https://images.example/people/23.jpg</thumb>
+    </producer>
+    <producer>
+        <name>Mara Brandt</name>
+        <role>Casting</role>
+    </producer>
+    <languages>German</languages>
+    <trailer>https://www.youtube.com/watch?v=bbbbbbbbbbb</trailer>
+    <showlink>Harbour Nights</showlink>
+    <fileinfo>
+        <streamdetails>
+            <video>
+                <width>0</width>
+                <height>0</height>
+                <durationinseconds>0</durationinseconds>
+            </video>
+        </streamdetails>
+    </fileinfo>
+    <resume>
+        <position>321.000000</position>
+        <total>5040.000000</total>
+    </resume>
+    <dateadded>2015-05-01 12:13:14</dateadded>
+</movie>

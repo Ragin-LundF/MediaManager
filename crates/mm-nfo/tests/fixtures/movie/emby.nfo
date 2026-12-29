@@ -1,0 +1,114 @@
+﻿<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<movie>
+    <plot>
+        <![CDATA[Forty nights after the last ferry, <someone> rings the bell on the far shore & waits.]]></plot>
+    <outline><![CDATA[Nobody rows at night. He isn't nobody.]]></outline>
+    <lockdata>false</lockdata>
+    <dateadded>2021-06-07 08:09:10</dateadded>
+    <title>40 Nights Across</title>
+    <originaltitle>40 Nights Across</originaltitle>
+    <actor>
+        <name>Mara Winter</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990100</tmdbid>
+    </actor>
+    <actor>
+        <name>Jonas Winter</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990101</tmdbid>
+    </actor>
+    <actor>
+        <name>Edda Winter</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990102</tmdbid>
+    </actor>
+    <actor>
+        <name>Tilo Winter</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990103</tmdbid>
+    </actor>
+    <actor>
+        <name>Ines Winter</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990104</tmdbid>
+    </actor>
+    <actor>
+        <name>Ruben Winter</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990105</tmdbid>
+    </actor>
+    <actor>
+        <name>Zoë Winter</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990106</tmdbid>
+    </actor>
+    <actor>
+        <name>Karl Winter</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990107</tmdbid>
+    </actor>
+    <actor>
+        <name>Mara Okafor</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990108</tmdbid>
+    </actor>
+    <actor>
+        <name>Jonas Okafor</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990109</tmdbid>
+    </actor>
+    <actor>
+        <name>Edda Okafor</name>
+        <role>The ferryman's sister</role>
+        <type>Actor</type>
+        <tmdbid>990110</tmdbid>
+    </actor>
+    <actor>
+        <name>Tilo Okafor</name>
+        <role>Ferryman</role>
+        <type>Actor</type>
+        <tmdbid>990111</tmdbid>
+    </actor>
+    <director tmdbid="990150">Jonas Lindqvist</director>
+    <trailer>plugin://plugin.video.youtube/?action=play_video&amp;videoid=ccccccccccc</trailer>
+    <trailer>plugin://plugin.video.youtube/?action=play_video&amp;videoid=ddddddddddd</trailer>
+    <rating>7.1</rating>
+    <year>2003</year>
+    <sorttitle>40 Nights Across</sorttitle>
+    <mpaa>R</mpaa>
+    <imdbid>tt9900003</imdbid>
+    <tmdbid>990003</tmdbid>
+    <premiered>2003-11-06</premiered>
+    <releasedate>2003-11-06</releasedate>
+    <criticrating>81</criticrating>
+    <tagline>Nobody rows at night. He isn't nobody.</tagline>
+    <country>Ireland</country>
+    <genre>Horror</genre>
+    <genre>Thriller</genre>
+    <studio>Far Shore</studio>
+    <set tmdbcolid="9903">
+        <name>Nights/Days Across Collection</name>
+    </set>
+    <set>
+        <name>Rivers</name>
+    </set>
+    <set>
+        <name>Autumn Evenings</name>
+    </set>
+    <uniqueid type="Tmdb">990003</uniqueid>
+    <uniqueid type="Imdb">tt9900003</uniqueid>
+    <id>tt9900003</id>
+    <fileinfo>
+        <streamdetails/>
+    </fileinfo>
+</movie>

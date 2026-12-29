@@ -28,7 +28,7 @@ pub fn read(root: &Element, subject: Subject) -> Vec<ExternalId> {
     {
         add(&mut ids, provider(None, &value, subject), value);
     }
-    // Written by old versions of tinyMediaManager.
+    // An old notation, found in existing files.
     for entry in root.children_named("ids").flat_map(Element::children) {
         if let (Some(key), Some(value)) = (entry.child_text("key"), entry.child_text("value")) {
             add(&mut ids, Provider::from(key), value);
