@@ -51,7 +51,7 @@ impl ArtworkPage {
         let sizes: Vec<Size<_>> = rows
             .rows
             .iter()
-            .map(|row| if matches!(row, Row::Heading(..)) { HEADING } else { height + CAPTION })
+            .map(|row| if matches!(row, Row::Heading(..) | Row::InFiles(_)) { HEADING } else { height + CAPTION })
             .map(|height| size(px(0.), px(height)))
             .collect();
         let list = v_virtual_list(cx.entity(), "artwork", Rc::new(sizes), move |page, range, window, cx| {
@@ -77,8 +77,12 @@ impl ArtworkPage {
     ) -> AnyElement {
         let theme = theme(cx);
         match &rows.rows[row] {
-            Row::Heading(code, count) => {
-                let name = code.as_deref().map_or_else(|| t("artwork.no_text").to_owned(), language);
+            heading @ (Row::Heading(_, count) | Row::InFiles(count)) => {
+                let name = match heading {
+                    Row::InFiles(_) => t("artwork.in_files").to_owned(),
+                    Row::Heading(Some(code), _) => language(code),
+                    _ => t("artwork.no_text").to_owned(),
+                };
                 div()
                     .flex()
                     .items_end()

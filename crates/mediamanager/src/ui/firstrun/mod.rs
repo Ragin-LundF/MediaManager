@@ -21,7 +21,7 @@ use crate::ui::settings::{
 };
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::empty;
 use crate::ui::widgets::shelf::board;
 use shelf::spines;
@@ -63,7 +63,7 @@ pub struct FirstRun {
     step: Step,
     servers: Entity<ServersPane>,
     new: Entity<NewLibrary>,
-    /// Built for its step only, because it asks the keychain.
+    /// Built for its step only, because it reads the keys.
     key: Option<Entity<KeyField>>,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -167,7 +167,7 @@ impl FirstRun {
             Step::Key => div()
                 .child(heading(t("firstrun.key_title"), t("firstrun.key_text"), h1, cx))
                 .children(self.key.clone())
-                .child(div().mt(px(12.)).child(explanation(t("settings.keychain"), cx)))
+                .child(div().mt(px(12.)).child(explanation(t("settings.key_storage"), cx)))
                 .into_any_element(),
         }
     }
@@ -251,7 +251,7 @@ impl Render for FirstRun {
             let nothing = empty(t("offline.empty"), t("offline.empty_text"), false, Vec::new(), cx);
             return div()
                 .debug_selector(|| "offline-empty".into())
-                .track_focus(&self.focus)
+                .focus_area("offline-empty", t("offline.empty"), &self.focus)
                 .size_full()
                 .flex()
                 .child(nothing);
@@ -271,7 +271,7 @@ impl Render for FirstRun {
         let has_shelf = window.viewport_size().height >= px(800.);
         div()
             .debug_selector(|| "first-run".into())
-            .track_focus(&self.focus)
+            .focus_area("first-run", t("firstrun.title"), &self.focus)
             .on_action(cx.listener(|view, _: &Primary, window, cx| view.next(window, cx)))
             .on_action(cx.listener(|view, _: &Back, window, cx| view.back(window, cx)))
             .size_full()

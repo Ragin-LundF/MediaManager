@@ -16,6 +16,7 @@ mod media_servers;
 mod musicbrainz;
 mod omdb;
 mod opensubtitles;
+mod progress;
 mod provider;
 mod text;
 mod theaudiodb;
@@ -42,6 +43,7 @@ pub use opensubtitles::{
     OPENSUBTITLES_ATTRIBUTION, OPENSUBTITLES_KEY_URL, OPENSUBTITLES_URL, OpenSubtitles, SubtitleHit, SubtitleQuery,
     SubtitleQuota,
 };
+pub use progress::{SearchListener, SearchStep, listen, report};
 pub use provider::{
     ArtworkProvider, ArtworkTarget, MovieProvider, MovieSetProvider, MusicProvider, Numbering, QueryTrack,
     RatingProvider, ScrapeLocale, SearchQuery, ShowProvider,

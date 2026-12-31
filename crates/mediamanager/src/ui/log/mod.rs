@@ -15,7 +15,7 @@ use crate::app::logbook::{Detail, Entry, Logbook, Mark, file_text, more_problems
 use crate::ui::confirm::{bar, kind_color, kind_name};
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, Segment, icon, segments};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, Segment, icon, segments};
 use crate::ui::widgets::{crumb_with, empty, toast};
 
 const PADDING: f32 = 20.;
@@ -163,7 +163,7 @@ impl Render for LogPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tools = self.tools(cx);
         div()
-            .track_focus(&self.focus)
+            .focus_area("log-page", t("logbook.title"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

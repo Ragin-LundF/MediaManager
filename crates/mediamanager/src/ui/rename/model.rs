@@ -231,6 +231,7 @@ pub fn reason_key(reason: ConflictReason) -> &'static str {
         ConflictReason::CannotMove => "rename.why_stuck",
         ConflictReason::NotOneAlbum => "rename.why_not_one",
         ConflictReason::MisleadingName => "rename.why_misleading",
+        ConflictReason::LosesDisc => "rename.why_disc",
         ConflictReason::Listed => "rename.why_listed",
     }
 }

@@ -93,8 +93,8 @@ pub const TEXTS: &[Text] = &[
     ("confirm.images", "Get images for {n} titles?", "Bilder für {n} Titel laden?"),
     (
         "confirm.images_text",
-        "Missing images are downloaded and written into the media folders.",
-        "Fehlende Bilder werden geladen und in die Medienordner geschrieben.",
+        "Missing images are downloaded, or taken from the music files, and written into the media folders.",
+        "Fehlende Bilder werden geladen oder aus den Musikdateien genommen und in die Medienordner geschrieben.",
     ),
     ("confirm.images_stay", "Images that are there stay.", "Vorhandene Bilder bleiben."),
     (

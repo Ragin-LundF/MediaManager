@@ -1,4 +1,4 @@
-//! Connections to media servers and to Trakt. Tokens are not here: they live in the OS keychain.
+//! Connections to media servers and to Trakt. Tokens are not here: they are in a file of their own.
 
 use std::path::{Path, PathBuf};
 

@@ -36,7 +36,7 @@ use crate::ui::library::{LibraryView, drive_notice, play_time, tag_problem_text}
 use crate::ui::movie::library_color;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, icon};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, icon};
 use crate::ui::widgets::media::{Fact, facts, file_path, link, open_file, reveal};
 use crate::ui::widgets::shelf::{gap_text, poster_or_sleeve};
 use crate::ui::widgets::{Column, ROW_HEIGHT, cell, table_row, toast};
@@ -312,9 +312,8 @@ impl AlbumPage {
         let menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| page.read(cx).menu(menu, cx);
         div().relative().flex_1().min_w_0().h_full().child(
             div()
-                .id("tracks")
+                .focus_area("tracks", t("music.tracks"), &self.tracks_focus)
                 .debug_selector(|| "tracks".into())
-                .track_focus(&self.tracks_focus)
                 // A track under the pointer chooses itself after this; elsewhere there is no menu.
                 .capture_any_mouse_down(cx.listener(|page, event: &MouseDownEvent, _, cx| {
                     if event.button == MouseButton::Right {
@@ -626,7 +625,7 @@ impl Render for AlbumPage {
         };
         div()
             .debug_selector(|| "album-page".into())
-            .track_focus(&self.focus)
+            .focus_area("album-page", t("music.album"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

@@ -209,7 +209,7 @@ fn a_picked_subtitle_is_written_as_shown_and_downloaded_once() {
 }
 
 #[test]
-fn the_keys_are_needed_and_stay_in_the_keychain() {
+fn the_keys_are_needed_and_stay_with_the_secrets() {
     let (fixture, library, item, _) = heat(&[("Heat (1995)/Heat.mkv", "video")]);
     let job = fixture.app.start_subtitles(library, vec![item]);
     assert_eq!(fixture.end_of(job), JobState::Failed);

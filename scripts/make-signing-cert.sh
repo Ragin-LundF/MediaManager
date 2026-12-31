@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time setup: creates the self-signed "MediaManager Local Signing" certificate in the login keychain.
 # package-app.sh signs with it, so macOS takes every build for the same app and keeps its permissions for folders
-# and network drives. The keychain still asks once per build: it goes by the build unless Apple issued the certificate.
+# and network drives.
 set -euo pipefail
 
 name="MediaManager Local Signing"

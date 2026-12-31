@@ -66,7 +66,7 @@ process may not have ended.
 A backup is a copy of the database (`VACUUM INTO`) with a table `backup` that holds `looks.json`. `read_backup` copies the
 file to `restore.new`, checks it (size, version, integrity, and before anything is written the same `sqlite_schema` as a new
 database of that version, with the code of every trigger) and takes away what could do harm: the paths of `ffprobe` and
-`yt-dlp`, and addresses of servers this keychain has a key for. `accept_backup` renames the folder to `restore`; the next
+`yt-dlp`, and addresses of servers this computer has a key for. `accept_backup` renames the folder to `restore`; the next
 `App::open` exchanges the files before anybody uses them and forgets the permissions of commands. A present database that
 cannot be opened goes to `backups/damaged-…` with its `-wal` and `-shm`; a backup that could not be restored stays in
 `restore.failed`. A new setting that starts a program or sends a secret somewhere belongs in `distrust`
@@ -163,6 +163,9 @@ takes the first number that is free on the disk.
 An artwork job never replaces a file the library does not know (`ErrorCode::Changed`), and after another match it only
 trashes extra backdrops whose names the app gives itself, and only when it has new ones.
 
+Covers inside music files (`artwork/embedded.rs`) are candidates like all others. Their address, `in-track:<file>:<hash>`,
+is read from the file again when it is needed; `embedded::load` is the one place that loads an image of a candidate.
+
 ## The log on screen
 
 `App::take_records` gives what happened since the last call: jobs that ended, with problems and files, and files that
@@ -206,8 +209,11 @@ nothing new.
 
 `mm-files/src/mp3` changes single text frames and copies all other bytes; `lofty` would drop what it does not know, so it
 only reads: before, and as a second opinion on the result (`check.rs`). `patch.rs` makes the new file in memory. What is
-unclear about a file is a `Refusal`, never a guess. `replace.rs` saves the old tags, writes a copy beside the file, reads it
-back, compares the file with what was shown, and renames the copy over it. It stays the only way to write music files.
+unclear about a file is a `Refusal`, never a guess. The preview reads only the start and the end of a file (`ends.rs`).
+`replace.rs` reads the whole file, compares it with what was shown and saves the old tags. If the new tag is as long as the
+old one, it overwrites only the tags and reads them back: on a network drive that takes a fraction of the time. A write that
+is cut off leaves a mix of both tags, and `recover_tags` puts the old ones back. Otherwise it writes a copy beside the file,
+reads that back and renames it over the file. It stays the only way to write music files.
 
 On a network drive macOS makes that rename in two steps, so a `.mm-write-*.tmp` in a music library can be the only copy of
 a song. Never delete one there. So `mm-app/src/tags` notes each write in `tag-backups/<time>/run.json` before it starts, and calls
@@ -363,6 +369,11 @@ cargo test -p mm-probe -- --ignored                             # the real ffpro
 Run `scripts/make-signing-cert.sh` once: it makes a certificate of your own, "MediaManager Local Signing", in the login
 keychain, and macOS asks for your password to trust it. Builds that are signed with it count as the same app, so macOS keeps
 the permissions for folders and network drives. Without it the app is signed ad hoc.
+
+API keys and logins are in `keys.json` in the config folder (`KeyFile` in `mm-app/src/settings.rs`), not in the keychain:
+that goes by the single build unless Apple issued the certificate, so it asked again after each update. The file is only
+readable for its owner, but any program of that user can read it. What older versions left in the keychain moves over when
+it is first needed.
 
 `scripts/package-app.sh` writes `target/release/MediaManager.app`. It is not notarized: on another Mac the first start needs
 right-click > Open. It needs `cargo install --locked cargo-about`, which collects the licences of all libraries; a licence

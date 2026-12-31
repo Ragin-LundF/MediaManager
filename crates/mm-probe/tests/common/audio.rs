@@ -61,3 +61,19 @@ pub fn flac(tags: &Tags<'_>, seconds: u32) -> Vec<u8> {
     }
     file
 }
+
+/// Puts a picture into the tag of an [`mp3`]. `kind`: 3 is the front, 4 the back, 0 anything.
+#[allow(dead_code, reason = "not every test has pictures")]
+pub fn with_picture(mut mp3: Vec<u8>, kind: u8, image: &[u8]) -> Vec<u8> {
+    let size = mp3[6..10].iter().fold(0, |size, byte| size << 7 | usize::from(*byte));
+    let mut content = b"\0image/png\0".to_vec();
+    content.extend([kind, 0]);
+    content.extend(image);
+    let mut frame = b"APIC".to_vec();
+    frame.extend(synchsafe(content.len()));
+    frame.extend([0, 0]);
+    frame.extend(content);
+    mp3[6..10].copy_from_slice(&synchsafe(size + frame.len()));
+    mp3.splice(10..10, frame);
+    mp3
+}

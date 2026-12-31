@@ -17,7 +17,7 @@ use crate::app::backend;
 use crate::app::commands::{self, Command};
 use crate::app::i18n::{t, tr};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::{choices, pick_row, toast_problem};
 
 struct Merge {
@@ -112,7 +112,7 @@ impl Render for Merge {
         });
         div()
             .debug_selector(|| "merge-list".into())
-            .track_focus(&self.focus)
+            .focus_area("merge-list", t("merge.title"), &self.focus)
             .flex()
             .flex_col()
             .child(

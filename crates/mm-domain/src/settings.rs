@@ -1,4 +1,4 @@
-//! Settings of the app. API keys are not here: they live in the OS keychain.
+//! Settings of the app. API keys are not here: they are in a file of their own.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -69,6 +69,12 @@ fn units(text: &[u8], unit: fn([u8; 2]) -> u16) -> Option<Vec<u16>> {
     matches!(rest, [] | [0]).then(|| units.iter().copied().map(unit).collect())
 }
 
+/// Of the whole tag at the start of `file`, as far as its header says one.
+pub fn length(file: &[u8]) -> usize {
+    let Some(&[b'I', b'D', b'3', _, _, _, size @ ..]) = file.first_chunk::<HEADER>() else { return 0 };
+    from_syncsafe(size).map_or(0, |size| HEADER + size)
+}
+
 /// `None` when the file does not begin with such a tag.
 pub fn read(file: &[u8]) -> Result<Option<Tag<'_>>, Refusal> {
     let Some((header, rest)) = file.split_first_chunk::<HEADER>() else { return Ok(None) };

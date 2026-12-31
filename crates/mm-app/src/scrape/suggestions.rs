@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mm_domain::ids::ItemRef;
 use mm_domain::metadata::ExternalId;
 use mm_domain::scraped::SearchResult;
 use mm_nfo::NfoError;
-use mm_providers::{ProviderError, ScrapeLocale, SearchQuery};
+use mm_providers::{ProviderError, ScrapeLocale, SearchListener, SearchQuery, SearchStep, listen, report};
 
 use super::identify::{self, Source};
 use super::{best, music};
@@ -36,39 +36,53 @@ impl Suggestions {
 impl App {
     /// The likeliest titles for a movie, show, album or artist, best first.
     pub fn suggestions(&self, item: ItemRef) -> Reply<Vec<SearchResult>> {
-        self.run(move |core| {
-            let query = match item {
-                ItemRef::Album(_) | ItemRef::Artist(_) => music::query_of(core, item)?,
-                ItemRef::Movie(id) => core.store.movie(id)?.map(|movie| identify::movie_query(&movie)),
-                ItemRef::Show(id) => core.store.show(id)?.map(|show| identify::show_query(&show)),
-                _ => None,
-            };
-            let query = query.ok_or(Error::NotFound)?;
-            let known = core.suggestions.of(item, &query);
-            let mut results = match known {
-                Some(results) => results,
-                None if music::is_music(&[item]) => music::suggest(core, item)?,
-                None => search(core, item, &query)?,
-            };
-            if let ItemRef::Artist(artist) = item {
-                music::add_pictures(core, artist, &mut results)?;
-            }
-            core.suggestions.keep(item, query, results.clone());
-            Ok(results)
-        })
+        self.suggestions_with(item, Arc::new(|_| ()))
+    }
+
+    /// Like [`Self::suggestions`], and tells `listener` how far it is.
+    pub fn suggestions_with(&self, item: ItemRef, listener: SearchListener) -> Reply<Vec<SearchResult>> {
+        self.run(move |core| listen(listener, || suggest(core, item)))
     }
 
     /// Searches the provider for an item. The title can also be a link or an id: `tt0113277`, `tmdb-949`, or a link to
     /// IMDb, TMDB, TVDB or `TVmaze`; for music one to `MusicBrainz`, `TheAudioDB` or Discogs.
     pub fn search(&self, item: ItemRef, query: SearchQuery) -> Reply<Vec<SearchResult>> {
+        self.search_with(item, query, Arc::new(|_| ()))
+    }
+
+    /// Like [`Self::search`], and tells `listener` how far it is.
+    pub fn search_with(&self, item: ItemRef, query: SearchQuery, listener: SearchListener) -> Reply<Vec<SearchResult>> {
         self.run(move |core| {
-            let mut results = search(core, item, &query)?;
-            if let ItemRef::Artist(artist) = item {
-                music::add_pictures(core, artist, &mut results)?;
-            }
-            Ok(results)
+            listen(listener, || {
+                let mut results = search(core, item, &query)?;
+                if let ItemRef::Artist(artist) = item {
+                    music::add_pictures(core, artist, &mut results)?;
+                }
+                Ok(results)
+            })
         })
     }
+}
+
+fn suggest(core: &Core, item: ItemRef) -> Result<Vec<SearchResult>> {
+    let query = match item {
+        ItemRef::Album(_) | ItemRef::Artist(_) => music::query_of(core, item)?,
+        ItemRef::Movie(id) => core.store.movie(id)?.map(|movie| identify::movie_query(&movie)),
+        ItemRef::Show(id) => core.store.show(id)?.map(|show| identify::show_query(&show)),
+        _ => None,
+    };
+    let query = query.ok_or(Error::NotFound)?;
+    let known = core.suggestions.of(item, &query);
+    let mut results = match known {
+        Some(results) => results,
+        None if music::is_music(&[item]) => music::suggest(core, item)?,
+        None => search(core, item, &query)?,
+    };
+    if let ItemRef::Artist(artist) = item {
+        music::add_pictures(core, artist, &mut results)?;
+    }
+    core.suggestions.keep(item, query, results.clone());
+    Ok(results)
 }
 
 fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<SearchResult>> {
@@ -85,6 +99,7 @@ fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<SearchR
         Source::Movies(core.movie_provider(&scope.settings)?)
     };
     let ids = ids_in(&query.title, is_show);
+    report(SearchStep::Searching(source.provider()));
     let results = core.jobs.runtime().block_on(async {
         for id in &ids {
             match source.lookup(id, &locale).await {
@@ -94,6 +109,7 @@ fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<SearchR
         }
         if ids.is_empty() { source.search(query, &locale).await.map(best) } else { Ok(Vec::new()) }
     });
+    report(results.as_ref().map_or(SearchStep::Failed, |results| SearchStep::Found(results.len())));
     Ok(results?)
 }
 

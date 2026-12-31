@@ -25,7 +25,7 @@ use crate::app::library_data::LibraryData;
 use crate::ui::confirm::{Question, choose};
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, focus_ring};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, focus_ring};
 use crate::ui::widgets::{crumb, empty};
 pub use list::tick;
 use list::{Row, rows};
@@ -419,7 +419,7 @@ impl Render for CleanUpPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_libraries = libraries(cx).next().is_some();
         div()
-            .track_focus(&self.focus)
+            .focus_area("cleanup-page", t("cleanup.start"), &self.focus)
             .on_action(cx.listener(|page, _: &MoveDown, window, cx| page.step(true, window, cx)))
             .on_action(cx.listener(|page, _: &MoveUp, window, cx| page.step(false, window, cx)))
             .on_action(cx.listener(|page, _: &MoveRight, window, cx| page.open_at_cursor(true, window, cx)))

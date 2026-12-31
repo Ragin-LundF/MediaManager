@@ -14,6 +14,8 @@ pub const TEXTS: &[Text] = &[
     ("artwork.extrafanart", "More backdrops", "Weitere Hintergründe"),
     ("artwork.season", "{name}, season {n}", "{name}, Staffel {n}"),
     ("artwork.no_text", "No text", "Ohne Text"),
+    ("artwork.in_files", "In your music files", "In deinen Musikdateien"),
+    ("artwork.in_tracks", "Music files (tracks: {n})", "Musikdateien (Titel: {n})"),
     ("artwork.waiting", "Looking for images", "Bilder werden gesucht"),
     ("artwork.nothing", "No image found", "Kein Bild gefunden"),
     (

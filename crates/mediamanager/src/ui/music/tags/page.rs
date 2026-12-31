@@ -25,7 +25,7 @@ use crate::ui::confirm::{Question, ask_plainly, bar};
 use crate::ui::library::drive_notice;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::{counter, empty};
 
 /// `tracks`: only these.
@@ -292,7 +292,7 @@ impl Render for TagsPage {
         let is_wide = window.viewport_size().width >= px(WIDE);
         div()
             .debug_selector(|| "tags-page".into())
-            .track_focus(&self.focus)
+            .focus_area("tags-page", t("tags.title"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

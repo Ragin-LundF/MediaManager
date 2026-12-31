@@ -72,6 +72,27 @@ fn typing_a_title_decides_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn album_artist_and_year_are_searched_on_their_own(cx: &mut TestAppContext) {
+    let (_, cx) = start("match/music", cx);
+    cx.simulate_keystrokes("/ tab tab cmd-a 9 5 enter");
+    assert!(!shows("PushButton suggestions", cx), "half a year is not searched");
+    cx.simulate_keystrokes("cmd-a 1 9 9 5 enter");
+    assert!(shows("PushButton suggestions", cx) && shows("match-at-0", cx));
+    // The new title takes the place of the old one.
+    cx.simulate_keystrokes("/ backspace enter");
+    cx.simulate_input("zzz");
+    assert!(!shows("match-message", cx), "nothing to search for yet");
+    cx.simulate_keystrokes("enter");
+    assert!(shows("match-message", cx));
+}
+
+#[gpui_kit::test]
+fn waiting_says_which_source_is_asked(cx: &mut TestAppContext) {
+    let (_, cx) = start("match/music?state=searching", cx);
+    assert!(shows("match-waiting", cx) && shows("match-progress", cx));
+}
+
+#[gpui_kit::test]
 fn without_a_key_there_is_a_way_to_the_settings(cx: &mut TestAppContext) {
     let (_, cx) = start("match/movies?state=key", cx);
     cx.simulate_keystrokes("1");

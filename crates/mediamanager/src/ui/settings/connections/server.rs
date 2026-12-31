@@ -122,7 +122,7 @@ pub struct ServerRows {
     address: Entity<InputState>,
     /// What is in the field.
     typed: SharedString,
-    /// Asks the keychain, so it is only there when there is an address.
+    /// Reads the keys, so it is only there when there is an address.
     key: Option<(Entity<KeyField>, Subscription)>,
     paths: Vec<PathField>,
     user: Option<Entity<UserRow>>,

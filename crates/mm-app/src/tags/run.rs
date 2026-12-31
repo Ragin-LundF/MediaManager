@@ -130,6 +130,8 @@ fn write_file(
             tracing::error!(place = %place.display(), "a song lost its name and lies beside it");
             (state, result) = put_in_place(core, &root, &file.path, &backup, result);
         }
+        // At best the old tags are back, and nothing was written.
+        Err(TagWriteError::HalfWritten) => (state, _) = put_in_place(core, &root, &file.path, &backup, Ok(())),
         // Only a write that has not begun leaves no old tags.
         Err(_) if backup.try_exists().is_ok_and(|exists| !exists) => {
             is_begun = false;
@@ -180,7 +182,7 @@ fn put_in_place(
         // Somebody else's file has the name now, and the copy stays beside it.
         Ok(false) => (State::Done, result),
         Err(error) => {
-            tracing::error!(%error, path = %path.display(), "a song has no name for now");
+            tracing::error!(%error, path = %path.display(), "a song is not whole for now");
             (State::Open, result)
         }
     }
@@ -213,6 +215,8 @@ fn restore_file(core: &Core, run: &mut Run, index: usize, touched: &mut Touched,
         let mut result = core.restore_tags(&root, &place.path, &backup, job.cancel_flag());
         if let Err(TagWriteError::LeftBeside(beside)) = &result {
             tracing::error!(place = %beside.display(), "a song lost its name and lies beside it");
+            (state, result) = put_in_place(core, &root, &place.path, &backup, result);
+        } else if let Err(TagWriteError::HalfWritten) = &result {
             (state, result) = put_in_place(core, &root, &place.path, &backup, result);
         } else if result.is_ok() {
             state = State::Done;

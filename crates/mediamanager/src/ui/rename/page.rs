@@ -27,7 +27,7 @@ use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
 use crate::app::title::Title;
 use crate::ui::confirm::{Question, ask_plainly};
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::{counter, crumb_with, empty};
 
 pub enum Phase {
@@ -356,7 +356,7 @@ impl Render for RenamePage {
         }
         div()
             .debug_selector(|| "rename-page".into())
-            .track_focus(&self.focus)
+            .focus_area("rename-page", t("rename.title"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

@@ -13,7 +13,8 @@ use mm_domain::jobs::{ErrorCode, ItemError, JobKind};
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::music::Album;
 use mm_domain::scraped::{MusicFacts, SearchResult};
-use mm_providers::{ProviderError, SearchQuery};
+use mm_providers::{ProviderError, SearchQuery, SearchStep, base_title, report};
+use mm_scan::music::artist_key;
 use rayon::prelude::*;
 
 use super::outages::{is_passing, name};
@@ -400,6 +401,7 @@ pub fn suggest(core: &Core, item: ItemRef) -> Result<Vec<SearchResult>> {
 /// The pictures of the artists it can be, which the job leaves out to be done sooner.
 pub fn add_pictures(core: &Core, artist: ArtistId, results: &mut [SearchResult]) -> Result<()> {
     if results.iter().all(|result| result.poster_url.is_none()) {
+        report(SearchStep::Pictures);
         let (library, _) = identify::place(core, ItemRef::Artist(artist))?;
         let sources = MusicSources::new(core, &Scope::load(&core.store, library)?);
         let images = core.services.artwork(&Provider::FanartTv, core.key_of(&Provider::FanartTv).as_deref());
@@ -414,21 +416,31 @@ pub fn search(core: &Core, item: ItemRef, query: &SearchQuery) -> Result<Vec<Sea
     let sources = MusicSources::new(core, &Scope::load(&core.store, library)?);
     let is_album = matches!(item, ItemRef::Album(_));
     let mut query = query.clone();
-    if is_album && query.tracks.is_empty() {
-        query.tracks = query_of(core, item)?.unwrap_or_default().tracks;
+    let mut own_title = String::new();
+    if is_album {
+        let known = query_of(core, item)?.unwrap_or_default();
+        own_title = known.title;
+        if query.tracks.is_empty() {
+            query.tracks = known.tracks;
+        }
     }
     let ids = ids_in(&query.title, is_album);
     let runtime = core.jobs.runtime();
     let results = runtime.block_on(async {
         for id in &ids {
-            let found =
-                if is_album { by_album_id(&sources, id, &query).await } else { by_artist_id(&sources, id).await };
+            report(SearchStep::Searching(id.provider.clone()));
+            let found = if is_album {
+                by_album_id(&sources, id, &query, &own_title).await
+            } else {
+                by_artist_id(&sources, id).await
+            };
             match found {
                 Err(ProviderError::NotFound | ProviderError::UnsupportedId) => {}
                 found => return found.map(|found| vec![found]),
             }
         }
         if !ids.is_empty() {
+            report(SearchStep::Found(0));
             Ok(Vec::new())
         } else if is_album {
             sources.search_albums(&query).await
@@ -443,12 +455,25 @@ async fn by_album_id(
     sources: &MusicSources,
     id: &ExternalId,
     query: &SearchQuery,
+    own_title: &str,
 ) -> std::result::Result<SearchResult, ProviderError> {
     // Its title is not a link.
     let query = SearchQuery { title: String::new(), ..query.clone() };
     let found = sources.album(id, &query).await?;
     let cover = found.artwork.into_iter().find_map(|image| image.preview_url.or(Some(image.url)));
-    Ok(by_id(id, found.metadata.title, found.metadata.year, cover))
+    let edition_title = found.edition.as_deref().and_then(|text| edition_title(&found.metadata.title, text, own_title));
+    let music = MusicFacts { note: found.edition, edition_title, ..MusicFacts::default() };
+    Ok(SearchResult { music: Some(music), ..by_id(id, found.metadata.title, found.metadata.year, cover) })
+}
+
+/// "Dawn (Limited Edition)" for "CD, Album, Limited Edition + DVD". An addition that the album already has stays.
+fn edition_title(title: &str, edition: &str, own_title: &str) -> Option<String> {
+    let edition = edition.split([',', '+']).map(str::trim).find(|part| part.ends_with("Edition"))?;
+    let base = base_title(own_title);
+    if base != own_title.trim() && artist_key(base) == artist_key(base_title(title)) {
+        return Some(own_title.to_owned());
+    }
+    (base_title(title) == title).then(|| format!("{title} ({edition})"))
 }
 
 async fn by_artist_id(sources: &MusicSources, id: &ExternalId) -> std::result::Result<SearchResult, ProviderError> {
@@ -483,20 +508,23 @@ fn ids_in(text: &str, is_album: bool) -> Vec<ExternalId> {
             ("musicbrainz.org/release/", Provider::MusicBrainzAlbum),
             ("musicbrainz.org/release-group/", Provider::MusicBrainzReleaseGroup),
             ("theaudiodb.com/album/", Provider::AudioDbAlbum),
-            ("discogs.com/master/", Provider::DiscogsMaster),
-            ("discogs.com/release/", Provider::DiscogsRelease),
+            ("/master/", Provider::DiscogsMaster),
+            ("/release/", Provider::DiscogsRelease),
         ]
     } else {
         &[
             ("musicbrainz.org/artist/", Provider::MusicBrainzArtist),
             ("theaudiodb.com/artist/", Provider::AudioDbArtist),
-            ("discogs.com/artist/", Provider::DiscogsArtist),
+            ("/artist/", Provider::DiscogsArtist),
         ]
     };
     let text = text.trim();
     let of = |provider: &Provider, value: &str| ExternalId { provider: provider.clone(), value: value.to_owned() };
     for (place, provider) in places {
-        let Some((_, rest)) = text.split_once(place) else { continue };
+        // Discogs can have the language or the name before it: "discogs.com/de/release/1".
+        let site =
+            if place.starts_with('/') { text.split_once("discogs.com").map(|(_, rest)| rest) } else { Some(text) };
+        let Some((_, rest)) = site.and_then(|site| site.split_once(place)) else { continue };
         // Discogs and TheAudioDB write the name behind the number.
         let is_end = |letter: char| {
             if place.starts_with("music") { matches!(letter, '/' | '?' | '#') } else { !letter.is_ascii_digit() }
@@ -518,6 +546,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_edition_becomes_a_part_of_the_title() {
+        let of = |title: &str, edition: &str, own: &str| edition_title(title, edition, own);
+        let limited = "CD, Album, Limited Edition + DVD";
+        assert_eq!(of("Dawn", limited, "Dawn").as_deref(), Some("Dawn (Limited Edition)"));
+        assert_eq!(of("Dawn", limited, "Dawn (Tour Edition)").as_deref(), Some("Dawn (Tour Edition)"));
+        assert_eq!(of("Dawn", limited, "Dusk (Tour Edition)").as_deref(), Some("Dawn (Limited Edition)"));
+        assert_eq!(of("Dawn", "CD, Album", "Dawn"), None);
+        assert_eq!(of("Dawn (Deluxe Edition)", limited, "Dawn"), None);
+    }
+
+    #[test]
     fn links_and_ids_are_told_from_names() {
         let ids = |text: &str, is_album| {
             let ids = ids_in(text, is_album).into_iter();
@@ -532,7 +571,11 @@ mod tests {
         assert_eq!(ids(id, true), [(Provider::MusicBrainzAlbum, id.to_owned()), group]);
         assert_eq!(ids(id, false), [(Provider::MusicBrainzArtist, id.to_owned())]);
         let discogs = "https://www.discogs.com/de/master/13814-Nirvana-Nevermind";
-        assert_eq!(ids(discogs, true), [] as [(Provider, String); 0]);
+        assert_eq!(ids(discogs, true), [(Provider::DiscogsMaster, "13814".to_owned())]);
+        let discogs = "https://www.discogs.com/Foxes-Dawn/release/501?ev=rr";
+        assert_eq!(ids(discogs, true), [(Provider::DiscogsRelease, "501".to_owned())]);
+        let discogs = "https://www.discogs.com/de/artist/7-Foxes";
+        assert_eq!(ids(discogs, false), [(Provider::DiscogsArtist, "7".to_owned())]);
         let discogs = "https://www.discogs.com/master/13814-Nirvana-Nevermind";
         assert_eq!(ids(discogs, true), [(Provider::DiscogsMaster, "13814".to_owned())]);
         assert_eq!(ids(discogs, false), []);

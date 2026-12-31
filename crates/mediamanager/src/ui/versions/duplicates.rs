@@ -30,7 +30,7 @@ use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::media::{Fact, facts, file_path, open_file, trash_version, version_names, versions};
 use crate::ui::widgets::shelf::poster_or_sleeve;
 use crate::ui::widgets::{crumb, empty};
@@ -428,7 +428,7 @@ impl Render for DuplicatesPage {
         };
         div()
             .debug_selector(|| "duplicates-page".into())
-            .track_focus(&self.focus)
+            .focus_area("duplicates-page", t("palette.duplicates"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

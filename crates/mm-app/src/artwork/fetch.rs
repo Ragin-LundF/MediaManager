@@ -7,7 +7,8 @@ use mm_domain::movies::MovieSet;
 use mm_domain::scraped::ScrapedMovieSet;
 use mm_providers::{ArtworkTarget, ProviderError};
 
-use super::{Order, for_album, for_artist, for_movie, for_series, for_set};
+use super::embedded::{clear, covers};
+use super::{Order, for_album, for_artist, for_movie, for_series, for_set, lacking};
 use crate::app::Core;
 use crate::items::{Scope, Target};
 use crate::jobs::{Connection, Stop};
@@ -41,7 +42,16 @@ pub fn candidates(core: &Core, item: ItemRef) -> Result<Vec<ArtworkCandidate>> {
         ItemRef::Artist(_) | ItemRef::Album(_) => {
             let title = Title::load(store, item)?.ok_or(Error::NotFound)?;
             let sources = MusicSources::new(core, &Scope::load(store, title.library())?);
-            runtime.block_on(sources.images(core, &title, false))
+            let inside = if let Title::Album(album) = &title { covers(core, album)? } else { Vec::new() };
+            let inside = inside.into_iter().map(|cover| cover.candidate);
+            match runtime.block_on(sources.images(core, &title, false)) {
+                Ok(found) => Ok(inside.chain(found).collect()),
+                Err(error) if inside.len() == 0 => Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, "only the covers in the files");
+                    Ok(inside.collect())
+                }
+            }
         }
         ItemRef::Track(_) => Err(Error::NotFound),
     }
@@ -154,16 +164,39 @@ fn of_music(
         return Ok(Err(ErrorCode::NoOwnFolder));
     }
     let Some(title) = title else { return Ok(Err(ErrorCode::NotFound)) };
+    let mut inside = None;
+    if let Title::Album(album) = &title {
+        let lacking = lacking(scope, album, kinds);
+        if lacking.contains(&ArtworkKind::Poster) {
+            inside = clear(covers(core, album)?);
+        }
+        if let Some(cover) = inside.as_ref().filter(|cover| cover.is_good() && lacking == [ArtworkKind::Poster]) {
+            return Ok(Ok(for_album(scope, album, std::slice::from_ref(&cover.candidate), kinds)));
+        }
+    }
     let sources = all_sources.music();
     Ok(match connection.ask(|| sources.images(core, &title, true), is_offline)? {
         Ok(found) => Ok(match &title {
-            Title::Album(album) => for_album(scope, album, &found, kinds),
+            Title::Album(album) => {
+                let mut all = found;
+                if let Some(cover) = inside {
+                    all.insert(if cover.is_good() { 0 } else { all.len() }, cover.candidate);
+                }
+                for_album(scope, album, &all, kinds)
+            }
             Title::Artist(artist) => for_artist(scope, artist, &found, kinds),
             _ => Vec::new(),
         }),
-        Err(Error::NoMatch) => Err(ErrorCode::NoMatch),
-        Err(Error::Provider(error)) => Err(error.code()),
-        Err(_) => Err(ErrorCode::Internal),
+        Err(error) => match (&title, inside) {
+            (Title::Album(album), Some(cover)) if cover.is_good() || matches!(error, Error::NoMatch) => {
+                Ok(for_album(scope, album, &[cover.candidate], kinds))
+            }
+            _ => Err(match error {
+                Error::NoMatch => ErrorCode::NoMatch,
+                Error::Provider(error) => error.code(),
+                _ => ErrorCode::Internal,
+            }),
+        },
     })
 }
 

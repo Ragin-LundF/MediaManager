@@ -21,7 +21,7 @@ use crate::app::title::Title;
 use crate::ui::library::LibraryView;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::media::{open_file, versions};
 use crate::ui::widgets::{crumb_with, empty, toast_problem};
 
@@ -221,7 +221,7 @@ impl Render for MoviePage {
         let bar = shown.as_ref().filter(|_| self.movie().is_some()).and_then(|shown| self.gap_bar(shown, cx));
         div()
             .debug_selector(|| "movie-page".into())
-            .track_focus(&self.focus)
+            .focus_area("movie-page", t("movie.title"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

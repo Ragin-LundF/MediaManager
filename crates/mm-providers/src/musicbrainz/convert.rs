@@ -125,7 +125,7 @@ impl Album {
                 kinds: self.kinds.clone(),
                 tracks: best.map(|edition| count(edition.discs.iter().flatten())),
                 discs: best.map(|edition| count(edition.discs.iter())),
-                country: None,
+                ..MusicFacts::default()
             }),
         };
         let years: Vec<u16> = result.year.into_iter().chain(self.editions.iter().filter_map(Edition::year)).collect();
@@ -170,7 +170,8 @@ impl Album {
             language: None,
             votes: 0,
         }];
-        ScrapedAlbum { metadata, artwork, doubt: self.is_doubtful(query).then(|| self.result(query)) }
+        let doubt = self.is_doubtful(query).then(|| self.result(query));
+        ScrapedAlbum { metadata, artwork, doubt, edition: None }
     }
 }
 

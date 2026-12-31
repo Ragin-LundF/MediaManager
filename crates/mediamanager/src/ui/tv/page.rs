@@ -32,7 +32,7 @@ use crate::ui::library::LibraryView;
 use crate::ui::library::selection::Selection;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::media::open_file;
 use crate::ui::widgets::{crumb_with, empty, toast_problem};
 
@@ -359,7 +359,7 @@ impl Render for ShowPage {
         let bar = shown.as_ref().filter(|_| self.detail().is_some()).and_then(|shown| self.bar(shown, window, cx));
         div()
             .debug_selector(|| "show-page".into())
-            .track_focus(&self.focus)
+            .focus_area("show-page", t("tv.title"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

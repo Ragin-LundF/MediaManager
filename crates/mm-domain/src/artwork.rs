@@ -25,6 +25,9 @@ pub enum ArtworkKind {
     Extrafanart,
 }
 
+/// The provider of pictures inside audio files.
+pub const EMBEDDED: &str = "in-track";
+
 /// An image a provider offers. Nothing is downloaded yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtworkCandidate {
@@ -38,4 +41,12 @@ pub struct ArtworkCandidate {
     pub language: Option<String>,
     /// Popularity at the provider; only comparable within one provider.
     pub votes: u32,
+}
+
+impl ArtworkCandidate {
+    /// It is inside an audio file of the album.
+    #[must_use]
+    pub fn is_embedded(&self) -> bool {
+        matches!(&self.provider, Provider::Other(name) if name == EMBEDDED)
+    }
 }

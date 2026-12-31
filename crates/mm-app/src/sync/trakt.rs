@@ -1,4 +1,4 @@
-//! The login at Trakt. The app key and the tokens live in the keychain.
+//! The login at Trakt. The app key and the tokens are with the other secrets.
 
 use std::sync::{MutexGuard, PoisonError};
 use std::time::Duration;

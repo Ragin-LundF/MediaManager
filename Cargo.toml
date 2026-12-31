@@ -76,6 +76,8 @@ debug = false
 
 [profile.dev.package."*"]
 debug = false
+# Without it the unwind tables of the app are larger than the linker of macOS can index (16 MB), and it warns.
+opt-level = 1
 
 # For stepping through code with variables in RustRover's debugger: `cargo build --profile debugging`
 # (builds into target/debugging; delete that folder when done).

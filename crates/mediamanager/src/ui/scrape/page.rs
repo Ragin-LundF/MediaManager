@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div,
 };
 use mm_app::{Files, ScrapeOptions};
 use mm_domain::ids::{ItemRef, LibraryId};
@@ -16,8 +15,9 @@ use super::answers::{Answer, Found};
 use super::flight::{Flight, Places, note};
 use super::queue::{Fate, Queue};
 use super::saving::{Saving, ask_to_undo};
+use super::search::SearchFields;
 use super::trouble::Trouble;
-use super::{FocusSearch, LeaveSearch, MatchAll, NoTitle, Skip, Take, UndoLast, options};
+use super::{FocusSearch, LeaveSearch, MatchAll, NoTitle, Skip, Take, UndoLast, edition, options};
 use crate::app::actions::{Back, CloseWindow, MoveLeft, MoveRight, Play, Primary, Quit};
 use crate::app::backend::online::{self, Source};
 use crate::app::backend::{self, Backend, FileFacts, error_text};
@@ -27,6 +27,7 @@ use crate::app::library_data::LibraryData;
 use crate::app::title::{Gap, Title};
 use crate::ui::confirm::{Question, choose};
 use crate::ui::settings;
+use crate::ui::widgets::controls::FocusArea as _;
 use crate::ui::widgets::media::open_file;
 use crate::ui::widgets::toast_problem;
 
@@ -41,7 +42,7 @@ pub struct MatchPage {
     /// The suggestion that Enter takes, and the one under the mouse.
     pub(super) chosen: usize,
     pub(super) hovered: Option<usize>,
-    pub(super) search: Entity<InputState>,
+    pub(super) search: SearchFields,
     pub(super) saving: Saving,
     pub(super) options: ScrapeOptions,
     /// A question about files is open, or about to be.
@@ -50,7 +51,7 @@ pub struct MatchPage {
     pub(super) flight: Option<Flight>,
     pub(super) flights: usize,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 7],
 }
 
 impl MatchPage {
@@ -60,14 +61,12 @@ impl MatchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("match.search_for")));
+        let (search, [on_title, on_artist, on_year]) = SearchFields::new(window, cx);
         let subscriptions = [
             cx.observe_global_in::<LibraryData>(window, Self::data_changed),
-            cx.subscribe_in(&search, window, |page, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    page.search(window, cx);
-                }
-            }),
+            on_title,
+            on_artist,
+            on_year,
             // Back from the settings, or online again.
             cx.observe_window_activation(window, |page, window, cx| {
                 if window.is_window_active() && matches!(page.trouble(), Some(Trouble::Key | Trouble::Offline)) {
@@ -128,7 +127,7 @@ impl MatchPage {
             }
         };
         self.prefetch(cx);
-        self.name_search(window, cx);
+        self.fill_search(window, cx);
         // What nobody has tried yet mostly needs no questions.
         let is_untried = |title: &Title| !title.attention().contains(&AttentionFlag::NeedsReview);
         let has_untried = self.queue.open().any(|entry| is_untried(&entry.title));
@@ -163,7 +162,7 @@ impl MatchPage {
     }
 
     /// The first text for an album, the second for an artist, else the last.
-    pub(super) fn text_of<'a>(&self, [album, artist, other]: [&'a str; 3]) -> &'a str {
+    pub(super) fn text_of<T>(&self, [album, artist, other]: [T; 3]) -> T {
         match self.queue.current().map(|index| self.queue.entry(index).title.item()) {
             Some(ItemRef::Album(_)) => album,
             Some(ItemRef::Artist(_)) => artist,
@@ -192,17 +191,10 @@ impl MatchPage {
         }
         self.chosen = 0;
         self.hovered = None;
-        self.search.update(cx, |input, cx| input.set_value("", window, cx));
-        self.name_search(window, cx);
+        self.fill_search(window, cx);
         self.prefetch(cx);
         self.focus_page(window, cx);
         cx.notify();
-    }
-
-    /// Says in the search field what can be searched for.
-    fn name_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = t(self.text_of(["match.search_album", "match.search_artist", "match.search_for"]));
-        self.search.update(cx, |input, cx| input.set_placeholder(text, window, cx));
     }
 
     pub(super) fn focus_page(&self, window: &mut Window, cx: &mut App) {
@@ -216,6 +208,10 @@ impl MatchPage {
             return;
         }
         let Some(index) = self.queue.current() else { return };
+        if result.music.as_ref().is_some_and(|music| music.edition_title.is_some()) {
+            edition::ask(index, place, result, window, cx);
+            return;
+        }
         // Music changes in the app only.
         if self.is_music(cx) || !commands::asks_before_writing(cx) {
             let files = if self.is_music(cx) { Files::AppOnly } else { Files::Write };
@@ -249,7 +245,7 @@ impl MatchPage {
     }
 
     /// Goes on to the next file; this one is saved in a moment.
-    fn taken(
+    pub(super) fn taken(
         &mut self,
         index: usize,
         place: usize,
@@ -344,7 +340,7 @@ impl MatchPage {
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
         // First back to the suggestions, then away.
         let current = self.queue.current();
-        match current.filter(|index| self.found.get(index).is_some_and(|found| found.is_own_search)) {
+        match current.filter(|index| self.found.get(index).is_some_and(|found| found.own_search.is_some())) {
             Some(index) => {
                 self.found.remove(&index);
                 self.chosen = 0;
@@ -421,7 +417,11 @@ impl Render for MatchPage {
         div()
             .debug_selector(move || current.map_or("match-done".into(), |index| format!("match-at-{index}")))
             .key_context("Match")
-            .track_focus(&self.focus)
+            .focus_area(
+                "match-page",
+                t(self.text_of(["match.title_album", "match.title_artist", "match.title"])),
+                &self.focus,
+            )
             .relative()
             .size_full()
             .flex()
@@ -436,9 +436,7 @@ impl Render for MatchPage {
             .on_action(cx.listener(|page, _: &Back, _, cx| page.back(cx)))
             .on_action(cx.listener(|page, _: &MoveLeft, _, cx| page.choose(-1, cx)))
             .on_action(cx.listener(|page, _: &MoveRight, _, cx| page.choose(1, cx)))
-            .on_action(cx.listener(|page, _: &FocusSearch, window, cx| {
-                page.search.update(cx, |input, cx| input.focus(window, cx));
-            }))
+            .on_action(cx.listener(|page, _: &FocusSearch, window, cx| page.focus_search(window, cx)))
             .on_action(cx.listener(|page, _: &LeaveSearch, window, cx| page.focus_page(window, cx)))
             .on_action(cx.listener(|page, action: &Quit, window, cx| page.leave_by(action, window, cx)))
             .on_action(cx.listener(|page, action: &CloseWindow, window, cx| page.leave_by(action, window, cx)))

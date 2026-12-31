@@ -24,7 +24,7 @@ use crate::ui::confirm::{Question, ask};
 use crate::ui::scrape::trouble::Trouble;
 use crate::ui::theme::theme;
 use crate::ui::widgets::choices;
-use crate::ui::widgets::controls::{PushButton, Segment, segments, select};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, Segment, segments, select};
 
 const ROW: f32 = 46.;
 const MOST_ROWS: usize = 7;
@@ -393,7 +393,7 @@ impl Render for Order {
         let hint = if self.chosen.keeps_episodes { "order.by_episode_text" } else { "order.by_name_text" };
         div()
             .debug_selector(|| "order".into())
-            .track_focus(&self.focus)
+            .focus_area("order", t("order.do"), &self.focus)
             .flex()
             .flex_col()
             .gap(px(14.))

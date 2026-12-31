@@ -25,7 +25,7 @@ use crate::app::route::Route;
 use crate::ui::confirm::{Asked, Question, ask};
 use crate::ui::scrape::trouble::Trouble;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, Segment, segments, select};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, Segment, segments, select};
 use crate::ui::widgets::media::image_of;
 use crate::ui::widgets::{crumb_with, empty, toast, toast_problem};
 
@@ -398,7 +398,7 @@ impl Render for ArtworkPage {
         let (kind, chosen) = (self.kind, self.own.is_none().then_some(self.chosen));
         div()
             .debug_selector(move || chosen.map_or("artwork-own".into(), |chosen| format!("artwork-{kind:?}-{chosen}")))
-            .track_focus(&self.focus)
+            .focus_area("artwork-page", t(kind_name(self.item, kind)), &self.focus)
             .relative()
             .size_full()
             .flex()

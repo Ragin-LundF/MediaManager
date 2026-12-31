@@ -15,12 +15,14 @@ use mm_domain::library::LibraryRoot;
 use super::journal::{Entry, State};
 use super::*;
 use crate::app::now;
-use crate::settings::KeychainError;
+use crate::settings::SecretError;
 use crate::{Reply, SecretStore};
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Then {
     DriveIsAway,
+    /// In the middle of the tags.
+    DriveIsAwayTooEarly,
     /// Somebody else was faster.
     NameIsTaken,
 }
@@ -34,11 +36,21 @@ pub(crate) fn cut(root: &Path, file: &Path) -> std::result::Result<(), TagWriteE
     let Some(index) = next.iter().position(|(next, _)| next == root) else { return Ok(()) };
     let (_, then) = next.remove(index);
     let song = root.join(file);
+    if then == Then::DriveIsAwayTooEarly {
+        let mut content = fs::read(&song).unwrap();
+        // The first letter of a frame that the write has not reached.
+        let place = content.windows(4).position(|name| name == b"TPE2" || name == b"TPE1").unwrap();
+        content[place..place + 4].copy_from_slice(b"\0\0\0\0");
+        fs::write(&song, content).unwrap();
+        fs::rename(root, root.with_extension("away")).unwrap();
+        return Err(TagWriteError::HalfWritten);
+    }
     let copy = song.with_file_name(".mm-write-cut.tmp");
     fs::rename(&song, &copy).unwrap();
     match then {
         Then::DriveIsAway => fs::rename(root, root.with_extension("away")).unwrap(),
         Then::NameIsTaken => fs::write(&song, "of somebody else").unwrap(),
+        Then::DriveIsAwayTooEarly => unreachable!(),
     }
     Err(TagWriteError::LeftBeside(copy))
 }
@@ -46,16 +58,16 @@ pub(crate) fn cut(root: &Path, file: &Path) -> std::result::Result<(), TagWriteE
 struct NoSecrets;
 
 impl SecretStore for NoSecrets {
-    fn get(&self, _: &str) -> std::result::Result<Option<String>, KeychainError> {
+    fn get(&self, _: &str) -> std::result::Result<Option<String>, SecretError> {
         Ok(None)
     }
 
-    fn set(&self, _: &str, _: &str) -> std::result::Result<(), KeychainError> {
-        Err(KeychainError)
+    fn set(&self, _: &str, _: &str) -> std::result::Result<(), SecretError> {
+        Err(SecretError)
     }
 
-    fn remove(&self, _: &str) -> std::result::Result<(), KeychainError> {
-        Err(KeychainError)
+    fn remove(&self, _: &str) -> std::result::Result<(), SecretError> {
+        Err(SecretError)
     }
 }
 
@@ -138,7 +150,13 @@ fn a_song_that_a_lost_drive_cut_off_is_put_back_when_the_drive_is_back() {
     let song = music.join("Foxes/Night/01.mp3");
     fs::create_dir_all(song.parent().unwrap()).unwrap();
     let tags = [("TITLE", "Dawn"), ("ARTIST", "Foxes"), ("ALBUM", "Night"), ("TRACKNUMBER", "1")];
-    fs::write(&song, audio::mp3(&tags, 40)).unwrap();
+    let mut content = audio::mp3(&tags, 40);
+    // Room after the tags, as most programs leave it: so a write changes the file itself.
+    let size = usize::from(content[9]);
+    assert_eq!(content[6..9], [0, 0, 0]);
+    content.splice(10 + size..10 + size, [0; 256]);
+    content[8] = 2;
+    fs::write(&song, content).unwrap();
     let before = fs::read(&song).unwrap();
     let app = App::open_with_secrets(&data, &temp.path().join("config"), Box::new(NoSecrets)).unwrap().0;
     let ended = || app.jobs().iter().all(|job| !matches!(job.progress.state, JobState::Queued | JobState::Running));
@@ -150,8 +168,8 @@ fn a_song_that_a_lost_drive_cut_off_is_put_back_when_the_drive_is_back() {
     until("the scan ends", ended);
     let album = wait(app.albums(Some(library)))[0].id;
 
-    let cut_off = |start: &dyn Fn()| {
-        NEXT_CUT.lock().unwrap().push((music.clone(), Then::DriveIsAway));
+    let cut_off = |then: Then, start: &dyn Fn()| {
+        NEXT_CUT.lock().unwrap().push((music.clone(), then));
         start();
         until("the job ends", ended);
         assert_eq!(wait(app.tag_runs(None))[0].unfinished, 1);
@@ -161,10 +179,14 @@ fn a_song_that_a_lost_drive_cut_off_is_put_back_when_the_drive_is_back() {
         assert!(!song.with_file_name(".mm-write-cut.tmp").exists());
     };
     let writes = wait(app.preview_tags(album, None, Arc::default())).unwrap();
-    cut_off(&|| _ = app.start_tag_write(writes.clone()));
+    // Not written, and nothing is lost.
+    cut_off(Then::DriveIsAwayTooEarly, &|| _ = app.start_tag_write(writes.clone()));
+    assert_eq!(fs::read(&song).unwrap(), before);
+    let writes = wait(app.preview_tags(album, None, Arc::default())).unwrap();
+    cut_off(Then::DriveIsAway, &|| _ = app.start_tag_write(writes.clone()));
     assert_ne!(fs::read(&song).unwrap(), before);
     let run = wait(app.tag_runs(None))[0].id;
-    cut_off(&|| _ = app.start_tag_restore(run));
+    cut_off(Then::DriveIsAway, &|| _ = app.start_tag_restore(run));
     assert_eq!(fs::read(&song).unwrap(), before);
 
     // Nothing is put in place any more, so nobody may promise it.

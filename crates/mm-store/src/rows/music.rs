@@ -241,6 +241,7 @@ fn artist_row(row: &Row<'_>, albums: &[AlbumRow], files: &Files, holders: &Holde
         track_count: albums.iter().map(|album| album.track_count).sum(),
         size: albums.iter().map(|album| album.size).sum(),
         has_folder,
+        name_differs: false,
         added: Timestamp(row.get("added")?),
         attention: flags([
             (AttentionFlag::Unidentified, is_one && json::<Vec<ExternalId>>(row, "ids")?.is_empty()),

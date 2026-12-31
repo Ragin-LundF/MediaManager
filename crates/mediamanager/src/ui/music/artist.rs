@@ -30,7 +30,7 @@ use crate::ui::library::{drive_notice, music_caption};
 use crate::ui::movie::library_color;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, icon};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, icon};
 use crate::ui::widgets::media::{Fact, facts, reveal};
 use crate::ui::widgets::shelf::{Standing, Wall, board, cover, poster_or_sleeve};
 
@@ -372,10 +372,9 @@ impl ArtistPage {
             })
         };
         div()
-            .id("artist-albums")
+            .focus_area("artist-albums", t("music.albums"), &self.albums_focus)
             .debug_selector(|| "artist-albums".into())
             .key_context("Titles")
-            .track_focus(&self.albums_focus)
             .relative()
             .flex_1()
             .min_h_0()
@@ -418,7 +417,7 @@ impl Render for ArtistPage {
         let note = note.and_then(|(library, (_, title))| self.no_folder(library, title.name(), cx));
         div()
             .debug_selector(|| "artist-page".into())
-            .track_focus(&self.focus)
+            .focus_area("artist-page", t("music.artist"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

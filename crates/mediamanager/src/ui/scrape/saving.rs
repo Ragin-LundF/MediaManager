@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Action, AnyWindowHandle, App, Context, Task, WeakEntity, Window};
-use mm_app::Files;
+use mm_app::{Files, ScrapeOptions};
 use mm_domain::ids::ItemRef;
 use mm_domain::jobs::ItemError;
 
@@ -199,7 +199,10 @@ impl MatchPage {
         let Entry { title, fate, .. } = self.queue.entry(index);
         let entry = Entry { title: title.clone(), fate: fate.clone(), problem: None, was_unknown: true };
         let decision = match fate {
-            Fate::Taken(result) => Decision::Match(result.id.clone(), self.options.clone()),
+            Fate::Taken(result) => {
+                let title = result.music.as_ref().and_then(|music| music.edition_title.clone());
+                Decision::Match(result.id.clone(), ScrapeOptions { title, ..self.options.clone() })
+            }
             Fate::Dismissed => Decision::Hide,
             Fate::Open | Fate::Skipped | Fate::Matched => Decision::Open,
         };

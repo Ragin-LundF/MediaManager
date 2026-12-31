@@ -2,6 +2,7 @@
 
 mod button;
 mod field;
+mod focus_area;
 mod gap_label;
 mod icon;
 mod segments;
@@ -11,6 +12,7 @@ mod toggle;
 
 pub use button::PushButton;
 pub use field::{field, input};
+pub use focus_area::FocusArea;
 pub use gap_label::gap_label;
 pub use icon::icon;
 pub use segments::{Segment, segments};

@@ -10,8 +10,8 @@ use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::music::{Album, Artist, TagProblem, Track, VARIOUS_ARTISTS};
 use mm_domain::scraped::{MatchReason, ScrapedAlbum, ScrapedArtist, SearchResult};
 use mm_providers::{
-    ArtworkProvider, MusicProvider, ProviderError, QueryTrack, ScrapeLocale, SearchQuery, base_title, clear_album,
-    is_same_artist,
+    ArtworkProvider, MusicProvider, ProviderError, QueryTrack, ScrapeLocale, SearchQuery, SearchStep, base_title,
+    clear_album, is_same_artist, report,
 };
 use mm_scan::music::artist_key;
 
@@ -181,16 +181,26 @@ impl MusicSources {
     /// What the user can choose from for an album: what a search finds, after what its ids wrongly say.
     pub async fn suggest_albums(&self, facts: &AlbumFacts) -> Answer<Vec<SearchResult>> {
         let of_ids = match self.main() {
-            Some(main) => known(main.album(&facts.ids, &facts.query, &self.locale).await)?,
+            Some(main) => {
+                report(SearchStep::Searching(main.provider()));
+                known(main.album(&facts.ids, &facts.query, &self.locale).await)?
+            }
             None => None,
         };
-        Ok(with_first(of_ids.and_then(|found| found.doubt), self.search_albums(&facts.query).await?))
+        let doubt = of_ids.and_then(|found| found.doubt);
+        if let Some(doubt) = &doubt {
+            report(SearchStep::Results(vec![doubt.clone()]));
+        }
+        Ok(with_first(doubt, self.search_albums(&facts.query).await?))
     }
 
     /// Like [`Self::suggest_albums`].
     pub async fn suggest_artists(&self, facts: &ArtistFacts) -> Answer<Vec<SearchResult>> {
         let of_ids = match self.main() {
-            Some(main) => known(main.artist(&facts.ids, &self.locale).await)?,
+            Some(main) => {
+                report(SearchStep::Searching(main.provider()));
+                known(main.artist(&facts.ids, &self.locale).await)?
+            }
             None => None,
         };
         let other = of_ids.filter(|found| !is_same_artist(&facts.query.title, &found.names));
@@ -272,7 +282,10 @@ impl MusicSources {
         let main = self.main();
         let mut first_error = None;
         for source in main.into_iter().chain(self.others(Provider::MusicBrainz)) {
-            match ask(source).await {
+            report(SearchStep::Searching(source.provider()));
+            let answer = ask(source).await;
+            report(answer.as_ref().map_or(SearchStep::Failed, |results| SearchStep::Found(results.len())));
+            match answer {
                 Ok(results) if results.is_empty() => {}
                 Ok(results) => return Ok(best(results)),
                 // Without its answer nobody knows whether there is a clear one.
@@ -430,7 +443,8 @@ fn picture_in(images: Vec<ArtworkCandidate>) -> Option<String> {
 /// `first` with everything it lacks from `next`.
 fn join_albums(first: ScrapedAlbum, mut next: ScrapedAlbum) -> ScrapedAlbum {
     next.metadata.keep_filled(first.metadata);
-    ScrapedAlbum { metadata: next.metadata, artwork: [first.artwork, next.artwork].concat(), doubt: None }
+    let artwork = [first.artwork, next.artwork].concat();
+    ScrapedAlbum { metadata: next.metadata, artwork, doubt: None, edition: first.edition.or(next.edition) }
 }
 
 fn join_artists(first: ScrapedArtist, mut next: ScrapedArtist) -> ScrapedArtist {

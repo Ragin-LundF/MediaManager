@@ -1,12 +1,18 @@
-//! Puts a changed MP3 file in the place of the old one. Until the very last step, a rename, the old one is untouched.
+//! Brings changed tags into an MP3 file, in one of two ways.
 //!
-//! The new file is another file for the system: it keeps the permissions, but not the owner, access control lists,
-//! extended attributes (such as Finder tags) and the times.
+//! If the new tag has the length of the old one, which its padding nearly always allows, only the tags are overwritten:
+//! a network drive then gets some kilobytes instead of the whole song. The sound is never written. A write that is cut
+//! off leaves a mix of both tags; [`Backup::restore`] proves that it is one, and the old tags go back.
+//!
+//! Otherwise a copy takes the place of the file. Until the very last step, a rename, the old one is untouched. The new
+//! file is another file for the system: it keeps the permissions, but not the owner, access control lists, extended
+//! attributes (such as Finder tags) and the times.
 //!
 //! On a network drive the rename is two steps: macOS removes the old file, then renames the copy. If that is cut off, the
 //! `.mm-write-*.tmp` beside the missing file is the only copy. **Nothing may ever delete such files in a music library**;
 //! [`LibraryRoot::recover_tags`] finds the right one by its hash.
 
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io};
@@ -15,7 +21,7 @@ use tempfile::TempPath;
 
 use super::backup::{Backup, hash};
 use super::patch::patch;
-use super::{Hash, Mp3Tags, Refusal, TagPreview, TagWriteError};
+use super::{Hash, Mp3Tags, Refusal, TagPreview, TagWriteError, ends};
 use crate::error::FileError;
 use crate::os;
 use crate::root::{LibraryRoot, parent};
@@ -32,21 +38,34 @@ enum Step {
     ReadBack,
     Compare,
     Swap,
+    /// From here on the file is changed, when only its tags are written.
+    Overwrite,
+    Check,
 }
 
 type Before<'a> = &'a dyn Fn(Step) -> Result<(), TagWriteError>;
 
 impl LibraryRoot {
-    /// What [`Self::write_tags`] would do, found out by the same code. Reads the whole file.
+    /// What [`Self::write_tags`] would do, found out by the same code. Reads only the start and the end of
+    /// the file, if nothing about them is unclear.
     ///
     /// # Errors
     /// The file is refused or cannot be read.
     pub fn preview_tags(&self, path: &Path, tags: &Mp3Tags) -> Result<TagPreview, TagWriteError> {
-        let file = Original::read(self, path)?;
-        let (new, left_out) = patch(&file.bytes, tags)?;
+        let (place, metadata) = Original::find(self, path)?;
+        let short = ends::read(&place, metadata.len())?;
+        // The end of an APE tag says little without its start.
+        let quick = short.filter(|short| !short.windows(8).any(|text| text == b"APETAGEX"));
+        let quick = quick.and_then(|short| Some((patch(&short, tags).ok()?, ends::hash_short(&short, metadata.len()))));
+        let ((new, left_out), hash) = if let Some(quick) = quick {
+            quick
+        } else {
+            let bytes = Original::read(self, path)?.bytes;
+            (patch(&bytes, tags)?, ends::hash(&bytes))
+        };
         let (changes, cut_in_id3v1, other_in_ape) =
             new.map_or_default(|new| (new.changes, new.cut_in_id3v1, new.other_in_ape));
-        Ok(TagPreview { changes, cut_in_id3v1, other_in_ape, left_out, tags: tags.clone(), hash: file.hash })
+        Ok(TagPreview { changes, cut_in_id3v1, other_in_ape, left_out, tags: tags.clone(), hash })
     }
 
     /// Writes what the preview shows, if the file is still the same. The old tags go to `backup` first, a new file
@@ -74,9 +93,10 @@ impl LibraryRoot {
         self.restore_tags_with(path, backup, &|_| check(cancel))
     }
 
-    /// Finishes a write or a restore that was cut off after the file lost its name: puts the copy that was left beside it
-    /// in place, if its content is one of the two that `backup` knows. Returns whether it did. Does nothing when there is a
-    /// file, whatever is in it. For each write that did not report its end, at the next start.
+    /// Finishes a write or a restore that was cut off. After the file lost its name: puts the copy that was left beside it
+    /// in place, if its content is one of the two that `backup` knows. While the tags were overwritten: puts the old ones
+    /// back. Returns whether it did. Any other file that is there stays as it is. For each write that did not report its
+    /// end, at the next start.
     ///
     /// # Errors
     /// The folder cannot be reached, the backup is damaged, or no such copy is there ([`FileError::NotFound`]). Nothing
@@ -99,7 +119,10 @@ impl LibraryRoot {
         let place = self.resolve(path)?;
         match place.symlink_metadata() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            result => return Ok(result.map(|_| false)?),
+            result => {
+                result?;
+                return self.mend(path, backup);
+            }
         }
         let mut failure = FileError::NotFound;
         for entry in hidden_copies(&place)? {
@@ -116,6 +139,24 @@ impl LibraryRoot {
         Err(failure.into())
     }
 
+    /// Puts the old tags back when the file has parts of both.
+    fn mend(&self, path: &Path, backup: &Backup) -> Result<bool, TagWriteError> {
+        let file = match Original::read(self, path) {
+            Err(TagWriteError::Refused(_)) => return Ok(false),
+            file => file?,
+        };
+        if !backup.is_same_length() || file.hash == backup.old_hash || file.hash == backup.new_hash {
+            return Ok(false);
+        }
+        let Ok(old) = backup.restore(&file.bytes) else { return Ok(false) };
+        let (head, tail) = backup.tags_of(&old);
+        put_tags(&file.place, head, tail).map_err(|error| {
+            tracing::warn!(%error, "the old tags could not be put back yet");
+            TagWriteError::HalfWritten
+        })?;
+        Ok(true)
+    }
+
     fn write_tags_with(
         &self,
         path: &Path,
@@ -124,20 +165,32 @@ impl LibraryRoot {
         before: Before<'_>,
     ) -> Result<(), TagWriteError> {
         let file = Original::read(self, path)?;
-        if file.hash != preview.hash {
+        if ends::hash(&file.bytes) != preview.hash {
             return Err(FileError::Changed.into());
         }
         let new = patch(&file.bytes, &preview.tags)?.0.ok_or(Refusal::NothingToChange)?;
+        // Nothing is written that nobody has seen.
+        if new.changes != preview.changes {
+            return Err(FileError::Changed.into());
+        }
         // Else it could not be restored.
         if new.bytes.len() as u64 > MAX_BYTES {
             return Err(Refusal::TooLarge.into());
         }
         before(Step::Backup)?;
-        Backup::new(&file.bytes, file.hash, &new).save(backup)?;
-        let copy = self.prepare(path, &file, &new.bytes, before).inspect_err(|_| {
-            // Nothing was changed, so there is nothing to bring back.
-            let _ = fs::remove_file(backup);
-        })?;
+        let place = backup;
+        let backup = Backup::new(&file.bytes, file.hash, &new);
+        backup.save(place)?;
+        // Nothing was changed, so there is nothing to bring back.
+        let forget = || _ = fs::remove_file(place);
+        if backup.is_same_length() {
+            return self.overwrite(path, &file, &new.bytes, &backup, before).inspect_err(|error| {
+                if !matches!(error, TagWriteError::HalfWritten) {
+                    forget();
+                }
+            });
+        }
+        let copy = self.prepare(path, &file, &new.bytes, before).inspect_err(|_| forget())?;
         swap(copy, &file.place, &file.hash, &new.bytes)
     }
 
@@ -152,6 +205,9 @@ impl LibraryRoot {
             return Err(FileError::Changed.into());
         }
         let old = backup.restore(&file.bytes)?;
+        if backup.is_same_length() {
+            return self.overwrite(path, &file, &old, &backup, before);
+        }
         swap(self.prepare(path, &file, &old, before)?, &file.place, &file.hash, &old)
     }
 
@@ -170,12 +226,65 @@ impl LibraryRoot {
             return Err(TagWriteError::CopyDiffers);
         }
         before(Step::Compare)?;
-        if !Original::read(self, path)?.is_same(file) {
-            return Err(FileError::Changed.into());
-        }
+        self.check_same(path, file)?;
         before(Step::Swap)?;
         Ok(copy)
     }
+
+    /// Fails when somebody else has changed the file. Reads it only when the drive says something new about it.
+    fn check_same(&self, path: &Path, file: &Original) -> Result<(), TagWriteError> {
+        // Opened anew, so that a network drive does not answer from memory.
+        let now = fs::File::open(&file.place)?.metadata()?;
+        if os::is_untouched(&file.metadata, &now) || Original::read(self, path)?.is_same(file) {
+            Ok(())
+        } else {
+            Err(FileError::Changed.into())
+        }
+    }
+
+    /// Writes the tags of `new`, which is as long as the file and has the same sound. After a failure the file has its
+    /// tags from before again, except for [`TagWriteError::HalfWritten`].
+    fn overwrite(
+        &self,
+        path: &Path,
+        file: &Original,
+        new: &[u8],
+        backup: &Backup,
+        before: Before<'_>,
+    ) -> Result<(), TagWriteError> {
+        before(Step::Compare)?;
+        self.check_same(path, file)?;
+        before(Step::Overwrite)?;
+        let (head, tail) = backup.tags_of(new);
+        let result = put_tags(&file.place, head, tail).and_then(|()| before(Step::Check));
+        let Err(error) = result else { return Ok(()) };
+        let (head, tail) = backup.tags_of(&file.bytes);
+        match put_tags(&file.place, head, tail) {
+            Ok(()) => Err(error),
+            Err(second) => {
+                tracing::error!(%error, %second, "a song has parts of its old and its new tags");
+                Err(TagWriteError::HalfWritten)
+            }
+        }
+    }
+}
+
+/// Overwrites the start and the end of the file, and reads both again from the drive.
+fn put_tags(place: &Path, head: &[u8], tail: &[u8]) -> Result<(), TagWriteError> {
+    let end = SeekFrom::End(-i64::try_from(tail.len()).unwrap_or_default());
+    let mut file = fs::OpenOptions::new().write(true).open(place)?;
+    file.write_all(head)?;
+    file.seek(end)?;
+    file.write_all(tail)?;
+    os::sync_fully(&file)?;
+    drop(file);
+
+    let mut file = os::open_uncached(place)?;
+    let (mut head_now, mut tail_now) = (vec![0; head.len()], vec![0; tail.len()]);
+    file.read_exact(&mut head_now)?;
+    file.seek(end)?;
+    file.read_exact(&mut tail_now)?;
+    if head_now == head && tail_now == tail { Ok(()) } else { Err(TagWriteError::CopyDiffers) }
 }
 
 fn check(cancel: &AtomicBool) -> Result<(), TagWriteError> {
@@ -224,7 +333,8 @@ struct Original {
 }
 
 impl Original {
-    fn read(root: &LibraryRoot, path: &Path) -> Result<Self, TagWriteError> {
+    /// A file that may be changed.
+    fn find(root: &LibraryRoot, path: &Path) -> Result<(PathBuf, fs::Metadata), TagWriteError> {
         let place = root.resolve(path)?;
         let metadata = place.symlink_metadata()?;
         let refusal = if metadata.is_symlink() {
@@ -238,9 +348,11 @@ impl Original {
         } else {
             (metadata.len() > MAX_BYTES).then_some(Refusal::TooLarge)
         };
-        if let Some(refusal) = refusal {
-            return Err(refusal.into());
-        }
+        refusal.map_or(Ok((place, metadata)), |refusal| Err(refusal.into()))
+    }
+
+    fn read(root: &LibraryRoot, path: &Path) -> Result<Self, TagWriteError> {
+        let (place, metadata) = Self::find(root, path)?;
         let bytes = os::read_uncached(&place)?;
         // A network drive can end a file early.
         if bytes.len() as u64 != metadata.len() {
@@ -278,10 +390,21 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_padding(0)
+        }
+
+        /// With room in the tag, so that only the tag is written.
+        fn roomy() -> Self {
+            Self::with_padding(200)
+        }
+
+        fn with_padding(padding: usize) -> Self {
             let temp = tempfile::tempdir().unwrap();
             fs::create_dir_all(temp.path().join("music/Album")).unwrap();
             fs::create_dir(temp.path().join("backups")).unwrap();
-            let old = [tag(3, &[frame(3, "TIT2", b"\0Old"), frame(3, "PRIV", b"me\0x")], 0), sound()].concat();
+            let old =
+                [tag(3, &[frame(3, "TIT2", b"\0Old"), frame(3, "PRIV", b"me\0x")], padding), sound(), short_tag()]
+                    .concat();
             let root = LibraryRoot::open(&temp.path().join("music")).unwrap();
             let fixture = Self { temp, root, old };
             fs::write(fixture.song(), &fixture.old).unwrap();
@@ -316,6 +439,15 @@ mod tests {
         }
     }
 
+    const IN_PLACE: [Step; 4] = [Step::Backup, Step::Compare, Step::Overwrite, Step::Check];
+
+    /// The one at the end of the file.
+    fn short_tag() -> Vec<u8> {
+        let mut tag = vec![0; 128];
+        tag[..6].copy_from_slice(b"TAGOld");
+        tag
+    }
+
     fn full() -> TagWriteError {
         io::Error::from(io::ErrorKind::StorageFull).into()
     }
@@ -337,13 +469,116 @@ mod tests {
         assert_eq!(steps.get(), STEPS.len());
         let new = fs::read(fixture.song()).unwrap();
         assert_ne!(new, fixture.old);
-        assert!(new.ends_with(&sound()));
+        assert!(new.windows(sound().len()).any(|part| part == sound()));
         assert_eq!(fs::metadata(fixture.song()).unwrap().permissions().mode() & 0o777, 0o640);
         assert_eq!(fixture.preview().changes, []);
         fixture.restore().unwrap();
         assert_eq!(fs::read(fixture.song()).unwrap(), fixture.old);
         fixture.restore().unwrap();
         assert_eq!(fixture.copies(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_tag_with_room_is_written_into_the_same_file() {
+        use std::os::unix::fs::MetadataExt as _;
+        let fixture = Fixture::roomy();
+        let id = || fs::metadata(fixture.song()).unwrap().ino();
+        let (before, steps) = (id(), Cell::new(0));
+
+        fixture
+            .write(&|step| {
+                assert_eq!(step, IN_PLACE[steps.replace(steps.get() + 1)]);
+                assert_eq!(fixture.copies(), Vec::<PathBuf>::new());
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!((steps.get(), id()), (IN_PLACE.len(), before));
+        let new = fs::read(fixture.song()).unwrap();
+        let head = fixture.old.len() - sound().len() - 128;
+        assert_eq!(new.len(), fixture.old.len());
+        assert_eq!(new[head..][..sound().len()], sound());
+        assert!(new[new.len() - 128..].starts_with(b"TAGA much longer title"));
+        assert_eq!(fixture.preview().changes, []);
+        fixture.restore().unwrap();
+        assert_eq!((fs::read(fixture.song()).unwrap(), id()), (fixture.old.clone(), before));
+    }
+
+    #[test]
+    fn a_failure_while_the_tag_is_written_brings_the_old_one_back() {
+        for failing in IN_PLACE {
+            let fixture = Fixture::roomy();
+            let fail = |step| if step == failing { Err(full()) } else { Ok(()) };
+
+            assert!(matches!(fixture.write(&fail), Err(TagWriteError::File(_))), "{failing:?}");
+            assert_eq!(fs::read(fixture.song()).unwrap(), fixture.old);
+            assert!(!fixture.backup().exists());
+
+            fixture.write(&|_| Ok(())).unwrap();
+            let new = fs::read(fixture.song()).unwrap();
+            let result = fixture.root.restore_tags_with(Path::new(SONG), &fixture.backup(), &fail);
+            assert_eq!(result.is_ok(), failing == Step::Backup);
+            assert_eq!(fs::read(fixture.song()).unwrap(), if result.is_ok() { fixture.old.clone() } else { new });
+        }
+    }
+
+    #[test]
+    fn a_tag_that_was_written_in_part_becomes_the_old_one_again() {
+        let fixture = Fixture::roomy();
+        let recover = || fixture.root.recover_tags(Path::new(SONG), &fixture.backup());
+        let lost = fixture.write(&|step| {
+            if step == Step::Check {
+                // Neither to be read nor to be written any more.
+                fs::set_permissions(fixture.song(), fs::Permissions::from_mode(0o0)).unwrap();
+                return Err(full());
+            }
+            Ok(())
+        });
+        assert!(matches!(lost, Err(TagWriteError::HalfWritten)));
+        fs::set_permissions(fixture.song(), fs::Permissions::from_mode(0o644)).unwrap();
+        let new = fs::read(fixture.song()).unwrap();
+        assert!(!recover().unwrap(), "it was written after all");
+
+        let size = new.len();
+        for cut in [1, 15, 40, 100, size - 100] {
+            for (first, second) in [(&new, &fixture.old), (&fixture.old, &new)] {
+                let mixed = [&first[..cut], &second[cut..]].concat();
+                let is_mixed = mixed != new && mixed != fixture.old;
+                fs::write(fixture.song(), &mixed).unwrap();
+                assert_eq!(recover().unwrap(), is_mixed, "{cut}");
+                assert_eq!(fs::read(fixture.song()).unwrap(), if is_mixed { fixture.old.clone() } else { mixed });
+            }
+        }
+        // Another song, or one that somebody has cut.
+        let mut other = new.clone();
+        other[size - 500] ^= 1;
+        for other in [&other[..], &new[..size - 1]] {
+            fs::write(fixture.song(), other).unwrap();
+            assert!(!recover().unwrap());
+            assert_eq!(fs::read(fixture.song()).unwrap(), other);
+        }
+    }
+
+    #[test]
+    fn a_large_file_is_previewed_from_its_ends() {
+        let long = sound().repeat(100);
+        let head = tag(3, &[frame(3, "TIT2", b"\0Old")], 100);
+        let ape = [b"APETAGEX".as_slice(), &[0xd0, 7, 0, 0, 32, 0, 0, 0], &[0; 16]].concat();
+        for end in [short_tag(), [ape, short_tag()].concat(), Vec::new()] {
+            let fixture = Fixture::new();
+            fs::write(fixture.song(), [head.clone(), long.clone(), end].concat()).unwrap();
+            let bytes = fs::read(fixture.song()).unwrap();
+            let short = ends::read(&fixture.song(), bytes.len() as u64).unwrap().unwrap();
+            assert!(short.len() < bytes.len() * 3 / 4);
+            assert_eq!(ends::hash_short(&short, bytes.len() as u64), ends::hash(&bytes));
+
+            let preview = fixture.preview();
+
+            let whole = patch(&bytes, &preview.tags).unwrap().0.unwrap();
+            assert_eq!((&preview.changes, preview.hash), (&whole.changes, ends::hash(&bytes)));
+            fixture.root.write_tags_with(Path::new(SONG), &preview, &fixture.backup(), &|_| Ok(())).unwrap();
+            assert_eq!(fs::read(fixture.song()).unwrap(), whole.bytes);
+        }
     }
 
     #[test]

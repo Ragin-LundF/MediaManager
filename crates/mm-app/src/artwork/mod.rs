@@ -1,6 +1,7 @@
 //! Images of items: candidates of the providers, downloads and the user's own files.
 
 mod actors;
+mod embedded;
 mod fetch;
 mod place;
 
@@ -145,7 +146,7 @@ pub enum ImageChoice {
 }
 
 impl App {
-    /// All images the providers have for an item, in order of preference per kind. Fails with
+    /// All images the providers have for an item, in order of preference per kind, after those in the files of an album. Fails with
     /// [`crate::Error::NoMatch`] when the item is not identified yet.
     pub fn artwork_candidates(&self, item: ItemRef) -> Reply<Vec<ArtworkCandidate>> {
         self.run(move |core| fetch::candidates(core, item))
@@ -158,7 +159,7 @@ impl App {
     #[must_use]
     pub fn preview_image(&self, url: &str, width: ThumbnailWidth) -> Option<PathBuf> {
         let core = &self.core;
-        let load = || Ok(core.jobs.runtime().block_on(core.services.download(url))?.bytes);
+        let load = || Ok(core.jobs.runtime().block_on(embedded::load(core, url))?.bytes);
         let image = core.thumbnails.get_or_create(&ThumbnailSource::Url(url), width, load);
         image.inspect_err(|error| tracing::debug!(%error, "no preview")).ok()
     }
@@ -171,7 +172,7 @@ impl App {
             let image = files.answer(|| {
                 let scope = Scope::load(&core.store, place::library_of(core, item)?)?;
                 let image = match image {
-                    ImageChoice::Url(url) => core.jobs.runtime().block_on(core.services.download(&url))?,
+                    ImageChoice::Url(url) => core.jobs.runtime().block_on(embedded::load(core, &url))?,
                     ImageChoice::File(path) => DownloadedImage::read(&path)?,
                 };
                 Ok(fitted(scope.profile(), image, false)?)
@@ -319,7 +320,7 @@ fn images_of(
         if images.len() == count {
             break;
         }
-        match job.wait(core.services.download(url))? {
+        match job.wait(embedded::load(core, url))? {
             Ok(image) if kind == ArtworkKind::Extrafanart && image.width < profile.extra_fanart_min_width => {}
             Ok(image) => match fitted(profile, image, false) {
                 Ok(image) => images.push(image),
@@ -412,6 +413,13 @@ struct Wanted<'a> {
 }
 
 impl Wanted<'_> {
+    fn kinds(&self) -> Vec<ArtworkKind> {
+        match self.kinds {
+            Some(kinds) => kinds.to_vec(),
+            None => self.scope.profile().artwork.iter().copied().collect(),
+        }
+    }
+
     fn orders(
         &self,
         item: ItemRef,
@@ -425,11 +433,7 @@ impl Wanted<'_> {
             return Vec::new();
         }
         let profile = self.scope.profile();
-        let kinds: Vec<ArtworkKind> = match self.kinds {
-            Some(kinds) => kinds.to_vec(),
-            None => profile.artwork.iter().copied().collect(),
-        };
-        let orders = kinds.into_iter().filter(|kind| is_used(*kind)).filter_map(|kind| {
+        let orders = self.kinds().into_iter().filter(|kind| is_used(*kind)).filter_map(|kind| {
             let before = images(files, kind);
             let of_kind = |kind| candidates.iter().filter(move |candidate| candidate.kind == kind);
             let (urls, count): (Vec<_>, _) = if kind == ArtworkKind::Extrafanart {
@@ -467,6 +471,17 @@ pub(crate) fn for_movie(
         orders.extend(actors::order(scope.profile(), item, ids, &movie.locked, &movie.metadata.cast));
     }
     orders
+}
+
+/// The wanted kinds that an album has no image of.
+fn lacking(scope: &Scope, album: &Album, kinds: Option<&[ArtworkKind]>) -> Vec<ArtworkKind> {
+    let mut lacking = Wanted { scope, kinds, replaces: false }.kinds();
+    lacking.retain(|kind| {
+        !album.locked.contains(LockableField::Artwork)
+            && images(&album.files, *kind).is_empty()
+            && !place::album_names(scope, *kind, "jpg").is_empty()
+    });
+    lacking
 }
 
 pub(crate) fn for_album(

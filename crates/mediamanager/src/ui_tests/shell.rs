@@ -1,7 +1,9 @@
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::harness::start;
+use super::harness::{start, start_accessible};
+use super::movie::go;
 use crate::app::backend::has_ended;
+use crate::app::demo::link::Link;
 use crate::app::i18n::t;
 use crate::app::library_data::LibraryData;
 use crate::app::route::Route;
@@ -122,4 +124,41 @@ fn without_libraries_the_first_run_shows(cx: &mut TestAppContext) {
     let (_, cx) = start("welcome", cx);
     assert!(cx.debug_bounds("first-run").is_some());
     assert!(cx.debug_bounds("rail").is_none());
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_hears_a_name_on_every_page(cx: &mut TestAppContext) {
+    let (workspace, cx) = start_accessible("lib/movies", cx);
+    cx.simulate_accessibility_activation();
+    let pages = [
+        "lib/movies",
+        "lib/series",
+        "movie/movies-9",
+        "show/series-3",
+        "album/music-7",
+        "artist/music-1",
+        "tags/music-7",
+        "match/movies",
+        "rename/movies",
+        "history",
+        "sets/movies",
+        "set/movies/1",
+        "edit/movies-9",
+        "artwork/movies-9",
+        "storage",
+        "duplicates",
+        "cleanup",
+        "log",
+        "welcome",
+    ];
+    for page in pages {
+        go(&workspace, Link::parse(page).route, cx);
+        cx.run_until_parked();
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let focused = &tree["nodes"][tree["gpui_focus"].as_str().unwrap_or_default()]["aria"];
+        // The edit page starts in its first field.
+        let is_named = focused["label"].as_str().is_some_and(|name| !name.is_empty());
+        assert!(is_named || focused["role"] == "TextInput", "{page}: {focused}");
+    }
 }

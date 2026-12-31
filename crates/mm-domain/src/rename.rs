@@ -52,6 +52,8 @@ pub enum ConflictReason {
     NotOneAlbum,
     /// Folders with this name are not seen as an album or artist: a scan takes them for a disc, or ignores them.
     MisleadingName,
+    /// The folder is one disc of an album, and its new name would not say which.
+    LosesDisc,
     /// A playlist outside the folder has the old names in it.
     Listed,
 }

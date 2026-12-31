@@ -57,7 +57,7 @@ impl Stop {
     pub fn from_error(label: &str, error: &Error) -> Self {
         let code = match error {
             Error::Provider(error) => error.code(),
-            Error::Keychain => ErrorCode::PermissionDenied,
+            Error::Secrets => ErrorCode::PermissionDenied,
             Error::File(code) => *code,
             Error::DataFolder(error) => crate::error::io_code(error),
             Error::RootOverlaps { .. } => ErrorCode::InvalidPath,

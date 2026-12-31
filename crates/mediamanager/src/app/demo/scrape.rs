@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{App, Global};
-use mm_app::{Error, ProviderError, Result, SearchQuery};
-use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
+use gpui_kit::{App, AppContext as _, Global, Task};
+use mm_app::{Error, ProviderError, Result, SearchListener, SearchQuery, SearchStep};
+use mm_domain::artwork::{ArtworkCandidate, ArtworkKind, EMBEDDED};
 use mm_domain::ids::{ItemRef, ShowId};
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::scraped::{AlbumKind, MatchReason, MusicFacts, SearchResult};
@@ -16,7 +16,7 @@ use crate::app::i18n;
 use crate::app::library_data::{ImageBytes, LibraryData};
 use crate::app::title::Title;
 
-/// What goes wrong: `none`, `key`, `offline` or `limit`, see [`super::link::Link::state`].
+/// What goes wrong: `none`, `key`, `offline`, `limit`, `searching` or `comparing`, see [`super::link::Link::state`].
 pub struct State(pub Option<String>);
 
 impl Global for State {}
@@ -37,6 +37,32 @@ impl State {
     }
 }
 
+/// With the state `searching` the answer never comes, and with `comparing` only its titles.
+pub fn asked(
+    answer: Result<Vec<SearchResult>>,
+    listener: &SearchListener,
+    cx: &App,
+) -> Task<Result<Vec<SearchResult>>> {
+    listener(SearchStep::Searching(Provider::MusicBrainz));
+    if State::is("searching", cx) {
+        listener(SearchStep::Found(0));
+        listener(SearchStep::Searching(Provider::Discogs));
+        return cx.background_spawn(std::future::pending());
+    }
+    if State::is("comparing", cx) {
+        let mut results = answer.unwrap_or_default();
+        for result in &mut results {
+            result.reasons.truncate(2);
+        }
+        let count = results.len();
+        listener(SearchStep::Results(results));
+        listener(SearchStep::Comparing(count));
+        return cx.background_spawn(std::future::pending());
+    }
+    listener(answer.as_ref().map_or(SearchStep::Failed, |results| SearchStep::Found(results.len())));
+    Task::ready(answer)
+}
+
 pub fn suggestions(item: ItemRef, cx: &App) -> Result<Vec<SearchResult>> {
     State::problem(cx)?;
     let (_, title) = LibraryData::global(cx).find(item).ok_or(Error::NotFound)?;
@@ -54,6 +80,19 @@ pub fn search(item: ItemRef, query: &SearchQuery, cx: &App) -> Result<Vec<Search
     State::problem(cx)?;
     if query.title.to_lowercase().contains("zzz") {
         return Ok(Vec::new());
+    }
+    if let ItemRef::Album(_) = item
+        && query.title.contains("discogs.com")
+    {
+        let name = LibraryData::global(cx).find(item).map_or_default(|(_, title)| title.name().to_owned());
+        let mut result = music_results(id_of(item), &name, query.artist.as_deref(), 1984).remove(0);
+        result.reasons.clear();
+        result.music = Some(MusicFacts {
+            note: Some("CD, Album, Limited Edition + DVD".to_owned()),
+            edition_title: Some(format!("{name} (Limited Edition)")),
+            ..MusicFacts::default()
+        });
+        return Ok(vec![result]);
     }
     if matches!(item, ItemRef::Album(_) | ItemRef::Artist(_)) {
         return Ok(music_results(id_of(item), &query.title, query.artist.as_deref(), query.year.unwrap_or(1984)));
@@ -203,7 +242,12 @@ pub fn artwork(item: ItemRef, cx: &App) -> Result<Vec<ArtworkCandidate>> {
         let wide = (0..4).map(|at| image(ArtworkKind::Fanart, "backdrop", at, (1920, 1080), None));
         return Ok(covers
             .chain(wide)
-            .map(|image| ArtworkCandidate { provider: Provider::TheAudioDb, ..image })
+            .enumerate()
+            .map(|(at, image)| {
+                let is_inside = matches!(item, ItemRef::Album(_)) && at < 2;
+                let provider = if is_inside { Provider::Other(EMBEDDED.to_owned()) } else { Provider::TheAudioDb };
+                ArtworkCandidate { provider, votes: if is_inside { 9 } else { 0 }, ..image }
+            })
             .collect());
     }
     let language = |variant| match variant {

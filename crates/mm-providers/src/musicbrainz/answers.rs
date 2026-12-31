@@ -104,6 +104,25 @@ pub struct Url {
     pub resource: String,
 }
 
+/// The albums that a page of another website is about.
+#[derive(Deserialize)]
+pub struct Page {
+    #[serde(default)]
+    pub relations: Vec<Target>,
+}
+
+/// Either of them.
+#[derive(Deserialize)]
+pub struct Target {
+    pub release: Option<Entry>,
+    pub release_group: Option<Entry>,
+}
+
+#[derive(Deserialize)]
+pub struct Entry {
+    pub id: String,
+}
+
 #[derive(Deserialize)]
 pub struct Artists {
     #[serde(default)]

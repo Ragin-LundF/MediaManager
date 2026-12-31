@@ -28,7 +28,7 @@ use crate::app::i18n::{t, tr};
 use crate::app::library_data::LibraryData;
 use crate::app::settings_model::SettingsModel;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{icon, input};
+use crate::ui::widgets::controls::{FocusArea as _, icon, input};
 
 /// The backend waits a moment before it saves the settings, see `app/backend/saving.rs`.
 const SAVE_TIME: Duration = Duration::from_millis(500);
@@ -40,7 +40,7 @@ const FOUND_TIME: Duration = Duration::from_secs(3);
 pub struct SettingsView {
     group: Group,
     search: Entity<InputState>,
-    /// Built when they are first shown: one of them asks the keychain.
+    /// Built when they are first shown: one of them reads the keys.
     panes: HashMap<Group, AnyView>,
     libraries: Option<Entity<LibrariesPane>>,
     scope: Entity<Scope>,
@@ -350,7 +350,7 @@ impl Render for SettingsView {
             .text_size(theme.text.body)
             .text_color(colors.text)
             .bg(colors.surface)
-            .track_focus(&self.focus)
+            .focus_area("settings", t("shell.settings"), &self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(self.side(cx))
             .child(

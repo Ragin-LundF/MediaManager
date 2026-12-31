@@ -22,7 +22,7 @@ use crate::app::i18n::{number, t, tr};
 use crate::app::settings_model::SettingsModel;
 use crate::ui::theme::theme;
 use crate::ui::widgets::choices;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 
 const WIDTH: f32 = 760.;
 /// For a question without files.
@@ -329,7 +329,7 @@ impl Render for Confirm {
         let theme = theme(cx);
         let muted = theme.colors.text_muted;
         let column = div()
-            .track_focus(&self.focus)
+            .focus_area("confirm", self.question.title.clone(), &self.focus)
             .flex()
             .flex_col()
             .gap(px(12.))

@@ -29,7 +29,7 @@ use crate::rename::{WrongNames, open_runs};
 use crate::scrape::{Matches, Suggestions};
 use crate::servers::ServerRefresh;
 use crate::services::{Online, Services};
-use crate::settings::{Keychain, SecretStore};
+use crate::settings::{KeyFile, Keychain, SecretStore};
 use crate::{AppEvent, Error, Restored, Result, backup, lock, tags};
 
 const THUMBNAIL_BYTES: u64 = 1024 * 1024 * 1024;
@@ -112,16 +112,16 @@ impl Drop for Call {
 }
 
 impl App {
-    /// Opens the library in `data_folder`, creating both when needed. API keys live in the keychain of the system. A
-    /// backup that waits to be restored takes its place first. `config_folder` holds what the user has allowed, away from the
-    /// data.
+    /// Opens the library in `data_folder`, creating both when needed. A backup that waits to
+    /// be restored takes its place first. `config_folder` holds API keys and what the user has allowed, away from the data.
     ///
     /// Blocks shortly. The receiver gets all events.
     ///
     /// # Errors
     /// [`Error::DataFolder`], [`Error::InUse`], [`Error::NewerDatabase`] or [`Error::Database`].
     pub fn open(data_folder: &Path, config_folder: &Path) -> Result<(Self, Receiver<AppEvent>)> {
-        Self::open_with_secrets(data_folder, config_folder, Box::new(Keychain))
+        let secrets = KeyFile::new(config_folder, Keychain);
+        Self::open_with_secrets(data_folder, config_folder, Box::new(secrets))
     }
 
     /// Like [`Self::open`] with another place for API keys, for tests and the demo mode.

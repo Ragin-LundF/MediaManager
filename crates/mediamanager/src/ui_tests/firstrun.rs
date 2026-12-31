@@ -47,6 +47,6 @@ fn without_a_library_there_is_no_next_step(cx: &mut TestAppContext) {
     wait(cx, "the series are a library", |_, cx| {
         LibraryData::global(cx).libraries().iter().any(|library| library.kind == mm_domain::library::LibraryKind::Tv)
     });
-    // The next step would ask the real keychain, so the test ends here.
+    // The next step would read the real keys, so the test ends here.
     assert!(cx.debug_bounds("step Libraries").is_some());
 }

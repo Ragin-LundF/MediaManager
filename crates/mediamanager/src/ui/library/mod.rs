@@ -42,6 +42,7 @@ use crate::app::actions::{
 use crate::app::arrange::{Arranged, Filter, arrange};
 use crate::app::field::Field;
 use crate::app::folders::{Place, search_start};
+use crate::app::i18n::t;
 use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::library_look::{Layout, Looks, Order};
 use crate::app::listing::Listing;
@@ -49,6 +50,7 @@ use crate::app::route::Show;
 use crate::app::title::Title;
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::theme;
+use crate::ui::widgets::controls::FocusArea as _;
 use crate::ui::widgets::shelf::{Shape, board};
 pub use bar::RunBulk;
 pub use facts::{albums_text, play_time, tag_problem_text};
@@ -390,7 +392,7 @@ impl LibraryView {
             div().flex_1().min_h_0().child(list).into_any_element()
         };
         let page = div()
-            .id("titles")
+            .focus_area("titles", t("shell.titles"), &self.titles_focus)
             .debug_selector(|| "titles".into())
             .relative()
             .flex()
@@ -398,7 +400,6 @@ impl LibraryView {
             .flex_1()
             .min_h_0()
             .key_context("Titles")
-            .track_focus(&self.titles_focus)
             .capture_any_mouse_down(cx.listener(|view, _, _, _| (view.menu_column, view.menu_folder) = (None, None)))
             .child(body)
             .child(
@@ -423,14 +424,14 @@ impl Focusable for LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(library) = LibraryData::global(cx).library(self.library).cloned() else {
-            return div().size_full();
+            return div().size_full().into_any_element();
         };
         self.shows_cursor = self.titles_focus.is_focused(window);
         let is_music = self.listing(cx).is_music();
         let is_table = self.layout(cx) == Layout::Table;
         let lists_unassigned = self.lists_unassigned(cx);
         div()
-            .track_focus(&self.focus)
+            .focus_area("library-page", library.name.clone(), &self.focus)
             .size_full()
             .flex()
             .flex_col()
@@ -467,6 +468,7 @@ impl Render for LibraryView {
             .when(is_table && !lists_unassigned && !self.arranged.shown.is_empty(), |page| page.child(board(cx)))
             .child(self.content(&library, window, cx))
             .children(if lists_unassigned { None } else { self.bar(window, cx) })
+            .into_any_element()
     }
 }
 

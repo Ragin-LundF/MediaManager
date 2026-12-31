@@ -6,6 +6,7 @@
 
 mod backup;
 mod check;
+mod ends;
 mod id3v1;
 mod id3v2;
 mod patch;
@@ -65,7 +66,7 @@ pub struct TagPreview {
     /// Wanted, but not written, because the tag stores them in an unclear way. The other fields are written.
     pub left_out: Vec<TagField>,
     tags: Mp3Tags,
-    /// Of the file as it was read.
+    /// Of the start and the end of the file as it was read, see `ends`.
     hash: Hash,
 }
 
@@ -157,6 +158,10 @@ pub enum TagWriteError {
     /// free.
     #[error("the file could not be put in place, it is at {0}")]
     LeftBeside(PathBuf),
+    /// The drive failed while the tags were overwritten. The sound is as it was, the tags are a mix of old and new.
+    /// [`LibraryRoot::recover_tags`](crate::LibraryRoot::recover_tags) puts the old ones back.
+    #[error("the tags were written only in part")]
+    HalfWritten,
 }
 
 impl<E: Into<FileError>> From<E> for TagWriteError {

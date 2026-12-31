@@ -51,6 +51,7 @@ async fn a_release_has_labels_and_styles_but_no_images() {
     assert_eq!(album.metadata.styles, ["Folk Rock", "Indie Rock"]);
     assert_eq!(album.metadata.ids, [ids[1].clone(), ids[0].clone()]);
     assert_eq!(album.artwork, []);
+    assert_eq!(album.edition.as_deref(), Some("2× CD, Album, Limited Edition, Digipak + DVD, DVD-Video"));
 }
 
 #[tokio::test]

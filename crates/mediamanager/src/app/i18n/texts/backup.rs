@@ -6,11 +6,11 @@ pub const TEXTS: &[Text] = &[
     ("settings.backup", "Backup", "Sicherung"),
     (
         "settings.backup_text",
-        "One file with library, settings, looks and saved views. API keys and passwords are not in it, they stay in the \
-         keychain. Your media files are not in it either. The arguments of your own commands are in it, so do not put \
+        "One file with library, settings, looks and saved views. API keys and passwords are not in it, they stay on \
+         this computer. Your media files are not in it either. The arguments of your own commands are in it, so do not put \
          passwords there.",
         "Eine Datei mit Bibliothek, Einstellungen, Ansichten und gespeicherten Filtern. API-Schlüssel und Passwörter sind \
-         nicht dabei, sie bleiben im Schlüsselbund. Auch deine Mediendateien sind nicht dabei. Die Argumente \
+         nicht dabei, sie bleiben auf diesem Computer. Auch deine Mediendateien sind nicht dabei. Die Argumente \
          deiner eigenen Befehle sind dabei, also schreibe dort keine Passwörter hinein.",
     ),
     ("settings.weekly_backup", "Automatic backup", "Automatische Sicherung"),
@@ -41,9 +41,9 @@ pub const TEXTS: &[Text] = &[
     (
         "backup.consequences",
         "The app starts anew. The present state is kept in the folder “backups” of the app data. Media files are not \
-         touched. API keys and passwords are not in a backup; those in the keychain stay.",
+         touched. API keys and passwords are not in a backup; those on this computer stay.",
         "Die App startet neu. Der jetzige Stand bleibt im Ordner „backups“ der App-Daten. Mediendateien werden nicht \
-         angefasst. API-Schlüssel und Passwörter sind in keiner Sicherung; die im Schlüsselbund bleiben.",
+         angefasst. API-Schlüssel und Passwörter sind in keiner Sicherung; die auf diesem Computer bleiben.",
     ),
     (
         "backup.commands",

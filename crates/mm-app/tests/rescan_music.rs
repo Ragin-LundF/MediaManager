@@ -780,6 +780,74 @@ fn a_rename_moves_everything_and_nothing_is_new_afterwards() {
 }
 
 #[test]
+fn the_list_forgets_a_wrong_name_after_the_rename() {
+    let tags = |album| said("The Foxes", album, "Dawn", "1");
+    let (den, sea) = (tags("Den"), tags("Sea"));
+    let music = Music::new(&[("Foxes/[1999] Den/1.flac", &den), ("Foxes/[2001] Sea/1.flac", &sea)]);
+    // Asks for nothing but music, as the app does with a music library.
+    let becomes = |albums: &[&str], artists: &[&str]| {
+        let wrong = || {
+            let app = &music.fixture.app;
+            let rows = wait(app.albums(Some(music.library))).unwrap().into_iter().filter(|row| row.name_differs);
+            let mut names: Vec<_> = rows.map(|row| row.title).collect();
+            names.sort();
+            let rows = wait(app.artists(Some(music.library))).unwrap().into_iter().filter(|row| row.name_differs);
+            (names, rows.map(|row| row.name).collect::<Vec<_>>())
+        };
+        for _ in 0..500 {
+            if wrong()
+                == (albums.iter().map(ToString::to_string).collect(), artists.iter().map(ToString::to_string).collect())
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{:?} instead of {albums:?}, {artists:?}", wrong());
+    };
+    becomes(&["Den", "Sea"], &["The Foxes"]);
+    let album = music.album("Foxes/[1999] Den");
+    assert_eq!(music.run(music.plan(vec![ItemRef::Album(album.id)])), []);
+    becomes(&["Sea"], &["The Foxes"]);
+    let artist = ItemRef::Artist(album.artist_id);
+    assert_eq!(music.run(music.plan(vec![artist])), []);
+    becomes(&[], &[]);
+}
+
+#[test]
+fn no_disc_loses_its_folder_or_number() {
+    let one = |album| said("Foxes", album, "Song", "1");
+    let music = Music::new(&[
+        ("Foxes/[2001] Dawn/CD1/a.mp3", &one("Dawn")),
+        ("Foxes/[2001] Dawn/CD2/a.mp3", &one("Dawn - Bonus CD")),
+        ("Foxes/[2001] Two/CD1/a.mp3", &one("Dusk")),
+        ("Foxes/[2001] Two/CD2/a.mp3", &one("Night")),
+        ("Foxes/Howl/Howl CD1/a.mp3", &one("Howl")),
+        ("Foxes/Howl/Howl CD2 [Bonus]/a.mp3", &one("Howl")),
+    ]);
+    let albums = music.albums().into_values().map(|(album, _)| ItemRef::Album(album.id)).collect();
+    let plan = music.plan(albums);
+    let mut conflicts: Vec<_> = plan.items.iter().flat_map(|item| &item.conflicts).collect();
+    conflicts.sort_by_key(|conflict| conflict.path.clone());
+    let reasons: Vec<_> = conflicts.iter().map(|conflict| conflict.reason).collect();
+    let (lost, several) = (ConflictReason::LosesDisc, ConflictReason::NotOneAlbum);
+    assert_eq!(reasons.iter().filter(|reason| **reason == lost).count(), 2, "{conflicts:?}");
+    assert!(reasons.contains(&several));
+    let _refused = music.run(plan);
+    assert_eq!(
+        music.fixture.files("Music"),
+        [
+            "Foxes/Dawn (2001)/CD1/01 - Song.mp3",
+            "Foxes/Dawn (2001)/CD2/01 - Song.mp3",
+            "Foxes/Howl/Howl CD1/a.mp3",
+            "Foxes/Howl/Howl CD2 [Bonus]/a.mp3",
+            "Foxes/[2001] Two/CD1/a.mp3",
+            "Foxes/[2001] Two/CD2/a.mp3",
+            "readme.md",
+        ]
+    );
+}
+
+#[test]
 fn only_what_is_clear_gets_another_folder() {
     let one = |artist, album| said(artist, album, "A", "1");
     let music = Music::new(&[

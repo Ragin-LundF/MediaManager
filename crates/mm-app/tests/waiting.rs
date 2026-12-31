@@ -106,7 +106,7 @@ fn another_try_keeps_the_options_of_the_first_one() {
     let item = ItemRef::Movie(fixture.movie(library, "Heat").id);
     fixture.world.go_offline(3);
     let skipped = [LockableField::Tagline].into();
-    let options = ScrapeOptions { skipped, only_empty: true, artwork: false };
+    let options = ScrapeOptions { skipped, only_empty: true, artwork: false, title: None };
     let job = fixture.app.start_scrape(library, vec![item], options, Files::Write);
     assert_eq!(fixture.finish(job), [("Heat".to_owned(), ErrorCode::Network)]);
 

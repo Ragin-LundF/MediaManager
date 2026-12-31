@@ -377,6 +377,7 @@ fn fix_keys(gap: Gap, listing: Listing) -> (&'static str, &'static str) {
         Gap::Nfo if listing == Listing::Artists => ("music.fix_nfo_artists", "fix.nfo_do"),
         Gap::Nfo if listing == Listing::Albums => ("music.fix_nfo", "fix.nfo_do"),
         Gap::Nfo => ("fix.nfo", "fix.nfo_do"),
+        Gap::Name if listing == Listing::Artists => ("music.fix_names_artists", "fix.name_do"),
         Gap::Name if listing == Listing::Albums => ("music.fix_names", "fix.name_do"),
         Gap::Name => ("fix.name", "fix.name_do"),
         Gap::Backdrop => ("fix.backdrop", "fix.backdrop_do"),

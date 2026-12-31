@@ -26,7 +26,7 @@ use super::side::side_width;
 use super::{library_color, season_name};
 use crate::app::i18n::{decimal, number, t, tr};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, focus_ring, icon};
 use crate::ui::widgets::copyable;
 use crate::ui::widgets::shelf::{board, poster_or_sleeve};
 use crate::ui::{RAIL_WIDTH, images};
@@ -81,13 +81,12 @@ impl ShowPage {
         .track_scroll(&self.scroll);
         let page = cx.entity();
         div()
-            .id("seasons-page")
+            .focus_area("seasons-page", t("duplicates.episodes"), &self.blocks_focus)
             .debug_selector(|| "seasons".into())
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .track_focus(&self.blocks_focus)
             .child(list)
             .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)))
             .context_menu(move |menu, _, cx| {

@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::Form;
 use crate::app::i18n::{t, tr};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{focus_ring, icon, on_demand};
+use crate::ui::widgets::controls::{FocusArea as _, focus_ring, icon, on_demand};
 
 const LABEL_WIDTH: f32 = 116.;
 
@@ -30,7 +30,7 @@ impl Form {
         div()
             .debug_selector(|| format!("field-{}", field.id))
             .group(field.id)
-            .track_focus(&state.focus)
+            .focus_area(field.id, t(field.label), &state.focus)
             .flex()
             .flex_none()
             .items_start()

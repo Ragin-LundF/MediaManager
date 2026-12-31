@@ -6,12 +6,13 @@
 mod audio;
 mod common;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::test_server::{Reply, TestServer};
 use common::world::{id, movie, picture};
 use common::{Fixture, fixture, wait};
-use mm_app::{Error, Files, ScrapeOptions, SearchQuery};
+use mm_app::{Error, Files, ScrapeOptions, SearchQuery, SearchStep};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, LibraryId};
 use mm_domain::jobs::{ErrorCode, JobKind, JobState};
@@ -316,6 +317,31 @@ fn a_broken_service_is_asked_again_for_what_it_did_not_answer() {
 }
 
 #[test]
+fn a_search_tells_what_it_does() {
+    let mut replies = vec![Reply::status("/release-group?", 503)];
+    replies.extend(dawn());
+    let music = Music::new(replies, &[("Dawn", 3)]);
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&steps);
+    let listener = Arc::new(move |step| heard.lock().unwrap().push(step));
+    let found = wait(music.fixture.app.suggestions_with(music.item("Dawn"), listener)).unwrap();
+    assert_eq!(found.len(), 1);
+    let searching = SearchStep::Searching(Provider::MusicBrainz);
+    let expected = [
+        searching.clone(),
+        searching,
+        SearchStep::Pausing,
+        SearchStep::Resumed,
+        SearchStep::Comparing(1),
+        SearchStep::Found(1),
+    ];
+    let mut steps = steps.lock().unwrap();
+    let SearchStep::Results(early) = steps.remove(4) else { panic!("{steps:?}") };
+    assert_eq!((&early[0].id, early[0].music.as_ref().unwrap().tracks), (&found[0].id, None), "before the comparison");
+    assert_eq!(*steps, expected);
+}
+
+#[test]
 fn movies_and_scans_do_not_wait_for_music() {
     let replies = vec![Reply::ok("/release-group?", &found(&[])).after(Duration::from_secs(5))];
     let music = Music::new(replies, &[("Dawn", 3)]);
@@ -440,6 +466,70 @@ fn covers_and_pictures_come_for_what_was_identified() {
     let images: Vec<_> = files.iter().filter(|name| name.contains(".jpg")).collect();
     assert_eq!(images, ["Dawn/folder.jpg", "folder.jpg"]);
     assert!(!music.row("Dawn").attention.contains(&AttentionFlag::MissingPoster));
+}
+
+fn square(side: u32, color: u8) -> Vec<u8> {
+    let mut content = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(side, side, image::Rgb([color, 0, 0]))
+        .write_to(&mut content, image::ImageFormat::Png)
+        .unwrap();
+    content.into_inner()
+}
+
+/// A track of the album "Dusk", which no service knows, or of "Dawn".
+fn with_covers(music: &Music, album: &str, number: &str, covers: &[(u8, &[u8])]) {
+    let tags = [("ARTIST", "Foxes"), ("ALBUM", album), ("TRACKNUMBER", number), ("TITLE", number)];
+    let content =
+        covers.iter().fold(audio::mp3(&tags, 40), |song, (kind, image)| audio::with_picture(song, *kind, image));
+    music.fixture.write_bytes(&format!("Music/Foxes/{album}/{number}.mp3"), &content);
+}
+
+#[test]
+fn a_cover_in_the_files_is_taken_without_asking_anybody() {
+    let (front, back, other, small) = (square(600, 1), square(600, 2), square(600, 3), square(90, 4));
+    let music = Music::new(dawn(), &[]);
+    for number in ["1", "2"] {
+        with_covers(&music, "Dusk", number, &[(4, &back), (3, &front)]);
+    }
+    with_covers(&music, "Mixed", "1", &[(3, &front)]);
+    with_covers(&music, "Mixed", "2", &[(3, &other), (3, b"no image")]);
+    with_covers(&music, "Small", "1", &[(0, &small)]);
+    music.fixture.scan(music.library);
+    let songs = || {
+        let files = music.fixture.files("Music").into_iter().filter(|file| file.ends_with("mp3"));
+        files.map(|file| std::fs::read(music.fixture.path("Music").join(file)).unwrap()).collect::<Vec<_>>()
+    };
+    let before = songs();
+
+    // The user can choose from all of them, each once.
+    let choice = |album: &str| wait(music.fixture.app.artwork_candidates(music.item(album))).unwrap();
+    let found = choice("Dusk");
+    assert_eq!(found.iter().map(|image| (image.votes, image.width)).collect::<Vec<_>>(), [(2, Some(600)); 2]);
+    assert!(found.iter().all(mm_domain::artwork::ArtworkCandidate::is_embedded));
+    let mixed = choice("Mixed");
+    assert_eq!(mixed.len(), 2);
+    assert!(music.fixture.app.preview_image(&found[0].url, mm_app::ThumbnailWidth::W1280).is_some());
+
+    let asked = music.server.requests().len();
+    let cover = |album: &str| std::fs::read(music.fixture.path(&format!("Music/Foxes/{album}/folder.png"))).ok();
+    let get = |album: &str| {
+        let items = vec![music.item(album)];
+        music.fixture.finish(music.fixture.app.start_artwork(music.library, items, Some(vec![ArtworkKind::Poster])))
+    };
+    assert_eq!(get("Dusk"), []);
+    assert_eq!(cover("Dusk"), Some(front));
+    assert_eq!(music.server.requests().len(), asked);
+    assert!(!music.row("Dusk").attention.contains(&AttentionFlag::MissingPoster));
+
+    assert_eq!(get("Mixed"), [("Mixed".to_owned(), ErrorCode::NoMatch)], "the user has to choose");
+    assert_eq!(cover("Mixed"), None);
+    let image = mm_app::ImageChoice::Url(mixed[1].url.clone());
+    wait(music.fixture.app.set_artwork(music.item("Mixed"), ArtworkKind::Poster, image, Files::Write)).unwrap();
+    assert_eq!(cover("Mixed"), Some(other));
+
+    assert_eq!(get("Small"), []);
+    assert_eq!(cover("Small"), Some(small), "better than none");
+    assert_eq!(songs(), before, "no song changes");
 }
 
 /// The ids of the tags are those of another album.
@@ -683,6 +773,50 @@ fn an_album_found_by_a_search_has_its_link_to_discogs() {
     music.fixture.add_key("discogs");
     assert_eq!(music.find(vec![music.item("Dawn")]), []);
     assert_eq!(music.album("Dawn").metadata.styles, ["Folk Rock"]);
+}
+
+#[test]
+fn a_link_to_discogs_brings_the_edition_and_what_musicbrainz_has() {
+    let of = |kind: &str| {
+        format!("/url?fmt=json&inc=release-rels+release-group-rels&resource=https%3A%2F%2Fwww.discogs.com%2F{kind}")
+    };
+    let group_link = json!({"relations": [{"type": "discogs", "release_group": {"id": DAWN}}]}).to_string();
+    let edition = json!({"id": 501, "title": "Dawn", "year": 1999, "master_id": 11, "styles": ["Folk Rock"],
+        "formats": [{"name": "CD", "qty": "1", "descriptions": ["Limited Edition"]}, {"name": "DVD", "qty": "1"}]});
+    let mut replies = dawn();
+    replies.push(Reply::ok(&of("master%2F11"), &group_link));
+    replies.push(Reply::ok("/releases/501", &edition.to_string()));
+    // Five tracks on disk, three at the service: such an album is never taken by itself.
+    let music = Music::new(replies, &[("Dawn", 5)]);
+    music.fixture.add_key("discogs");
+    let title = "https://www.discogs.com/de/release/501-Foxes-Dawn".to_owned();
+    let query = SearchQuery { title, artist: Some("Foxes".to_owned()), ..SearchQuery::default() };
+    let linked = wait(music.fixture.app.search(music.item("Dawn"), query)).unwrap();
+    assert_eq!((linked.len(), linked[0].title.as_str()), (1, "Dawn"));
+    assert_eq!(linked[0].music.as_ref().unwrap().note.as_deref(), Some("CD, Limited Edition + DVD"));
+    assert!(linked[0].poster_url.as_ref().unwrap().contains(DAWN), "the cover of the same album");
+
+    let title = linked[0].music.as_ref().unwrap().edition_title.clone();
+    assert_eq!(title.as_deref(), Some("Dawn (Limited Edition)"));
+
+    music.pick(music.item("Dawn"), Provider::DiscogsRelease, "501").unwrap();
+    let album = music.album("Dawn").metadata;
+    assert_eq!(album.styles, ["Folk Rock"]);
+    for id in [id(Provider::DiscogsRelease, "501"), id(Provider::MusicBrainzReleaseGroup, DAWN)] {
+        assert!(album.ids.contains(&id), "{:?}", album.ids);
+    }
+
+    // The title that the user agreed to stays, also with fresh tags and data.
+    let options = ScrapeOptions { title, ..ScrapeOptions::default() };
+    let item = music.item("Dawn");
+    wait(music.fixture.app.apply_match(item, id(Provider::DiscogsRelease, "501"), options, Files::AppOnly)).unwrap();
+    assert_eq!(music.item("Dawn (Limited Edition)"), item);
+    let tags = [("ARTIST", "Foxes"), ("ALBUM", "Dawn"), ("TRACKNUMBER", "1"), ("TITLE", "Another")];
+    music.fixture.write_bytes("Music/Foxes/Dawn/1.flac", &audio::flac(&tags, 200));
+    music.fixture.scan(music.library);
+    assert_eq!(music.item("Dawn (Limited Edition)"), item);
+    assert_eq!(music.find(vec![item]), []);
+    assert_eq!(music.item("Dawn (Limited Edition)"), item);
 }
 
 #[test]

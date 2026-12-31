@@ -17,7 +17,7 @@ use super::{description, videos};
 use crate::app::commands::{self, Command};
 use crate::app::i18n::{t, tr};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, input};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, input};
 use crate::ui::widgets::media::{version_names, versions};
 use crate::ui::widgets::{choices, toast};
 
@@ -126,9 +126,8 @@ impl Render for Versions {
                 .child(description(&parts, cx))
         });
         div()
-            .id("versions-list")
+            .focus_area("versions-list", t("duplicates.versions"), &self.focus)
             .debug_selector(|| "versions-list".into())
-            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .child(

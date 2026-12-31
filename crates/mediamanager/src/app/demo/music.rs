@@ -127,6 +127,7 @@ pub fn music() -> Music {
             track_count: own.iter().map(|album| album.track_count).sum(),
             size: own.iter().map(|album| album.size).sum(),
             has_folder,
+            name_differs: has_folder && index % 13 == 7,
             added: own.iter().map(|album| album.added).max().unwrap_or(first.added),
             attention,
         });

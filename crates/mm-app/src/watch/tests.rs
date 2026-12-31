@@ -11,7 +11,7 @@ use notify::{Event, EventKind};
 use tempfile::TempDir;
 
 use super::*;
-use crate::settings::KeychainError;
+use crate::settings::SecretError;
 use crate::{Files, Reply, SecretStore};
 
 const CLOCK: Timestamp = Timestamp(1_800_000_000);
@@ -19,16 +19,16 @@ const CLOCK: Timestamp = Timestamp(1_800_000_000);
 struct NoSecrets;
 
 impl SecretStore for NoSecrets {
-    fn get(&self, _: &str) -> Result<Option<String>, KeychainError> {
+    fn get(&self, _: &str) -> Result<Option<String>, SecretError> {
         Ok(None)
     }
 
-    fn set(&self, _: &str, _: &str) -> Result<(), KeychainError> {
-        Err(KeychainError)
+    fn set(&self, _: &str, _: &str) -> Result<(), SecretError> {
+        Err(SecretError)
     }
 
-    fn remove(&self, _: &str) -> Result<(), KeychainError> {
-        Err(KeychainError)
+    fn remove(&self, _: &str) -> Result<(), SecretError> {
+        Err(SecretError)
     }
 }
 

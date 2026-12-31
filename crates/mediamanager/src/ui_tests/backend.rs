@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use gpui_kit::{App, TestAppContext, VisualTestContext};
 use mm_domain::library::LibraryKind;
@@ -159,9 +158,12 @@ fn settings_and_looks_survive_a_restart(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("v");
     cx.update(|_, cx| cx.global_mut::<SettingsModel>().0.appearance.color_mode = ColorMode::Dark);
 
-    // Longer than the pause before saving; the files are written by the time the store is read again.
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    // After a pause, both are written on other threads.
+    let looks = data.join("looks.json");
+    wait(cx, "both are saved", move |_, cx| {
+        let settings = gpui_kit::block_on(Backend::app(cx).unwrap().settings()).unwrap();
+        settings.appearance.color_mode == ColorMode::Dark && looks.exists()
+    });
     let opened = open_again(&data, cx);
     assert_eq!(opened.settings.appearance.color_mode, ColorMode::Dark);
     cx.update(|_, cx| {

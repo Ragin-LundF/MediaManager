@@ -25,7 +25,7 @@ use crate::app::route::Route;
 use crate::ui::confirm::{Asked, Question, ask};
 use crate::ui::shell::{GoOn, Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::PushButton;
+use crate::ui::widgets::controls::{FocusArea as _, PushButton};
 use crate::ui::widgets::form::{FieldId, Form, FormEvent, Group, Save, Value};
 use crate::ui::widgets::{ask_to_save, counter, crumb, empty, toast, toast_problem};
 
@@ -354,7 +354,7 @@ impl Render for EditPage {
         };
         div()
             .key_context("EditPage")
-            .track_focus(&self.focus)
+            .focus_area("edit-page", self.label.clone(), &self.focus)
             .size_full()
             .flex()
             .flex_col()

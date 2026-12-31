@@ -60,6 +60,31 @@ struct Release {
     labels: Vec<Named>,
     /// Only of a release that has one.
     master_id: Option<u64>,
+    /// Only of a release: what is in the box.
+    #[serde(default)]
+    formats: Vec<Format>,
+}
+
+#[derive(Deserialize)]
+struct Format {
+    name: String,
+    /// How many, as text.
+    qty: Option<String>,
+    #[serde(default)]
+    descriptions: Vec<String>,
+    /// "Digipak".
+    text: Option<String>,
+}
+
+impl Format {
+    /// "2× CD, Album, Limited Edition".
+    fn text(self) -> String {
+        let name = match self.qty.as_deref() {
+            Some(count) if !matches!(count, "" | "0" | "1") => format!("{count}× {}", self.name),
+            _ => self.name,
+        };
+        std::iter::once(name).chain(self.descriptions).chain(filled(self.text)).collect::<Vec<_>>().join(", ")
+    }
 }
 
 #[derive(Deserialize)]
@@ -93,7 +118,8 @@ impl Release {
             ids: std::iter::once(id(provider, self.id)).chain(master).collect(),
             ..AlbumMetadata::default()
         };
-        ScrapedAlbum { metadata, ..ScrapedAlbum::default() }
+        let formats: Vec<String> = self.formats.into_iter().map(Format::text).collect();
+        ScrapedAlbum { metadata, edition: filled(Some(formats.join(" + "))), ..ScrapedAlbum::default() }
     }
 }
 

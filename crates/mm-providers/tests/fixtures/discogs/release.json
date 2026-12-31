@@ -2,6 +2,7 @@
  "id": 501, "status": "Accepted", "title": "Dawn", "year": 1999, "master_id": 11,
  "artists": [{"name": "Foxes (2)", "id": 7, "anv": "", "join": ""}],
  "labels": [{"name": "Den Records (3)", "catno": "DEN 1", "id": 3}, {"name": "Den Records (3)", "catno": "DEN 1-2", "id": 3}],
+ "formats": [{"name": "CD", "qty": "2", "text": "Digipak", "descriptions": ["Album", "Limited Edition"]}, {"name": "DVD", "qty": "1", "descriptions": ["DVD-Video"]}],
  "genres": ["Rock"], "styles": ["Folk Rock", "Indie Rock"],
  "tracklist": [{"position": "1", "type_": "track", "title": "Song", "duration": "3:20"}]
 }

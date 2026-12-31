@@ -36,6 +36,8 @@ pub struct MusicFacts {
     pub discs: Option<u32>,
     /// Country of an artist, as a code of two letters or a name.
     pub country: Option<String>,
+    /// "Dawn (Limited Edition)", so that two editions do not get the same folder. Only offered to the user.
+    pub edition_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,6 +127,8 @@ pub struct ScrapedAlbum {
     pub artwork: Vec<ArtworkCandidate>,
     /// It is hardly the album that was asked for, whatever its id says. This shows the user why.
     pub doubt: Option<SearchResult>,
+    /// What tells this edition from others: "CD, Album, Limited Edition + DVD".
+    pub edition: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

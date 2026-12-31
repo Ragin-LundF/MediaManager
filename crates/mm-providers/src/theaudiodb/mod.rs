@@ -126,7 +126,7 @@ impl Entry {
             ]),
             ..AlbumMetadata::default()
         };
-        ScrapedAlbum { metadata, artwork: self.images(&ALBUM_IMAGES), doubt: None }
+        ScrapedAlbum { metadata, artwork: self.images(&ALBUM_IMAGES), ..ScrapedAlbum::default() }
     }
 
     fn artist(&self, locale: &ScrapeLocale) -> ScrapedArtist {

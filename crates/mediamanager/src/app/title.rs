@@ -100,7 +100,7 @@ impl Title {
                 let folder = row.home.folder.file_name();
                 (folder.map_or_else(|| row.title.clone(), |name| name.to_string_lossy().into_owned()), row.name_differs)
             }
-            TitleRow::Artist(_) => (String::new(), false),
+            TitleRow::Artist(row) => (String::new(), row.name_differs),
         };
         let mut title = Self { name_differs, ..Self::new(row, name) };
         if let Some(people) = people {

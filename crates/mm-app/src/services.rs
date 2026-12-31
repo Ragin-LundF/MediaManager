@@ -229,7 +229,7 @@ impl Core {
 
     /// The cause of a failure is in the log already.
     pub fn key_of(&self, provider: &Provider) -> Option<String> {
-        // Asking the keychain can bring up a dialog of the system.
+        // They have none.
         if matches!(provider, Provider::Tvmaze | Provider::MusicBrainz) {
             None
         } else {

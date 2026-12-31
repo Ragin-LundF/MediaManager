@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{Fixture, movies_in, wait};
+use common::{Fixture, fixture, movies_in, wait};
 use mm_app::{App, BackupFacts, Error, LOOKS_FILE, Restored, Secret, restore_damaged};
 use mm_domain::commands::UserCommand;
 use mm_domain::profile::MediaServer;
@@ -221,4 +221,18 @@ fn only_one_process_works_with_the_data() {
     };
     assert!(matches!(open(), Err(Error::InUse)));
     fixture.reopen();
+}
+
+#[test]
+fn a_backup_chosen_while_another_one_is_checked_is_not_lost() {
+    let fixture = fixture();
+    let backup = fixture.path("mine.backup");
+    wait(fixture.app.back_up(backup.clone())).unwrap();
+    fs::write(fixture.path("other"), "no backup").unwrap();
+    for _ in 0..20 {
+        let other = fixture.app.read_backup(fixture.path("other"));
+        let mine = fixture.app.read_backup(backup.clone());
+        assert!(wait(other).is_err());
+        assert!(wait(mine).is_ok());
+    }
 }

@@ -80,7 +80,7 @@ impl Render for SourcesPane {
         let scrape = &settings(cx).scrape;
         div()
             .child(section(t("settings.sources_and_keys"), cx))
-            .child(explanation(t("settings.keychain"), cx))
+            .child(explanation(t("settings.key_storage"), cx))
             .child(self.tmdb.clone())
             .child(credit("tmdb", TMDB_ATTRIBUTION, TMDB_URL, cx))
             .child(self.tvdb.clone())

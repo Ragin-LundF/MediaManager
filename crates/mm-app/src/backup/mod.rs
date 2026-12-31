@@ -1,5 +1,5 @@
 //! One file with everything the user would miss: library, settings, looks and saved views. API keys are not in it, they
-//! are in the keychain.
+//! are in a file of their own.
 //!
 //! A backup is restored in two steps. [`App::read_backup`] copies it beside the data and checks the copy; nothing else
 //! changes. After [`App::accept_backup`] the next start exchanges the files, before anybody uses them.
@@ -10,6 +10,7 @@ mod weekly;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use mm_domain::ids::Timestamp;
 use mm_domain::jobs::ErrorCode;
@@ -115,6 +116,9 @@ pub fn restore_damaged(data_folder: &Path, source: &Path) -> Result<()> {
 }
 
 fn check(data: &Path, source: &Path, now: &Settings) -> Result<BackupFacts> {
+    /// All of them use the same folder.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let checked = data.join(CHECKED);
     remove(&checked);
     read(source, &checked, now).inspect_err(|_| remove(&checked))

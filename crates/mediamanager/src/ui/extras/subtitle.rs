@@ -14,7 +14,7 @@ use crate::app::commands;
 use crate::app::i18n::{language, number, t, tr};
 use crate::ui::confirm::{Question, ask};
 use crate::ui::settings::subtitle_language_choices;
-use crate::ui::widgets::controls::{Segment, select};
+use crate::ui::widgets::controls::{FocusArea as _, Segment, select};
 use crate::ui::widgets::{pick_row, toast};
 
 struct Subtitles {
@@ -222,7 +222,7 @@ impl Render for Subtitles {
         };
         div()
             .debug_selector(|| "subtitles".into())
-            .track_focus(&self.focus)
+            .focus_area("subtitles", t("settings.subtitles"), &self.focus)
             .flex()
             .flex_col()
             .gap(px(14.))

@@ -148,6 +148,8 @@ pub enum ErrorCode {
     CopyDiffers,
     /// A drive failed while a file was put in place. The whole new file lies beside it under another name.
     LeftBeside,
+    /// A drive failed while tags were written into a file. Its sound is untouched.
+    TagsHalfWritten,
     /// A copy of a song that was cut off lies beside the file with its name.
     CopyBeside,
     Internal,

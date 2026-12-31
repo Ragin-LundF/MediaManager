@@ -41,7 +41,7 @@ impl Listing {
             Self::Tv => &[Gap::Damaged, Gap::Episodes, Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name],
             Self::Mixed => &[Gap::Damaged, Gap::Episodes, Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name, Gap::Backdrop],
             Self::Albums => &[Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name, Gap::Tags],
-            Self::Artists => &[Gap::Match, Gap::Poster, Gap::Nfo],
+            Self::Artists => &[Gap::Match, Gap::Poster, Gap::Nfo, Gap::Name],
         }
     }
 

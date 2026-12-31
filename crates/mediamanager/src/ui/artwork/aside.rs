@@ -13,7 +13,7 @@ use super::page::ArtworkPage;
 use super::{is_cut_out, proportion};
 use crate::app::backend::online::Source;
 use crate::app::edit_values::provider_name;
-use crate::app::i18n::{language, t};
+use crate::app::i18n::{language, t, tr};
 use crate::app::library_data::LibraryData;
 use crate::ui::images;
 use crate::ui::theme::theme;
@@ -133,6 +133,10 @@ impl ArtworkPage {
         let (source, size, code) = match (&self.own, self.chosen_candidate()) {
             (Some(Source::Url(url)), _) => (url.clone(), None, None),
             (Some(Source::File(path)), _) => (path.display().to_string(), None, None),
+            (None, Some(candidate)) if candidate.is_embedded() => {
+                let source = tr("artwork.in_tracks", &[("n", &candidate.votes)]);
+                (source, size_text(candidate), None)
+            }
             (None, Some(candidate)) => (
                 provider_name(&candidate.provider).to_owned(),
                 size_text(candidate),

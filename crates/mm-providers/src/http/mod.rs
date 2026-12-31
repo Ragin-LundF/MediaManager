@@ -15,6 +15,7 @@ use time::format_description::well_known::Rfc2822;
 use tracing::debug;
 
 use crate::error::ProviderError;
+use crate::progress::{SearchStep, report};
 use limiter::Limiter;
 pub use limiter::RateLimit;
 
@@ -23,6 +24,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Enough for daily soaps with thousands of episodes.
 const MAX_ANSWER_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RETRIES: u32 = 3;
+/// The pause before a retry does not double more often than that.
+const MAX_DOUBLINGS: u32 = 3;
 const MAX_REDIRECTS: usize = 3;
 
 pub enum Auth {
@@ -52,6 +55,8 @@ pub struct HttpClient {
     limiter: Limiter,
     first_backoff: Duration,
     limit_text: Option<&'static str>,
+    retries: u32,
+    stagger: Option<Duration>,
 }
 
 /// A failed attempt.
@@ -102,7 +107,15 @@ impl HttpClient {
             limiter: Limiter::new(config.rate),
             first_backoff: config.first_backoff,
             limit_text: config.limit_text,
+            retries: MAX_RETRIES,
+            stagger: None,
         }
+    }
+
+    /// For a host whose limit for all users together is used up early in each second: when it names a pause, that is
+    /// believed. `stagger` comes on top, so that the retries do not all fall on the same moment of a second.
+    pub fn with_staggered_retries(self, retries: u32, stagger: Duration) -> Self {
+        Self { retries, stagger: Some(stagger), ..self }
     }
 
     /// Reads the JSON answer for `path`, which starts with a slash and holds no user data (it is logged).
@@ -180,13 +193,27 @@ impl HttpClient {
         let mut attempt = 0;
         loop {
             match self.attempt(path, request()).await {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => {
+                    if attempt > 0 {
+                        report(SearchStep::Resumed);
+                    }
+                    return Ok(answer);
+                }
                 Err(Failure::Final(error)) => return Err(error),
-                Err(Failure::Retry { error, .. }) if attempt == MAX_RETRIES => return Err(error),
+                // A broken server is not asked as often as a busy one.
+                Err(Failure::Retry { error, server_wants_pause, .. })
+                    if attempt >= if server_wants_pause { self.retries } else { MAX_RETRIES } =>
+                {
+                    return Err(error);
+                }
                 Err(Failure::Retry { server_wants_pause, retry_after, .. }) => {
                     // An overloaded server often names a second, whoever asks and however often.
-                    let wait = retry_after.unwrap_or_default().max(self.first_backoff * 2_u32.pow(attempt));
+                    let growing =
+                        retry_after.unwrap_or_default().max(self.first_backoff * 2_u32.pow(attempt.min(MAX_DOUBLINGS)));
+                    let named = self.stagger.and_then(|stagger| Some(retry_after? + stagger));
+                    let wait = named.unwrap_or(growing);
                     if server_wants_pause {
+                        report(SearchStep::Pausing);
                         self.limiter.pause(wait);
                     } else {
                         tokio::time::sleep(wait).await;

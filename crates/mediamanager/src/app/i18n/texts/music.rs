@@ -101,6 +101,16 @@ pub const TEXTS: &[Text] = &[
         "<b>{n} Alben</b> folgen nicht deiner Namensregel.",
     ),
     (
+        "music.fix_names_artists",
+        "The folders of <b>{n} artists</b> do not follow your naming rule.",
+        "Die Ordner von <b>{n} Interpreten</b> folgen nicht deiner Namensregel.",
+    ),
+    (
+        "music.fix_name_artist",
+        "The folder of this artist does not follow your naming rule.",
+        "Der Ordner dieses Interpreten folgt nicht deiner Namensregel.",
+    ),
+    (
         "music.fix_name",
         "The names of this album do not follow your naming rule.",
         "Die Namen dieses Albums folgen nicht deiner Namensregel.",

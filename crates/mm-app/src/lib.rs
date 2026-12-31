@@ -83,9 +83,9 @@ pub use mm_parser::{classify, names_an_episode};
 pub use mm_providers::{
     DISCOGS_ATTRIBUTION, DISCOGS_TOKEN_URL, DISCOGS_URL, DeviceCode, FANART_TV_ATTRIBUTION, FANART_TV_URL,
     MUSICBRAINZ_ATTRIBUTION, MUSICBRAINZ_URL, OMDB_ATTRIBUTION, OMDB_URL, OPENSUBTITLES_ATTRIBUTION,
-    OPENSUBTITLES_KEY_URL, OPENSUBTITLES_URL, OpenSubtitles, ProviderError, SearchQuery, SubtitleHit, SubtitleQuota,
-    THEAUDIODB_ATTRIBUTION, THEAUDIODB_URL, TMDB_ATTRIBUTION, TMDB_URL, TRAKT_APPS_URL, TVDB_ATTRIBUTION, TVDB_URL,
-    TVMAZE_ATTRIBUTION, TVMAZE_LICENCE_URL, TVMAZE_URL, server_address,
+    OPENSUBTITLES_KEY_URL, OPENSUBTITLES_URL, OpenSubtitles, ProviderError, SearchListener, SearchQuery, SearchStep,
+    SubtitleHit, SubtitleQuota, THEAUDIODB_ATTRIBUTION, THEAUDIODB_URL, TMDB_ATTRIBUTION, TMDB_URL, TRAKT_APPS_URL,
+    TVDB_ATTRIBUTION, TVDB_URL, TVMAZE_ATTRIBUTION, TVMAZE_LICENCE_URL, TVMAZE_URL, server_address,
 };
 /// What `App::stored_files` gives.
 pub use mm_store::StoredFiles;
@@ -98,7 +98,7 @@ pub use retry::Retry;
 pub use scrape::{ScrapeOptions, music_match_seconds};
 pub use servers::ServerCheck;
 pub use services::Services;
-pub use settings::{KeychainError, Secret, SecretStore};
+pub use settings::{Secret, SecretError, SecretStore};
 pub use storage::FolderSpace;
 pub use sync::{LoginState, NotFound, StopComparing, SyncCounts, SyncPlan, WhyNotFound};
 pub use tags::{KeptBackups, TagRun, TagRunId, TagWrite, TagWrites, WhyNot};

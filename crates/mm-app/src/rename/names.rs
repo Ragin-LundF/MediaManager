@@ -23,7 +23,7 @@ pub(crate) struct WrongNames(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    /// Movies, shows, episodes, artists and albums; a show also for its episodes, and albums also for their artist.
+    /// Movies, shows, episodes, artists and albums; a show also for its episodes.
     items: Arc<HashSet<(LibraryId, ItemRef)>>,
     /// The change the items are from.
     count: Option<u64>,
@@ -124,8 +124,6 @@ fn find(core: &Core) -> Result<HashSet<(LibraryId, ItemRef)>> {
             for owner in std::iter::once(item.item).chain(item.also) {
                 wrong.insert((library.id, owner));
                 wrong.extend(store.show_of(owner)?.map(|show| (library.id, ItemRef::Show(show))));
-                let in_folder = albums.iter().filter(|album| owner == ItemRef::Artist(album.artist_id));
-                wrong.extend(in_folder.map(|album| (library.id, ItemRef::Album(album.id))));
             }
         }
     }

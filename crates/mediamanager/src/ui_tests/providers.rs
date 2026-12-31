@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use mm_app::{DownloadedImage, FileError, ImageError, ImageKind, KeychainError, ProviderError, SearchQuery};
+use mm_app::{DownloadedImage, FileError, ImageError, ImageKind, ProviderError, SearchQuery, SecretError};
 use mm_app::{SecretStore, Services};
 use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 use mm_domain::ids::LibraryId;
@@ -44,7 +44,7 @@ pub struct World {
     pub trakt: Arc<Mutex<Option<String>>>,
     /// Where `OpenSubtitles.com` is.
     pub subtitles: Arc<Mutex<Option<String>>>,
-    /// What went into the keychain.
+    /// The secrets that were stored.
     pub secrets: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -75,16 +75,16 @@ pub fn matching_library<'a>(
 }
 
 impl SecretStore for World {
-    fn get(&self, name: &str) -> Result<Option<String>, KeychainError> {
+    fn get(&self, name: &str) -> Result<Option<String>, SecretError> {
         Ok(Some(if name == "opensubtitles-login" { "ada word" } else { "key" }.to_owned()))
     }
 
-    fn set(&self, name: &str, secret: &str) -> Result<(), KeychainError> {
+    fn set(&self, name: &str, secret: &str) -> Result<(), SecretError> {
         self.secrets.lock().unwrap().push((name.to_owned(), secret.to_owned()));
         Ok(())
     }
 
-    fn remove(&self, _: &str) -> Result<(), KeychainError> {
+    fn remove(&self, _: &str) -> Result<(), SecretError> {
         Ok(())
     }
 }

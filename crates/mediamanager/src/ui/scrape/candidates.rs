@@ -2,11 +2,10 @@
 
 use gpui_kit::base::Button;
 use gpui_kit::base::motion::transition;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 use mm_domain::scraped::{AlbumKind, MatchReason, SearchResult};
 
@@ -18,7 +17,7 @@ use crate::app::backend::online::{self, Source};
 use crate::app::i18n::{t, tr};
 use crate::ui::RAIL_WIDTH;
 use crate::ui::theme::{Theme, theme};
-use crate::ui::widgets::controls::{KeyHint, PushButton, icon, input, ring};
+use crate::ui::widgets::controls::{KeyHint, icon, ring};
 use crate::ui::widgets::shelf::poster_or_name;
 use crate::ui::widgets::{counter_text, leader};
 
@@ -65,13 +64,18 @@ impl MatchPage {
         let is_music = self.is_music(cx);
         let aspect = if is_music { 1. } else { 1.5 };
         let widths = |count| widths(count, room, f32::from(view.height), aspect, is_narrow, is_short);
+        let progress = self.found.get(&index).map(|found| found.progress.draw(cx));
         let answer = match self.answer() {
             Some(Answer::Ready(results)) if results.is_empty() => {
                 let text = self.text_of(["match.no_album_text", "match.no_artist_text", "match.nothing_found_text"]);
                 let title = self.text_of(["match.no_album", "match.no_artist", "match.nothing_found"]);
-                message(t(title), t(text).into(), None, cx)
+                message(t(title), t(text).into(), progress.map(IntoElement::into_any_element), cx)
             }
-            Some(Answer::Ready(_)) => self.cards(widths(self.results().len()), window, cx),
+            Some(Answer::Ready(_)) => {
+                let cards = self.cards(widths(self.results().len()), window, cx);
+                let more = progress.filter(|_| self.is_comparing(index)).map(|progress| comparing(progress, cx));
+                div().flex().flex_col().flex_none().gap(px(16.)).child(cards).children(more).into_any_element()
+            }
             Some(Answer::Failed(trouble)) => {
                 let (title, text) = trouble.texts_for(is_music);
                 let page = cx.weak_entity();
@@ -82,7 +86,7 @@ impl MatchPage {
             }
             Some(Answer::Waiting) | None => {
                 let text = self.text_of(["match.waiting_album", "match.waiting_artist", "match.waiting"]);
-                waiting(widths(3), aspect, t(text), cx)
+                waiting(widths(3), aspect, t(text), progress, cx)
             }
         };
         let shown = self.hovered.unwrap_or(self.chosen);
@@ -136,26 +140,6 @@ impl MatchPage {
                 .child(div().flex_1().min_h(px(14.)))
                 .child(self.search_row(index, cx)),
         )
-    }
-
-    fn search_row(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_own_search = self.found.get(&index).is_some_and(|found| found.is_own_search);
-        let button = PushButton::new("search", t("match.search")).with_icon("search").key("/").large();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .child(div().w(px(370.)).min_w(px(200.)).flex_shrink(1.).child(input(&self.search, cx).large().h(px(40.))))
-            .child(button.on_click(cx.listener(|page, _, window, cx| page.search(window, cx))))
-            .children(is_own_search.then(|| {
-                PushButton::new("suggestions", t("match.suggestions")).quiet().key("esc").on_click(cx.listener(
-                    |page, _, window, cx| {
-                        page.back(cx);
-                        page.focus_page(window, cx);
-                    },
-                ))
-            }))
     }
 
     fn cards(&self, (best, other): (f32, f32), window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -353,8 +337,20 @@ fn message(title: &str, text: SharedString, button: Option<AnyElement>, cx: &mut
         .into_any_element()
 }
 
+/// The titles are there, and more about them is on its way.
+fn comparing(progress: impl IntoElement, cx: &App) -> impl IntoElement {
+    let ring = div().debug_selector(|| "match-ring".into()).child(leader(None, cx));
+    div().debug_selector(|| "match-comparing".into()).flex().items_center().gap(px(10.)).child(progress).child(ring)
+}
+
 /// Room for the titles that are being looked for.
-fn waiting((best, other): (f32, f32), aspect: f32, text: &'static str, cx: &mut Context<MatchPage>) -> AnyElement {
+fn waiting(
+    (best, other): (f32, f32),
+    aspect: f32,
+    text: &'static str,
+    progress: Option<impl IntoElement>,
+    cx: &mut Context<MatchPage>,
+) -> AnyElement {
     let theme = theme(cx);
     let case = |width: f32| {
         let color = theme.colors.surface_raised;
@@ -377,6 +373,7 @@ fn waiting((best, other): (f32, f32), aspect: f32, text: &'static str, cx: &mut 
                 .child(text)
                 .child(div().debug_selector(|| "match-ring".into()).child(leader(None, cx))),
         )
+        .children(progress)
         .into_any_element()
 }
 

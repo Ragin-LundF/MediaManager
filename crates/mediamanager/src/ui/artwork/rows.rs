@@ -8,6 +8,8 @@ use mm_domain::artwork::{ArtworkCandidate, ArtworkKind};
 pub enum Row {
     /// Language and number of images. `None` for images without text.
     Heading(Option<String>, usize),
+    /// Above the images inside the music files, with their number.
+    InFiles(usize),
     /// Positions in [`Rows::images`].
     Images(Range<usize>),
 }
@@ -23,16 +25,23 @@ impl Rows {
     /// Languages come in the order of their best image: the provider knows which ones the user prefers.
     pub fn new(candidates: &[ArtworkCandidate], kind: ArtworkKind, columns: usize) -> Self {
         let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+        let mut in_files = Vec::new();
         for (place, candidate) in candidates.iter().enumerate().filter(|(_, candidate)| candidate.kind == kind) {
+            if candidate.is_embedded() {
+                in_files.push(place);
+                continue;
+            }
             match groups.iter_mut().find(|(language, _)| *language == candidate.language) {
                 Some((_, places)) => places.push(place),
                 None => groups.push((candidate.language.clone(), vec![place])),
             }
         }
         let mut all = Self::default();
-        for (language, places) in groups {
+        let in_files = (!in_files.is_empty()).then_some((Row::InFiles(in_files.len()), in_files));
+        let groups = groups.into_iter().map(|(language, places)| (Row::Heading(language, places.len()), places));
+        for (heading, places) in in_files.into_iter().chain(groups) {
             let start = all.images.len();
-            all.rows.push(Row::Heading(language, places.len()));
+            all.rows.push(heading);
             all.images.extend(places);
             let end = all.images.len();
             all.rows.extend((start..end).step_by(columns).map(|from| Row::Images(from..(from + columns).min(end))));

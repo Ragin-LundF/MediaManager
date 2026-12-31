@@ -58,11 +58,12 @@ pub const TEXTS: &[Text] = &[
     ("tags.ask_one", "Write tags into 1 MP3 file of “{album}”?", "Tags in 1 MP3-Datei von „{album}“ schreiben?"),
     (
         "tags.ask_text",
-        "Each file is replaced by a copy with the new tags. The sound stays the same. Finder tags, the old change \
-         date and special access rights of the files get lost. The old tags are saved, so you can restore them.",
-        "Jede Datei wird durch eine Kopie mit den neuen Tags ersetzt. Der Ton bleibt gleich. Finder-Tags, das alte \
-         Änderungsdatum und besondere Zugriffsrechte der Dateien gehen verloren. Die alten Tags werden gesichert, du \
-         kannst sie wiederherstellen.",
+        "The new tags are written into the files. The sound stays the same. The old tags are saved, so you can restore \
+         them. A file without room for the new tags is replaced by a copy: Finder tags and special access rights of \
+         that file get lost.",
+        "Die neuen Tags werden in die Dateien geschrieben. Der Ton bleibt gleich. Die alten Tags werden gesichert, du \
+         kannst sie wiederherstellen. Eine Datei ohne Platz für die neuen Tags wird durch eine Kopie ersetzt: Ihre \
+         Finder-Tags und besonderen Zugriffsrechte gehen verloren.",
     ),
     // Why a file stays
     ("tags.no_mp3", "The app writes tags only into MP3 files.", "Die App schreibt Tags nur in MP3-Dateien."),
@@ -144,6 +145,13 @@ pub const TEXTS: &[Text] = &[
         "tags.copy_differs",
         "The drive did not keep the new file as it was written. The old one is untouched.",
         "Das Laufwerk hat die neue Datei nicht so gespeichert, wie sie geschrieben wurde. Die alte ist unberührt.",
+    ),
+    (
+        "tags.half_written",
+        "The drive failed while the tags were written. The sound is untouched. The app puts the old tags back when it \
+         finds the drive.",
+        "Das Laufwerk hat beim Schreiben der Tags versagt. Der Ton ist unberührt. Die App setzt die alten Tags zurück, \
+         sobald sie das Laufwerk findet.",
     ),
     (
         "tags.left_beside",

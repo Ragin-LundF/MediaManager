@@ -18,7 +18,7 @@ use crate::app::commands::{self, WithFiles};
 use crate::app::i18n::{number, t, tr};
 use crate::ui::jobs::time_text;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, toggle};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, toggle};
 
 struct Group {
     name: &'static str,
@@ -241,7 +241,7 @@ impl Render for Options {
         let writes = self.writes(cx).filter(|_| commands::asks_before_writing(cx));
         let theme = theme(cx);
         div()
-            .track_focus(&self.focus)
+            .focus_area("match-options", t("match.automatic"), &self.focus)
             .flex()
             .flex_col()
             .child(

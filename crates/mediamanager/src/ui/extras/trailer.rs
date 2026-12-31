@@ -13,6 +13,7 @@ use crate::app::backend::{Backend, error_text};
 use crate::app::commands;
 use crate::app::i18n::{t, tr};
 use crate::ui::confirm::{Question, ask};
+use crate::ui::widgets::controls::FocusArea as _;
 use crate::ui::widgets::pick_row;
 
 struct Trailers {
@@ -100,7 +101,7 @@ impl Render for Trailers {
         };
         div()
             .debug_selector(|| "trailers".into())
-            .track_focus(&self.focus)
+            .focus_area("trailers", t("settings.trailers"), &self.focus)
             .flex()
             .flex_col()
             .gap(px(14.))

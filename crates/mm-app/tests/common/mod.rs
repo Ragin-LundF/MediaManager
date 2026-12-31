@@ -1,4 +1,4 @@
-//! An app on temp folders, without keychain, `ffprobe` and `yt-dlp`.
+//! An app on temp folders, without stored keys, `ffprobe` and `yt-dlp`.
 #![allow(dead_code, clippy::unwrap_used, reason = "every test file uses its own part, and helpers may panic too")]
 
 #[path = "../../../mm-providers/src/test_server.rs"]
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use mm_app::{App, AppEvent, Files, KeychainError, Reply, Result, ScrapeOptions, SecretStore};
+use mm_app::{App, AppEvent, Files, Reply, Result, ScrapeOptions, SecretError, SecretStore};
 use mm_domain::artwork::ArtworkKind;
 use mm_domain::ids::{ItemRef, JobId, LibraryId, RootId};
 use mm_domain::jobs::{JobKind, JobState};
@@ -29,16 +29,16 @@ use world::{World, id, in_set, movie, picture};
 pub struct Secrets(pub Arc<Mutex<HashMap<String, String>>>);
 
 impl SecretStore for Secrets {
-    fn get(&self, name: &str) -> std::result::Result<Option<String>, KeychainError> {
+    fn get(&self, name: &str) -> std::result::Result<Option<String>, SecretError> {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
 
-    fn set(&self, name: &str, secret: &str) -> std::result::Result<(), KeychainError> {
+    fn set(&self, name: &str, secret: &str) -> std::result::Result<(), SecretError> {
         self.0.lock().unwrap().insert(name.to_owned(), secret.to_owned());
         Ok(())
     }
 
-    fn remove(&self, name: &str) -> std::result::Result<(), KeychainError> {
+    fn remove(&self, name: &str) -> std::result::Result<(), SecretError> {
         self.0.lock().unwrap().remove(name);
         Ok(())
     }

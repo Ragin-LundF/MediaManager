@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_channel::Receiver;
 use gpui_kit::{App, AppContext as _, Task};
-use mm_app::{Error, Files, Result, ScrapeOptions, SearchQuery};
+use mm_app::{Error, Files, Result, ScrapeOptions, SearchListener, SearchQuery, SearchStep};
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{ItemRef, LibraryId, ShowId};
 use mm_domain::jobs::ItemError;
@@ -17,20 +17,36 @@ use super::{Backend, movie};
 use crate::app::demo;
 use crate::app::library_data::LibraryData;
 
+/// An answer on its way, and what is done for it meanwhile.
+pub struct Asking {
+    pub answer: Task<Result<Vec<SearchResult>>>,
+    pub steps: Receiver<SearchStep>,
+}
+
 /// The likeliest titles, best first.
-pub fn suggestions(item: ItemRef, cx: &App) -> Task<Result<Vec<SearchResult>>> {
-    match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.suggestions(item).await }),
-        None => Task::ready(demo::scrape::suggestions(item, cx)),
-    }
+pub fn suggestions(item: ItemRef, cx: &App) -> Asking {
+    let (listener, steps) = listener();
+    let answer = match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.suggestions_with(item, listener).await }),
+        None => demo::scrape::asked(demo::scrape::suggestions(item, cx), &listener, cx),
+    };
+    Asking { answer, steps }
 }
 
 /// The title can also be a link or an id.
-pub fn search(item: ItemRef, query: SearchQuery, cx: &App) -> Task<Result<Vec<SearchResult>>> {
-    match Backend::app(cx) {
-        Some(app) => cx.background_spawn(async move { app.search(item, query).await }),
-        None => Task::ready(demo::scrape::search(item, &query, cx)),
-    }
+pub fn search(item: ItemRef, query: SearchQuery, cx: &App) -> Asking {
+    let (listener, steps) = listener();
+    let answer = match Backend::app(cx) {
+        Some(app) => cx.background_spawn(async move { app.search_with(item, query, listener).await }),
+        None => demo::scrape::asked(demo::scrape::search(item, &query, cx), &listener, cx),
+    };
+    Asking { answer, steps }
+}
+
+fn listener() -> (SearchListener, Receiver<SearchStep>) {
+    let (sender, steps) = async_channel::unbounded();
+    // Without the page nobody wants to know.
+    (Arc::new(move |step| _ = sender.try_send(step)), steps)
 }
 
 /// What the user decided about a title.

@@ -23,7 +23,7 @@ use crate::app::title::{Title, fold};
 use crate::ui::RAIL_WIDTH;
 use crate::ui::shell::{Page, WIDE};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, focus_ring, gap_label};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, focus_ring, gap_label};
 use crate::ui::widgets::shelf::{board, poster_or_sleeve};
 use crate::ui::widgets::{counter, crumb, empty};
 
@@ -317,7 +317,7 @@ impl Render for SetsPage {
         });
         div()
             .debug_selector(|| "sets-page".into())
-            .track_focus(&self.focus)
+            .focus_area("sets-page", t("shell.sets"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

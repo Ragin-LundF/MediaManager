@@ -114,7 +114,10 @@ impl App {
     }
 
     /// The albums of one library, or of all, in no particular order.
+    ///
+    /// `name_differs` is as in [`Self::movies`].
     pub fn albums(&self, library: Option<LibraryId>) -> Reply<Vec<AlbumRow>> {
+        refresh(&self.core);
         self.run(move |core| {
             let mut rows = core.store.album_rows(library)?;
             let wrong_names = core.wrong_names.items();
@@ -130,9 +133,16 @@ impl App {
     }
 
     /// The artists with an album in one library, or in all, in no particular order.
+    ///
+    /// `name_differs` is as in [`Self::movies`].
     pub fn artists(&self, library: Option<LibraryId>) -> Reply<Vec<ArtistRow>> {
+        refresh(&self.core);
         self.run(move |core| {
             let mut rows = core.store.artist_rows(library)?;
+            let wrong_names = core.wrong_names.items();
+            for row in &mut rows {
+                row.name_differs = wrong_names.contains(&(row.library_id, ItemRef::Artist(row.id)));
+            }
             let without_nfo = libraries_without_nfo(core)?;
             for row in rows.iter_mut().filter(|row| without_nfo.contains(&row.library_id)) {
                 forget_missing_nfo(&mut row.attention);

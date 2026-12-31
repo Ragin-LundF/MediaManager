@@ -1,4 +1,4 @@
-//! The key for a source: goes into the keychain and never comes back; the app only shows whether there is one.
+//! The key for a source: is stored and never comes back; the app only shows whether there is one.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,7 +27,7 @@ pub struct Service {
     pub page: Option<&'static str>,
 }
 
-/// The keychain answered, or has another key now.
+/// The key was looked up, or is another one now.
 pub struct KeyChanged {
     pub is_another: bool,
 }
@@ -110,7 +110,7 @@ enum Test {
 
 pub struct KeyField {
     service: &'static Service,
-    /// `None` until the keychain answered.
+    /// `None` until it was looked up.
     is_set: Option<bool>,
     input: Entity<InputState>,
     /// The account has a name in front of its password.
@@ -124,7 +124,7 @@ pub struct KeyField {
 }
 
 impl KeyField {
-    /// Asks the keychain, which can bring up a dialog of the system: create it only when it is about to be shown.
+    /// Reads the keys, which can bring up a dialog of the system once after an update: create it only when it is about to be shown.
     pub fn new(service: &'static Service, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t(service.placeholder)));
         let subscription = cx.subscribe_in(&input, window, |field, _, event, window, cx| match event {

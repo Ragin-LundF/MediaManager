@@ -19,7 +19,7 @@ use crate::app::i18n::{number, t, tr};
 use crate::app::library_data::{LibraryData, Shelf};
 use crate::app::title::Title;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, Segment, field, segments};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, Segment, field, segments};
 use crate::ui::widgets::{choices, toast, toast_problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,7 +175,7 @@ impl Render for Export {
             .on_click(cx.listener(|export, _, window, cx| export.choose_place(window, cx)));
         div()
             .debug_selector(|| "export".into())
-            .track_focus(&self.focus)
+            .focus_area("export", t("export.title"), &self.focus)
             .flex()
             .flex_col()
             .child(field(t("export.which"), div().flex().child(scopes), None, cx))

@@ -151,12 +151,32 @@ pub fn sync_fully(file: &File) -> io::Result<()> {
 pub fn read_uncached(path: &Path) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
 
-    let mut file = File::open(path)?;
-    #[cfg(target_os = "macos")]
-    rustix::fs::fcntl_nocache(&file, true)?;
+    let mut file = open_uncached(path)?;
     let mut content = Vec::with_capacity(usize::try_from(file.metadata()?.len()).unwrap_or_default());
     file.read_to_end(&mut content)?;
     Ok(content)
+}
+
+pub fn open_uncached(path: &Path) -> io::Result<File> {
+    let file = File::open(path)?;
+    #[cfg(target_os = "macos")]
+    rustix::fs::fcntl_nocache(&file, true)?;
+    Ok(file)
+}
+
+/// Whether nobody has changed the file since. The time of the last change cannot be set by programs, unlike the other.
+#[cfg(unix)]
+pub fn is_untouched(before: &Metadata, now: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let facts =
+        |file: &Metadata| (file.ino(), file.size(), file.mtime(), file.mtime_nsec(), file.ctime(), file.ctime_nsec());
+    facts(before) == facts(now)
+}
+
+/// Not known here, so the content has to tell.
+#[cfg(not(unix))]
+pub fn is_untouched(_: &Metadata, _: &Metadata) -> bool {
+    false
 }
 
 /// Whether the file has other names, which would keep the old content when this one is replaced.

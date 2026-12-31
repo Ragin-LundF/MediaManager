@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use mm_domain::files::{FileRole, MediaFile};
 use mm_domain::ids::{AlbumId, ItemRef, RootId};
-use mm_domain::music::{ARTIST_NFO, TagProblem, Track};
+use mm_domain::music::{ARTIST_NFO, TagProblem, Track, names_a_disc};
 use mm_domain::rename::ConflictReason;
 
 use super::unit::Unit;
@@ -119,6 +119,9 @@ fn album_unit(input: &AlbumToRename, templates: &Templates, names: &Names, artis
     let folder = if is_same_spelling(&folder, &current) { current.clone() } else { folder };
     if folder != current {
         check_name(&mut unit, &folder, names);
+        if names_a_disc(&file_name(&current)) && !names_a_disc(&file_name(&folder)) {
+            unit.conflict(&album.folder, ConflictReason::LosesDisc);
+        }
         // It would be a part of that album.
         let around = folder.ancestors().skip(1).filter(|around| !current.starts_with(around));
         let mut albums = around.filter_map(|around| names.folders.get_key_value(&(album.root_id, path_key(around))));

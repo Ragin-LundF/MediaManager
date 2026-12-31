@@ -47,6 +47,16 @@ impl Backup {
         if hash(&old) == self.old_hash { Ok(old) } else { Err(TagWriteError::InvalidBackup) }
     }
 
+    /// Whether the new tags lie exactly where the old ones did.
+    pub fn is_same_length(&self) -> bool {
+        self.new_head == self.old_head.len()
+    }
+
+    /// The tags at the start and at the end of `file`, for [`Self::is_same_length`].
+    pub fn tags_of<'a>(&self, file: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+        (&file[..self.new_head], &file[file.len() - self.old_tail.len()..])
+    }
+
     /// Creates the file and reads it again. A crash leaves the whole of it or none.
     pub fn save(&self, path: &Path) -> Result<(), TagWriteError> {
         let name = path.file_name().ok_or(FileError::InvalidPath)?;

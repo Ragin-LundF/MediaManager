@@ -389,6 +389,38 @@ fn albums_and_artists_are_matched_by_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_album_can_be_taken_before_its_tracks_are_compared(cx: &mut TestAppContext) {
+    let (_, cx) = start("match/music?state=comparing", cx);
+    assert!(is_there("candidate-1", cx) && is_there("match-comparing", cx) && !is_there("match-waiting", cx));
+    cx.simulate_keystrokes("1");
+    assert!(is_there("match-at-1", cx));
+}
+
+#[gpui_kit::test]
+fn a_special_edition_asks_what_to_call_it(cx: &mut TestAppContext) {
+    let (_, cx) = start("match/music", cx);
+    let link = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("/ cmd-a");
+        cx.simulate_input("https://www.discogs.com/de/release/501");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("1");
+        assert!(is_there("edition", cx));
+    };
+    link(cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_there("edition", cx) && is_there("match-at-0", cx), "nothing is decided");
+    cx.simulate_keystrokes("1");
+    assert!(is_there("edition", cx));
+    cx.simulate_keystrokes("enter");
+    assert!(!is_there("edition", cx) && is_there("match-at-1", cx));
+    link(cx);
+    click("PushButton plain-title", cx);
+    assert!(is_there("match-at-2", cx));
+}
+
+#[gpui_kit::test]
 fn a_chosen_album_is_known_and_no_file_changes(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let temp = temp.path().canonicalize().unwrap();
@@ -473,6 +505,20 @@ fn only_an_artist_with_an_own_folder_gets_images(cx: &mut TestAppContext) {
     // Everything of a gap at once.
     go(&workspace, to("lib/music?gap=poster"), cx);
     assert!(is_there("PushButton primary", cx));
+}
+
+#[gpui_kit::test]
+fn a_wrong_folder_leads_to_the_rename_of_that_artist(cx: &mut TestAppContext) {
+    let (workspace, cx) = start("lib/music", cx);
+    let artist = cx.update(|_, cx| {
+        let titles = &LibraryData::global(cx).artists(MUSIC).unwrap().titles;
+        let is_only_name = |title: &&crate::app::title::Title| title.first_gap() == Some(Gap::Name);
+        titles.iter().find(is_only_name).unwrap().item()
+    });
+    let ItemRef::Artist(id) = artist else { panic!() };
+    go(&workspace, Route::Artist(id), cx);
+    click("PushButton primary", cx);
+    assert_eq!(route(&workspace, cx), Route::Rename(MUSIC, Some([artist].into())));
 }
 
 #[gpui_kit::test]

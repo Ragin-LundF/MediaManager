@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use mm_domain::ids::{AlbumId, ArtistId, ItemRef, RootId};
-use mm_domain::music::{Album, Artist, TagProblem, Track, VARIOUS_ARTISTS, is_list};
+use mm_domain::music::{Album, Artist, TagProblem, Track, VARIOUS_ARTISTS, is_list, letters_of};
 use mm_domain::profile::RenameTemplates;
 use mm_domain::rename::RenamePlan;
 use mm_naming::plan::{AlbumToRename, ArtistPlace, ExistingFiles, plan_albums};
@@ -54,7 +54,7 @@ pub fn plan(
     let albums = albums.collect::<mm_store::Result<Vec<(Album, Vec<Track>, bool)>>>()?;
     let albums = albums.iter().filter_map(|(album, tracks, has_list)| {
         let artist = artists.get(&album.artist_id)?;
-        Some(AlbumToRename { album, artist, tracks, place: places.of(album, artist), has_list: *has_list })
+        Some(AlbumToRename { album, artist, tracks, place: places.of(album, artist, tracks), has_list: *has_list })
     });
     let folders = all.iter().map(|album| (album.id, album.root_id, album.folder.as_path())).collect::<Vec<_>>();
     let lists = Lists::new(&scope.library);
@@ -101,13 +101,14 @@ impl<'a> Places<'a> {
         Self { keys, below, named, names: keys.values().map(String::as_str).collect() }
     }
 
-    fn of(&self, album: &Album, artist: &Artist) -> ArtistPlace {
+    fn of(&self, album: &Album, artist: &Artist, tracks: &[Track]) -> ArtistPlace {
         let folder = album.folder.as_path();
         let below = |folder| self.below.get(&(album.root_id, folder));
         let (Some(around), Some(key)) = (folder.parent(), self.keys.get(&artist.id)) else {
             return ArtistPlace::NotOneAlbum;
         };
-        if below(folder).is_none_or(|below| below.count > 1) || album.tag_problems.contains(&TagProblem::SeveralAlbums)
+        if below(folder).is_none_or(|below| below.count > 1)
+            || album.tag_problems.contains(&TagProblem::SeveralAlbums) && !are_its_discs(album, tracks)
         {
             return ArtistPlace::NotOneAlbum;
         }
@@ -130,6 +131,14 @@ impl<'a> Places<'a> {
         let beside = self.named.get(&((album.root_id, around), key.as_str()));
         beside.map_or(ArtistPlace::Missing, |folder| ArtistPlace::Beside(folder.to_path_buf()))
     }
+}
+
+/// Whether all tracks lie in folders of discs and their albums only say more than the title: `Dawn`, `Dawn - Bonus CD`.
+fn are_its_discs(album: &Album, tracks: &[Track]) -> bool {
+    let title = letters_of(&album.metadata.title);
+    let is_same = |track: &Track| track.tags.album.as_ref().is_none_or(|name| letters_of(name).starts_with(&title));
+    let mut files = tracks.iter().flat_map(|track| &track.files);
+    !title.is_empty() && tracks.iter().all(is_same) && files.all(|file| file.path.parent() != Some(&album.folder))
 }
 
 /// Empty for the root.

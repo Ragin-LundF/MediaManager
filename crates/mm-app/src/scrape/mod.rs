@@ -64,11 +64,13 @@ pub struct ScrapeOptions {
     pub artwork: bool,
     /// Leaves everything as it is that has a value already.
     pub only_empty: bool,
+    /// What the user wants to call the album they picked, whatever the source calls it.
+    pub title: Option<String>,
 }
 
 impl Default for ScrapeOptions {
     fn default() -> Self {
-        Self { skipped: BTreeSet::new(), artwork: true, only_empty: false }
+        Self { skipped: BTreeSet::new(), artwork: true, only_empty: false, title: None }
     }
 }
 
@@ -77,7 +79,12 @@ impl ScrapeOptions {
     /// [`Files::AppOnly`].
     #[must_use]
     pub fn for_set_lists() -> Self {
-        Self { skipped: [LockableField::Title, LockableField::Plot].into(), artwork: false, only_empty: true }
+        Self {
+            skipped: [LockableField::Title, LockableField::Plot].into(),
+            artwork: false,
+            only_empty: true,
+            title: None,
+        }
     }
 
     fn locks(&self, item: &LockedFields) -> LockedFields {

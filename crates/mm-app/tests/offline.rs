@@ -463,8 +463,8 @@ fn an_open_offline_library_changes_nothing_anywhere() {
     // Another offline library.
     fs::create_dir(fixture.path("Second")).unwrap();
     assert!(matches!(wait(app.accept_offline_folder(fixture.path("Second"))), Err(Error::ReadOnly)));
-    // The keychain and the network.
-    assert!(matches!(wait(app.set_api_key(Secret::Subtitles, "key".to_owned())), Err(Error::Keychain)));
+    // The secrets and the network.
+    assert!(matches!(wait(app.set_api_key(Secret::Subtitles, "key".to_owned())), Err(Error::Secrets)));
     let connection = ServerConnection { address: "http://127.0.0.1:9".to_owned(), ..ServerConnection::default() };
     assert!(matches!(wait(app.test_server(MediaServer::Kodi, connection)), Err(Error::ReadOnly)));
     assert!(wait(app.trakt_code()).is_err());

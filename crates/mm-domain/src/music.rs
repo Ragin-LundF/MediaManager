@@ -31,6 +31,19 @@ pub fn artist_key(name: &str) -> String {
     if letters.is_empty() { name.trim().nfc().collect::<String>().to_lowercase() } else { letters }
 }
 
+/// Whether a folder is one disc of an album by its name, such as `Long Night CD2 [Bonus]`. `2CD` is a whole album.
+#[must_use]
+pub fn names_a_disc(folder: &str) -> bool {
+    let name = folder.to_lowercase();
+    ["cd", "disc", "disk"].iter().any(|word| {
+        name.match_indices(word).any(|(start, _)| {
+            let number = name[start + word.len()..].trim_start_matches([' ', '.', '_', '-', '#']);
+            let digits = number.chars().take_while(char::is_ascii_digit).count();
+            (1..=2).contains(&digits) && !name[..start].ends_with(char::is_alphanumeric)
+        })
+    })
+}
+
 /// A name without case, accents and punctuation.
 #[must_use]
 pub fn letters_of(name: &str) -> String {
@@ -296,5 +309,15 @@ mod tests {
         let mut album = AlbumMetadata { review: Some("Mine.".to_owned()), ids: before, ..AlbumMetadata::default() };
         album.merge(AlbumMetadata { ids: same, ..AlbumMetadata::default() }, &LockedFields::default());
         assert_eq!(album.review.as_deref(), Some("Mine."));
+    }
+
+    #[test]
+    fn a_folder_can_be_one_disc() {
+        for name in ["Horror Show CD1", "Horror Show CD2 [Bonus Disc]", "Beast (CD2)", "Line-1994-Disc 1", "CD 1"] {
+            assert!(names_a_disc(name), "{name}");
+        }
+        for name in ["Beast (2CD)", "Demon Kiss (3 CD)", "Discord 2", "ACDC 1", "Disc 1999", "Bonus CD"] {
+            assert!(!names_a_disc(name), "{name}");
+        }
     }
 }

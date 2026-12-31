@@ -41,7 +41,10 @@ pub fn solution(
         ConflictReason::PathTooLong | ConflictReason::OutsideRoot => {
             button("rename.change_rules").on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
         }
-        ConflictReason::CannotMove | ConflictReason::NotOneAlbum | ConflictReason::Listed => button("movie.reveal")
+        ConflictReason::CannotMove
+        | ConflictReason::NotOneAlbum
+        | ConflictReason::LosesDisc
+        | ConflictReason::Listed => button("movie.reveal")
             .on_click(cx.listener(move |page, _, window, cx| page.reveal(root, &[&path], window, cx))),
     })
 }

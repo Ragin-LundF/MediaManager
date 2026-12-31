@@ -20,11 +20,14 @@ All titles and posters in the pictures are invented (demo mode).
   a large collection takes hours; you see how long, and it goes on after a restart. When the service is overloaded, the
   job pauses and then goes on. You can edit albums and artists, write `album.nfo` and `artist.nfo`, choose covers and
   pictures, and rename folders and tracks, each with a preview first. `artist.nfo` and the pictures of an artist only go
-  into a folder with the name of the artist.
+  into a folder with the name of the artist. Covers inside the music files are offered first when you choose one. For
+  albums without a cover, one clear front cover in the files is taken without asking a service; one smaller than 500
+  pixels only when no service has a cover.
 - **MP3 tags**: the page of an album can write what the app shows into its MP3 files: titles, numbers, disc, album, album
   artist, year and genre. This is off until you allow it (Settings > System); without it the app never changes an audio
-  file. You see each change first and are asked every time, no field is emptied, and the old tags can be restored. Finder
-  tags, the old change date and special access rights of a file get lost, so try it with one copied album first.
+  file. You see each change first and are asked every time, no field is emptied, and the old tags can be restored. Only
+  the tags are written, never the sound. A file without room for the new tags is replaced by a copy and loses its Finder
+  tags and special access rights, so try it with one copied album first.
 - **Large collections**: 5,000 movies and 400 series with 20,000 episodes open in well under a second
   ([measurements](docs/performance.md)).
 - **Up to date by itself**: changed folders are scanned after a moment, and if you like all libraries once an hour, every
@@ -40,7 +43,8 @@ All titles and posters in the pictures are invented (demo mode).
 - **Versions**: name them, split a file off as its own movie, or merge movies into one. Rescans keep what you decided.
 - **Renaming** by templates, with a preview and undo. A library can choose its own rename profile, and unwanted files can
   go to the Trash on the way.
-  For music, disc folders keep their names. Tracks keep theirs when the album has a playlist, cue sheet or checksum file,
+  For music, disc folders (`Album/CD 1`, `Album/CD 2`) keep their names, and tracks of several discs in one folder get the
+  disc in front (`1-01`). A folder such as `Album CD1` is not renamed, because its number would be lost. Tracks keep theirs when the album has a playlist, cue sheet or checksum file,
   or when it is not clear which disc they are on. A folder that a playlist above it names stays as it is. Folders that
   hold more than one album are left alone.
 - **Many titles at once**: genres, tags, studios, age rating and set of a whole selection, with the changes in the NFO
@@ -66,7 +70,7 @@ At the first start, choose your media servers and add a folder. The scan reads w
 [ffmpeg](https://ffmpeg.org) installed (`brew install ffmpeg`), MediaManager also reads resolution, codecs and languages.
 
 **Movies need a TMDB key.** It is free: create an account at [themoviedb.org](https://www.themoviedb.org/settings/api),
-ask for an API key and enter it in Settings > Metadata sources. It is kept in the macOS keychain. Series work without a
+ask for an API key and enter it in Settings > Metadata sources. It is kept in a file that only your user account can read. Series work without a
 key, through [TVmaze](https://www.tvmaze.com).
 
 More sources are optional, each with a key of your own in the same place: [TheTVDB](https://www.thetvdb.com) for series
@@ -170,7 +174,7 @@ Data of the app is in `~/Library/Application Support/MediaManager`.
 ## Backup
 
 Settings > System > Backup writes library, settings, looks and saved views into one file. API keys and passwords are not
-in it; they stay in the keychain. Restore checks the file, shows what is in it, replaces everything in the app and
+in it; they stay on this computer, in `~/Library/Preferences/MediaManager/keys.json`. Restore checks the file, shows what is in it, replaces everything in the app and
 starts it anew. The state from before is kept in the folder `backups` of the app data, like the one from before an
 update that changes the database; the last three of each stay. Restore opens those too. If the library is damaged, the
 app offers a restore when it starts and keeps the damaged files in `backups`. Your own commands are in a backup with
@@ -183,7 +187,7 @@ the drive has less than about 1 GB left, no backup is made and the log says so. 
 update does not happen and the app says why.
 
 **Portable**: create a folder `MediaManager-Data` next to the app, and all data lies there instead, for example on an
-external drive. API keys stay in the keychain of each Mac. Move the app out of the download folder first, or macOS runs it
+external drive. API keys stay on each Mac. Move the app out of the download folder first, or macOS runs it
 from another place and it does not find the folder. On each computer the app asks once before it uses the folder, because
 it could come from somebody else. Program paths, own commands and addresses of media servers in it do not count there before
 you have set, allowed or tested them in the settings. What you have allowed is stored in

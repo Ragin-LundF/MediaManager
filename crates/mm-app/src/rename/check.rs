@@ -59,6 +59,7 @@ pub fn refusal(item: &ItemRename, fresh: Option<&ItemRename>) -> Option<ErrorCod
             | ConflictReason::CannotMove
             | ConflictReason::NotOneAlbum
             | ConflictReason::MisleadingName
+            | ConflictReason::LosesDisc
             | ConflictReason::Listed => ErrorCode::InvalidPath,
         });
     }

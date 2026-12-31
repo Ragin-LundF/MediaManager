@@ -101,6 +101,7 @@ fn gap_bar(library: LibraryId, title: &Title, cx: &App) -> Option<impl IntoEleme
     let gap = gap_to_close(title)?;
     let (text, button) = match gap {
         Gap::Nfo => ("movie.fix_nfo", "movie.fix_nfo_do"),
+        Gap::Name if is_artist => ("music.fix_name_artist", "movie.fix_name_do"),
         Gap::Name => ("music.fix_name", "movie.fix_name_do"),
         Gap::Poster if is_artist => ("music.fix_picture_artist", "music.choose_picture"),
         Gap::Poster => ("music.fix_cover_album", "music.choose_cover"),

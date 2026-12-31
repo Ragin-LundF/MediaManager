@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use mm_domain::metadata::{ExternalId, Provider};
 use mm_domain::music::AudioFormat;
 use mm_domain::music::TrackTags;
-use mm_probe::{TagError, find_program};
+use mm_probe::{PictureKind, TagError, find_program};
 use tempfile::TempDir;
 
 fn file(folder: &TempDir, name: &str, content: &[u8]) -> PathBuf {
@@ -185,4 +185,29 @@ fn other_formats_are_told_apart() {
             assert_eq!(tags.title.as_deref(), Some("Song"), "{name}");
         }
     }
+}
+
+#[test]
+fn pictures_are_read_from_the_tags() {
+    let folder = tempfile::tempdir().unwrap();
+    let content = audio::with_picture(audio::with_picture(audio::mp3(TAGS, 5), 4, b"back"), 3, b"front");
+    let path = file(&folder, "a.mp3", &content);
+    let read = |path: &Path| {
+        let pictures = mm_probe::read_pictures(path, &AtomicBool::new(false)).unwrap();
+        pictures.into_iter().map(|picture| (picture.kind, picture.bytes)).collect::<Vec<_>>()
+    };
+    assert_eq!(read(&path), [(PictureKind::Front, b"front".to_vec()), (PictureKind::Another, b"back".to_vec())]);
+
+    let mut flac = audio::flac(TAGS, 9);
+    let mut block = [0, 0, 0, 3, 0, 0, 0, 9].to_vec();
+    block.extend(b"image/png");
+    block.extend([0; 20]);
+    block.extend([0, 0, 0, 5]);
+    block.extend(b"front");
+    let mut header = vec![6, 0, 0, u8::try_from(block.len()).unwrap()];
+    header.extend(block);
+    // After the magic word and the first block.
+    flac.splice(42..42, header);
+    assert_eq!(read(&file(&folder, "a.flac", &flac)), [(PictureKind::Front, b"front".to_vec())]);
+    assert_eq!(read(&file(&folder, "b.mp3", &audio::mp3(TAGS, 5))), []);
 }

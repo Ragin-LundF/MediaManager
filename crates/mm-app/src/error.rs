@@ -32,8 +32,8 @@ pub enum Error {
     /// The copy before an update of the database. Nothing was changed.
     #[error("the library cannot be copied before its update: {0}")]
     BeforeUpdate(#[source] std::io::Error),
-    #[error("the keychain of the system refused the request")]
-    Keychain,
+    #[error("the stored keys cannot be read or written")]
+    Secrets,
     #[error("database error: {0}")]
     Database(#[source] mm_store::Error),
     /// A provider gave no answer.

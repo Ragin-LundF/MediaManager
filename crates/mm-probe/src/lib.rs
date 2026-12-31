@@ -20,7 +20,7 @@ use mm_domain::streams::{HdrFormat, MediaInfo};
 pub use ending::{Ending, ending};
 pub use error::ProbeError;
 pub use find::{find_program, program_folders};
-pub use tags::{TagError, read_tags};
+pub use tags::{Picture, PictureKind, TagError, read_pictures, read_tags};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;

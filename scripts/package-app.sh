@@ -56,8 +56,7 @@ EOF
 
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 identity="MediaManager Local Signing"
-ids="$(security find-identity -v -p codesigning)"
-if ! grep -qF "\"$identity\"" <<<"$ids"; then
+if ! grep -qF "\"$identity\"" <<<"$(security find-identity -v -p codesigning)"; then
   [ -z "${MEDIAMANAGER_REQUIRE_SIGNING:-}" ] || { echo "error: no certificate \"$identity\" (run scripts/make-signing-cert.sh)" >&2; exit 1; }
   echo "warning: no certificate \"$identity\" (run scripts/make-signing-cert.sh), signing ad hoc" >&2
   identity=-

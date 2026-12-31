@@ -230,7 +230,7 @@ fn log_in(seconds: u32, replies: Vec<Reply>, selector: &'static str, cx: &mut Te
     *world.trakt.lock().unwrap() = Some(server.url.clone());
     let (view, cx) = open(main);
     show(&view, Group::Connections, cx);
-    // The keychain of the tests has everything.
+    // The store of the tests has everything.
     wait_for("PushButton log-out", cx);
     click("PushButton log-out", cx);
     // It is there but off until the logout is done.

@@ -57,7 +57,7 @@ impl ImageDownloader {
     /// # Errors
     /// The link is not allowed, the server fails, or the answer is no image or too large.
     pub async fn download(&self, url: &str) -> Result<DownloadedImage, ImageError> {
-        DownloadedImage::new(self.bytes(url, MAX_IMAGE_BYTES).await?)
+        DownloadedImage::from_bytes(self.bytes(url, MAX_IMAGE_BYTES).await?)
     }
 
     /// Whatever is behind the link, up to `max` bytes after unpacking.
@@ -92,10 +92,12 @@ impl DownloadedImage {
     /// # Errors
     /// The file cannot be read, or is no image or too large.
     pub fn read(path: &Path) -> Result<Self, ImageError> {
-        Self::new(read_image(path)?)
+        Self::from_bytes(read_image(path)?)
     }
 
-    fn new(bytes: Vec<u8>) -> Result<Self, ImageError> {
+    /// # Errors
+    /// It is no image, or a too large one.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, ImageError> {
         let (kind, width, height) = inspect(&bytes)?;
         Ok(Self { bytes, kind, width, height })
     }

@@ -20,6 +20,12 @@ pub fn ask_before_writing(on: bool, cx: &mut VisualTestContext) {
 
 /// Opens the main window in demo mode with English texts. `link` as for `MEDIAMANAGER_DEMO`.
 pub fn start<'a>(link: &str, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.disable_accessibility();
+    start_accessible(link, cx)
+}
+
+/// Like [`start`], for a test that turns a screen reader on.
+pub fn start_accessible<'a>(link: &str, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let link = Link::parse(link);
     let (width, height) = link.window.unwrap_or((1440., 920.));
     open(link.route.clone(), size(px(width), px(height)), |cx| crate::prepare_demo(&link, cx), cx)
@@ -34,6 +40,7 @@ pub fn start_real<'a>(folder: &Path, cx: &'a mut TestAppContext) -> (Entity<Work
 
 /// Opens the main window on a library that is open already.
 pub fn start_on(mut opened: Opened, cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.disable_accessibility();
     // Not the language of the system.
     opened.settings.appearance.language = UiLanguage::English;
     let (workspace, cx) = open(
@@ -76,7 +83,6 @@ fn open(
         prepare(cx);
         window::open_main_window(route, size, cx)
     });
-    cx.disable_accessibility();
     let (handle, workspace) = cx.foreground_executor.block_test(opened).expect("open the main window");
     let cx = VisualTestContext::from_window(handle, cx).into_mut();
     ask_before_writing(false, cx);

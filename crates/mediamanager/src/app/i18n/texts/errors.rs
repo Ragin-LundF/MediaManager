@@ -37,7 +37,11 @@ pub const TEXTS: &[Text] = &[
         "Not checked: these files do not say how long they should be. Most MKV, WebM, MP4 and MOV files do.",
         "Nicht geprüft: Diese Dateien geben nicht an, wie lang sie sein müssen. Die meisten MKV, WebM, MP4 und MOV tun es.",
     ),
-    ("error.keychain", "The keychain refused access.", "Der Schlüsselbund hat den Zugriff verweigert."),
+    (
+        "error.secrets",
+        "The stored keys cannot be read or saved. If macOS asked about the keychain, start the app again and allow it.",
+        "Die gespeicherten Schlüssel lassen sich nicht lesen oder sichern. Falls macOS nach dem Schlüsselbund gefragt hat, starte die App neu und erlaube es.",
+    ),
     ("error.database", "The library file cannot be read.", "Die Bibliotheksdatei ist nicht lesbar."),
     (
         "error.internal",

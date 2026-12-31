@@ -378,6 +378,7 @@ fn code(error: &TagWriteError) -> ErrorCode {
         TagWriteError::CopyDiffers => ErrorCode::CopyDiffers,
         TagWriteError::InvalidBackup => ErrorCode::InvalidData,
         TagWriteError::LeftBeside(_) => ErrorCode::LeftBeside,
+        TagWriteError::HalfWritten => ErrorCode::TagsHalfWritten,
     }
 }
 

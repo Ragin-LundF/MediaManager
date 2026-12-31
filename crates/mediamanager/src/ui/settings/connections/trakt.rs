@@ -33,7 +33,7 @@ static TRAKT: Service = Service {
 };
 
 enum LoginStep {
-    /// The keychain has not answered yet.
+    /// The keys are not read yet.
     Unknown,
     Out,
     /// Waits for Trakt.

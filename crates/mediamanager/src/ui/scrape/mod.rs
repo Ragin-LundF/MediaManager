@@ -1,16 +1,20 @@
 //! Matching files that nobody recognised yet: one after the other, each with its likeliest titles.
 //!
-//! [`queue`] decides what comes next, [`answers`] asks the sources, [`saving`] saves, the rest draws.
+//! [`queue`] decides what comes next, [`answers`] asks the sources, [`search`] is for what the
+//! user looks for instead, [`saving`] saves, the rest draws.
 
 mod answers;
 mod candidates;
+mod edition;
 mod file;
 mod flight;
 mod frame;
 mod options;
 mod page;
+mod progress;
 mod queue;
 mod saving;
+mod search;
 mod shelf;
 pub mod trouble;
 

@@ -17,8 +17,9 @@ use mm_domain::scraped::{ScrapedAlbum, ScrapedArtist, SearchResult};
 use crate::error::ProviderError;
 use crate::http::{Auth, HttpClient, HttpConfig, RateLimit};
 use crate::matching::albums::base_title;
+use crate::progress::{SearchStep, report};
 use crate::provider::{MusicProvider, ScrapeLocale, SearchQuery};
-use answers::{Artist, Artists, Group, Groups, Release, Releases};
+use answers::{Artist, Artists, Group, Groups, Page, Release, Releases, Target};
 use convert::{Album, Edition};
 
 /// The core data is in the public domain (CC0); naming the source is a courtesy.
@@ -29,8 +30,12 @@ const API_URL: &str = "https://musicbrainz.org/ws/2";
 /// One request per second is allowed; whoever asks more often gets no answer at all. The reserve covers their way
 /// through the network.
 const RATE: RateLimit = RateLimit { concurrent: 1, requests: 1, per: Duration::from_millis(1100) };
-/// It is busy at times and says so, without telling for how long.
-const FIRST_BACKOFF: Duration = Duration::from_secs(3);
+/// When it is busy without naming a pause.
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+/// It has one limit for all its users together, for each second. At busy times that is used up after a quarter of the
+/// second (measured 2026-12-30), and everybody is turned away until the next one. So many retries, each an eighth of a
+/// second later within its second, meet the open quarter.
+const RETRIES: u32 = 10;
 /// Its entry for albums without an artist of their own.
 const VARIOUS_ARTISTS_ID: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
 
@@ -64,7 +69,10 @@ impl MusicBrainz {
 
     fn with(url: &str, rate: RateLimit, first_backoff: Duration) -> Self {
         let config = HttpConfig { base_url: url.to_owned(), auth: Auth::None, rate, first_backoff, limit_text: None };
-        Self { http: Arc::new(HttpClient::new(config)), known: Arc::default() }
+        Self {
+            http: Arc::new(HttpClient::new(config).with_staggered_retries(RETRIES, first_backoff / 8)),
+            known: Arc::default(),
+        }
     }
 
     async fn find(&self, query: &str) -> Result<Vec<Album>, ProviderError> {
@@ -130,6 +138,31 @@ impl MusicBrainz {
         Ok(found)
     }
 
+    /// The album that is linked to this one at Discogs: the same edition, or else at least the same album.
+    async fn of_discogs(&self, ids: &[ExternalId], query: &SearchQuery) -> Result<ScrapedAlbum, ProviderError> {
+        let mut error = ProviderError::UnsupportedId;
+        for (provider, kind) in [(Provider::DiscogsRelease, "release"), (Provider::DiscogsMaster, "master")] {
+            let Some(id) = id_of(ids, &provider)? else { continue };
+            let page = format!("https://www.discogs.com/{kind}/{id}");
+            let include = [("fmt", "json"), ("inc", "release-rels release-group-rels"), ("resource", page.as_str())];
+            let found = match self.http.get::<Page>("/url", &include).await {
+                Ok(found) => found,
+                Err(ProviderError::NotFound) => {
+                    error = ProviderError::NotFound;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            // With several of them nothing tells which one is meant.
+            match &found.relations[..] {
+                [Target { release: Some(release), .. }] => return Ok(self.release(&release.id, query).await?.0),
+                [Target { release_group: Some(group), .. }] => return self.group(&group.id, query).await,
+                _ => error = ProviderError::NotFound,
+            }
+        }
+        Err(error)
+    }
+
     async fn look_up(&self, id: &str) -> Result<Album, ProviderError> {
         let include = [("fmt", "json"), ("inc", "aliases artist-credits url-rels")];
         let group = self.http.get::<Group>(&format!("/release-group/{id}"), &include).await?;
@@ -167,13 +200,21 @@ impl MusicProvider for MusicBrainz {
                 albums = self.find(&terms.join(" AND ")).await?;
             }
         }
+        let sorted = |albums: &[Album]| {
+            let mut results: Vec<SearchResult> = albums.iter().map(|album| album.result(query)).collect();
+            results.sort_by(|a, b| b.score.total_cmp(&a.score));
+            results
+        };
         if !query.tracks.is_empty() {
+            let count = albums.len();
+            // The comparison takes a second or more for each album.
+            report(SearchStep::Results(sorted(&albums)));
             for album in albums.iter_mut().filter(|album| album.has_name(query)).take(MOST_EXAMINED) {
+                report(SearchStep::Comparing(count));
                 self.examine(album, query).await?;
             }
         }
-        let mut results: Vec<SearchResult> = albums.iter().map(|album| album.result(query)).collect();
-        results.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let results = sorted(&albums);
         self.keep(albums);
         Ok(results)
     }
@@ -212,7 +253,7 @@ impl MusicProvider for MusicBrainz {
         match group {
             Some(group) => self.group(group, query).await,
             None if release.is_some() => Err(ProviderError::NotFound),
-            None => Err(ProviderError::UnsupportedId),
+            None => self.of_discogs(ids, query).await,
         }
     }
 

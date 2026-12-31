@@ -76,6 +76,11 @@ pub const TEXTS: &[Text] = &[
         "Medienserver würden in einem Ordner mit diesem Namen kein Album und keinen Interpreten sehen. Ergänze z. B. das Jahr.",
     ),
     (
+        "rename.why_disc",
+        "This folder is one CD of an album. Put its CDs into one folder as “CD 1”, “CD 2” and scan again.",
+        "Dieser Ordner ist eine CD eines Albums. Lege seine CDs als „CD 1“, „CD 2“ in einen gemeinsamen Ordner und lies neu ein.",
+    ),
+    (
         "rename.why_listed",
         "A playlist in another folder names these files and would not find them any more.",
         "Eine Wiedergabeliste in einem anderen Ordner nennt diese Dateien und würde sie nicht mehr finden.",

@@ -13,7 +13,7 @@ pub enum Trouble {
     /// A key is missing or refused.
     Key,
     Offline,
-    /// Too many requests; it is over soon.
+    /// Too many requests, by the app or by all others; it is over soon.
     Busy,
     /// Nobody knows yet which title it is.
     NoMatch,
@@ -24,8 +24,8 @@ impl From<Error> for Trouble {
     fn from(error: Error) -> Self {
         match error {
             Error::Provider(ProviderError::MissingKey | ProviderError::RejectedKey) => Self::Key,
-            Error::Provider(ProviderError::Offline | ProviderError::Unavailable | ProviderError::Busy) => Self::Offline,
-            Error::Provider(ProviderError::RateLimited) => Self::Busy,
+            Error::Provider(ProviderError::Offline | ProviderError::Unavailable) => Self::Offline,
+            Error::Provider(ProviderError::RateLimited | ProviderError::Busy) => Self::Busy,
             Error::NoMatch => Self::NoMatch,
             error => Self::Other(error_text(&error).into()),
         }

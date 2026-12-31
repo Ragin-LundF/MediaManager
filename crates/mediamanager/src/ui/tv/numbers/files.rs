@@ -24,7 +24,7 @@ use crate::app::edit_values::Problem;
 use crate::app::i18n::t;
 use crate::ui::confirm::{Question, ask};
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, input};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, input};
 use crate::ui::widgets::{choices, toast_problem};
 
 const FILES_HEIGHT: f32 = 380.;
@@ -253,7 +253,7 @@ impl Render for Renumber {
         let has_several = self.files.len() > 1;
         div()
             .debug_selector(|| "numbers".into())
-            .track_focus(&self.focus)
+            .focus_area("numbers", t("numbers.title"), &self.focus)
             .flex()
             .flex_col()
             .gap(px(12.))

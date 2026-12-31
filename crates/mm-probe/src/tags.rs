@@ -13,6 +13,7 @@ use lofty::error::FileParseError;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::mp4::{Mp4Codec, Mp4File};
 use lofty::mpeg::MpegFile;
+use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
 use mm_domain::metadata::{ExternalId, Provider};
@@ -43,16 +44,57 @@ pub enum TagError {
 /// # Errors
 /// See [`TagError`].
 pub fn read_tags(path: &Path, cancel: &AtomicBool) -> Result<(TrackTags, AudioFormat), TagError> {
+    let (file, name, lossless) = read_guarded(path, cancel, ParseOptions::new().read_cover_art(false))?;
+    Ok((tags_of(&file), format_of(&file, name, lossless)))
+}
+
+/// What a picture inside an audio file shows, the best for a cover first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PictureKind {
+    Front,
+    /// Many programs do not say it.
+    Unknown,
+    /// Such as the back or the artist.
+    Another,
+}
+
+/// Its content is not checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub kind: PictureKind,
+    pub bytes: Vec<u8>,
+}
+
+/// The pictures inside an audio file. Blocks; see [`read_tags`].
+///
+/// # Errors
+/// See [`TagError`].
+pub fn read_pictures(path: &Path, cancel: &AtomicBool) -> Result<Vec<Picture>, TagError> {
+    let (file, ..) = read_guarded(path, cancel, ParseOptions::new().read_properties(false))?;
+    let pictures = file.tags().iter().flat_map(Tag::pictures).map(|picture| Picture {
+        kind: match picture.pic_type() {
+            PictureType::CoverFront => PictureKind::Front,
+            PictureType::Other => PictureKind::Unknown,
+            _ => PictureKind::Another,
+        },
+        bytes: picture.data().to_vec(),
+    });
+    Ok(pictures.collect())
+}
+
+type Parsed = (TaggedFile, &'static str, bool);
+
+/// With the name of its format, and whether that is lossless.
+fn read_guarded(path: &Path, cancel: &AtomicBool, options: ParseOptions) -> Result<Parsed, TagError> {
     // Of this thread. Large covers are more than the parser takes by itself.
     apply_global_options(GlobalOptions::new().allocation_limit(BUDGET));
     let left = Cell::new(BUDGET);
     // A bug in the parser that one odd file brings out must not end a scan of thousands.
-    catch_unwind(AssertUnwindSafe(|| read(path, &Limits { left: &left, cancel })))
+    catch_unwind(AssertUnwindSafe(|| read(path, &Limits { left: &left, cancel }, options)))
         .unwrap_or_else(|_| Err(TagError::Damaged("the parser gave up".to_owned())))
 }
 
-fn read(path: &Path, limits: &Limits<'_>) -> Result<(TrackTags, AudioFormat), TagError> {
-    let options = ParseOptions::new().read_cover_art(false);
+fn read(path: &Path, limits: &Limits<'_>, mut options: ParseOptions) -> Result<Parsed, TagError> {
     let probe = Probe::new(limits.open(path)?).options(options);
     // The content decides: many an `.ogg` holds Opus.
     let probe = probe.guess_file_type().map_err(|cause| error(&cause.into()))?;
@@ -61,19 +103,15 @@ fn read(path: &Path, limits: &Limits<'_>) -> Result<(TrackTags, AudioFormat), Ta
     };
     if file_type != FileType::Mp4 {
         // The parser would read each frame of a file without a header, for its duration alone.
-        let probe = if file_type == FileType::Aac {
-            probe.options(ParseOptions::new().read_cover_art(false).read_properties(false))
-        } else {
-            probe
-        };
+        let probe = if file_type == FileType::Aac { probe.options(options.read_properties(false)) } else { probe };
         let file = match probe.set_file_type(file_type).read().map_err(|cause| error(&cause)) {
             Err(TagError::Damaged(cause)) if file_type == FileType::Mpeg => {
-                without_end(path, limits).map_err(|_| TagError::Damaged(cause))?
+                without_end(path, limits, options).map_err(|_| TagError::Damaged(cause))?
             }
             file => file?,
         };
         let (name, lossless) = name_of(file_type);
-        return Ok((tags_of(&file), format_of(&file, name, lossless)));
+        return Ok((file, name, lossless));
     }
     let mut reader = probe.into_inner();
     reader.rewind()?;
@@ -85,15 +123,13 @@ fn read(path: &Path, limits: &Limits<'_>) -> Result<(TrackTags, AudioFormat), Ta
         Some(Mp4Codec::AAC) => ("AAC", false),
         _ => ("M4A", false),
     };
-    let file = TaggedFile::from(file);
-    Ok((tags_of(&file), format_of(&file, name, lossless)))
+    Ok((TaggedFile::from(file), name, lossless))
 }
 
 /// One odd text in an old APE tag at the end makes lofty refuse the whole MP3. Its main tag at the start is fine then.
-fn without_end(path: &Path, limits: &Limits<'_>) -> Result<TaggedFile, FileParseError> {
-    let options = || ParseOptions::new().read_cover_art(false);
+fn without_end(path: &Path, limits: &Limits<'_>, mut options: ParseOptions) -> Result<TaggedFile, FileParseError> {
     let mut file = limits.open(path)?;
-    let sound = MpegFile::read_from(&mut file, options().read_tags(false))?;
+    let sound = MpegFile::read_from(&mut file, ParseOptions::new().read_tags(false))?;
 
     let mut header = [0; 10];
     file.rewind()?;
@@ -103,7 +139,7 @@ fn without_end(path: &Path, limits: &Limits<'_>) -> Result<TaggedFile, FileParse
     file.rewind()?;
     // Some sound as well, so that the parser finds where the tag ends.
     file.take(if header.starts_with(b"ID3") { length.min(MAX_ID3) } else { 0 } + 65_536).read_to_end(&mut start)?;
-    let tags = MpegFile::read_from(&mut Cursor::new(start), options().read_properties(false))?;
+    let tags = MpegFile::read_from(&mut Cursor::new(start), options.read_properties(false))?;
     Ok(TaggedFile::new(FileType::Mpeg, (*sound.properties()).into(), TaggedFile::from(tags).tags().to_vec()))
 }
 

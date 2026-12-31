@@ -15,7 +15,7 @@ use mm_providers::{MovieProvider, MovieSetProvider, OpenSubtitles, ProviderError
 use super::{About, LIBRARY, has_library, reduced};
 use crate::backup::{LOOKS_FILE, copy_in};
 use crate::consent::Consents;
-use crate::settings::{KeychainError, SecretStore};
+use crate::settings::{SecretError, SecretStore};
 use crate::{App, AppEvent, Error, Result, Services, lock};
 
 const TEMP_PREFIX: &str = "mediamanager-offline-";
@@ -104,7 +104,7 @@ fn remove_leftovers(parent: &Path, age: Duration) {
     }
 }
 
-/// No provider, no internet, no trash and no keychain.
+/// No provider, no internet, no trash and no stored keys.
 struct Nowhere;
 
 fn refused<T>() -> std::result::Result<T, FileError> {
@@ -155,16 +155,16 @@ impl Services for Nowhere {
 }
 
 impl SecretStore for Nowhere {
-    fn get(&self, _: &str) -> std::result::Result<Option<String>, KeychainError> {
+    fn get(&self, _: &str) -> std::result::Result<Option<String>, SecretError> {
         Ok(None)
     }
 
-    fn set(&self, _: &str, _: &str) -> std::result::Result<(), KeychainError> {
-        Err(KeychainError)
+    fn set(&self, _: &str, _: &str) -> std::result::Result<(), SecretError> {
+        Err(SecretError)
     }
 
-    fn remove(&self, _: &str) -> std::result::Result<(), KeychainError> {
-        Err(KeychainError)
+    fn remove(&self, _: &str) -> std::result::Result<(), SecretError> {
+        Err(SecretError)
     }
 }
 

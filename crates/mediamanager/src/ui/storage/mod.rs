@@ -22,7 +22,7 @@ use crate::app::library_data::{LibraryData, Trouble};
 use crate::app::title::Title;
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::icon;
+use crate::ui::widgets::controls::{FocusArea as _, icon};
 use crate::ui::widgets::media::resolution_text;
 use crate::ui::widgets::{crumb, empty};
 
@@ -194,7 +194,7 @@ impl Focusable for StoragePage {
 impl Render for StoragePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .track_focus(&self.focus)
+            .focus_area("storage-page", t("storage.drives"), &self.focus)
             .on_action(cx.listener(|page, _: &MoveDown, _, cx| page.scroll_by(STEP, cx)))
             .on_action(cx.listener(|page, _: &MoveUp, _, cx| page.scroll_by(-STEP, cx)))
             .size_full()

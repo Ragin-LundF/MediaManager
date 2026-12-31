@@ -24,7 +24,7 @@ use crate::app::i18n::{moment, number, t, tr};
 use crate::app::library_data::{Job, LibraryData};
 use crate::ui::music::TagRuns;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, focus_ring, icon};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, focus_ring, icon};
 use crate::ui::widgets::{confirm, crumb_with, empty};
 use journal::Line;
 use opened::Opened;
@@ -250,7 +250,7 @@ impl Render for HistoryPage {
         let crumb = if self.opened.is_some() { t("rename.history") } else { t("common.back") };
         div()
             .debug_selector(|| "history-page".into())
-            .track_focus(&self.focus)
+            .focus_area("history-page", t("rename.history"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

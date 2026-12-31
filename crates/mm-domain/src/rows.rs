@@ -167,7 +167,7 @@ pub struct AlbumRow {
     /// Size of all tracks in bytes.
     pub size: u64,
     pub home: Home,
-    /// The templates would give it, or the folder of its artist, another name.
+    /// The templates would give it another name.
     pub name_differs: bool,
     pub added: Timestamp,
     /// All its tracks were deleted: the library no longer lists it. It comes back with a track. One whose drive is away
@@ -191,6 +191,8 @@ pub struct ArtistRow {
     pub size: u64,
     /// Without a folder there is no place for its images and `artist.nfo`, so they do not count as missing.
     pub has_folder: bool,
+    /// The template would give its folder another name.
+    pub name_differs: bool,
     pub added: Timestamp,
     pub attention: Vec<AttentionFlag>,
 }

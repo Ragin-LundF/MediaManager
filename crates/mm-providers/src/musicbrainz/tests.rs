@@ -4,6 +4,7 @@ use time::macros::date;
 
 use super::*;
 use crate::matching::albums::clear_album;
+use crate::progress::listen;
 use crate::provider::QueryTrack;
 use crate::test_support::{Reply, TestServer, german, id};
 
@@ -223,4 +224,32 @@ async fn a_busy_service_holds_back_everything() {
     let (first, second) = tokio::join!(source.artist(&ids, &locale), source.artist(&ids, &locale));
     assert!(first.is_ok() && second.is_ok());
     assert!(begin.elapsed() >= Duration::from_millis(1500 + 1100), "the second one waits its second too");
+}
+
+/// Its limit for all users together turns requests away at random.
+#[tokio::test]
+async fn a_service_that_turns_many_away_still_answers() {
+    let mut replies = vec![Reply::status("/artist", 503).header("Retry-After: 0"); 10];
+    replies.push(Reply::ok("/artist", ARTIST));
+    let server = TestServer::start(replies);
+    let ids = [id(Provider::MusicBrainzArtist, ARTIST_ID)];
+    assert!(MusicBrainz::at(&server.url).artist(&ids, &german()).await.is_ok());
+    assert_eq!(server.requests().len(), 11);
+}
+
+#[test]
+fn the_albums_are_told_before_their_tracks_are_compared() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(async { server() });
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let listener = Arc::clone(&steps);
+    let source = MusicBrainz::at(&server.url);
+    let answer = listen(Arc::new(move |step| listener.lock().unwrap().push(step)), || {
+        runtime.block_on(source.search_albums(&album("Nevermind", 1991, &LENGTHS)))
+    });
+    let steps = steps.lock().unwrap();
+    let [SearchStep::Results(early), SearchStep::Comparing(_), ..] = &steps[..] else { panic!("{steps:?}") };
+    assert!(early[0].music.as_ref().unwrap().tracks.is_none());
+    let answer = answer.unwrap();
+    assert_eq!((&early[0].id, early.len()), (&answer[0].id, answer.len()));
 }

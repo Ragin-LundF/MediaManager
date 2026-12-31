@@ -39,6 +39,9 @@ pub fn album(core: &Core, asked: &Album, found: ScrapedAlbum, options: &ScrapeOp
     }
     let ids = found.metadata.ids.clone();
     options.merge(&mut album.metadata, |metadata| metadata.merge(found.metadata, &locks));
+    if let Some(title) = options.title.as_ref().filter(|_| is_picked && !locks.contains(LockableField::Title)) {
+        album.metadata.title.clone_from(title);
+    }
     if !locks.contains(LockableField::ExternalIds) {
         if is_picked && is_other {
             album.metadata.ids.clone_from(&ids);

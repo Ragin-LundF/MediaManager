@@ -23,7 +23,7 @@ use crate::ui::RAIL_WIDTH;
 use crate::ui::confirm::{Question, ask};
 use crate::ui::shell::Page;
 use crate::ui::theme::theme;
-use crate::ui::widgets::controls::{PushButton, on_demand};
+use crate::ui::widgets::controls::{FocusArea as _, PushButton, on_demand};
 use crate::ui::widgets::shelf::{Standing, board, cover};
 use crate::ui::widgets::{copyable, crumb, empty, toast_problem, toast_with_undo};
 
@@ -357,7 +357,7 @@ impl SetPage {
                 div()
                     .debug_selector(|| format!("set-movie-{index}"))
                     .group(group)
-                    .track_focus(&focus)
+                    .focus_area(("set-movie", index), title.name().to_owned(), &focus)
                     .flex()
                     .flex_col()
                     .w(px(COVER_WIDTH))
@@ -424,7 +424,7 @@ impl Render for SetPage {
         };
         div()
             .debug_selector(|| "set-page".into())
-            .track_focus(&self.focus)
+            .focus_area("set-page", t("shell.sets"), &self.focus)
             .size_full()
             .flex()
             .flex_col()

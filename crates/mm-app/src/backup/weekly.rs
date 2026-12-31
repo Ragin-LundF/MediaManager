@@ -122,7 +122,7 @@ mod tests {
     use mm_domain::library::{Library, LibraryKind};
 
     use super::*;
-    use crate::settings::KeychainError;
+    use crate::settings::SecretError;
     use crate::{Restored, SecretStore};
 
     /// 2027-01-15.
@@ -132,16 +132,16 @@ mod tests {
     struct NoSecrets;
 
     impl SecretStore for NoSecrets {
-        fn get(&self, _: &str) -> std::result::Result<Option<String>, KeychainError> {
+        fn get(&self, _: &str) -> std::result::Result<Option<String>, SecretError> {
             Ok(None)
         }
 
-        fn set(&self, _: &str, _: &str) -> std::result::Result<(), KeychainError> {
-            Err(KeychainError)
+        fn set(&self, _: &str, _: &str) -> std::result::Result<(), SecretError> {
+            Err(SecretError)
         }
 
-        fn remove(&self, _: &str) -> std::result::Result<(), KeychainError> {
-            Err(KeychainError)
+        fn remove(&self, _: &str) -> std::result::Result<(), SecretError> {
+            Err(SecretError)
         }
     }
 
